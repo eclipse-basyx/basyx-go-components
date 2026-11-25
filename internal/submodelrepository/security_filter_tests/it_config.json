@@ -146,5 +146,82 @@
     "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOmV4YW1wbGU6c3VibW9kZWw6ZGVlcC1wYXRoLWZpbHRlcg/submodel-elements/VisibleContainer?level=deep",
     "shouldMatch": "expected/visible_container_filtered.json",
     "expectedStatus": 200
+  },
+  {
+    "context": "Admin creates a submodel with a Restricted element",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "POST",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels",
+    "data": "bodies/or_not_denied.json",
+    "expectedStatus": 201
+  },
+  {
+    "context": "Admin creates a submodel without a Restricted element",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "POST",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels",
+    "data": "bodies/or_not_allowed.json",
+    "expectedStatus": 201
+  },
+  {
+    "context": "Admin creates a submodel inside the literal identifier prefix",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "POST",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels",
+    "data": "bodies/prefix_allowed.json",
+    "expectedStatus": 201
+  },
+  {
+    "context": "Admin creates a submodel whose identifier only matches the prefix as a LIKE pattern",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "POST",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels",
+    "data": "bodies/prefix_denied.json",
+    "expectedStatus": 201
+  },
+  {
+    "context": "Admin creates a submodel whose idShort only matches the literal substring as a LIKE pattern",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "POST",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels",
+    "data": "bodies/percent_denied.json",
+    "expectedStatus": 201
+  },
+  {
+    "context": "Negated element condition in a disjunction grants a submodel without the excluded element",
+    "token": { "user": "usera", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOmV4YW1wbGU6c3VibW9kZWw6b3Itbm90LWFsbG93ZWQ",
+    "expectedStatus": 200,
+    "shouldMatch": "bodies/or_not_allowed.json"
+  },
+  {
+    "context": "Negated element condition in a disjunction applies to the whole submodel, not to a single element",
+    "token": { "user": "usera", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOmV4YW1wbGU6c3VibW9kZWw6b3Itbm90LWRlbmllZA",
+    "expectedStatus": 404
+  },
+  {
+    "context": "Literal string prefix grants a matching submodel identifier",
+    "token": { "user": "usera", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOmV4YW1wbGU6dGVuYW50X2E6c3VibW9kZWw",
+    "expectedStatus": 200,
+    "shouldMatch": "bodies/prefix_allowed.json"
+  },
+  {
+    "context": "Underscore in a string prefix matches only an underscore",
+    "token": { "user": "usera", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOmV4YW1wbGU6dGVuYW50WGE6c3VibW9kZWw",
+    "expectedStatus": 404
+  },
+  {
+    "context": "Percent sign in a substring condition matches only a percent sign",
+    "token": { "user": "usera", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOmV4YW1wbGU6c3VibW9kZWw6cGVyY2VudA",
+    "expectedStatus": 404
   }
 ]

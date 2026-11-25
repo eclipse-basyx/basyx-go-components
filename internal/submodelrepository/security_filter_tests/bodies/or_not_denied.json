@@ -1,0 +1,19 @@
+{
+  "id": "urn:example:submodel:or-not-denied",
+  "idShort": "OrNotDenied",
+  "modelType": "Submodel",
+  "submodelElements": [
+    {
+      "idShort": "Restricted",
+      "modelType": "Property",
+      "valueType": "xs:string",
+      "value": "Restricted-value"
+    },
+    {
+      "idShort": "Other",
+      "modelType": "Property",
+      "valueType": "xs:string",
+      "value": "Other-value"
+    }
+  ]
+}
