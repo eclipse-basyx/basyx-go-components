@@ -1762,6 +1762,8 @@ func toSQLResolvedFieldOrValue(
 		return fieldOperandToSQL(*operand, collector)
 	case operand.DateTimeVal != nil:
 		return dateTimeLiteralSQLValue(time.Time(*operand.DateTimeVal)), nil, nil
+	case operand.HexVal != nil:
+		return goqu.V(hexLiteralText(*operand.HexVal)), nil, nil
 	case operand.TimeVal != nil:
 		t, ok := parseTimeLiteral(string(*operand.TimeVal))
 		if !ok {
@@ -1815,12 +1817,39 @@ func castResolvedOperandToSQL(inner *Value, position, targetType string, collect
 	switch {
 	case targetType == "text" && isComputedNumber(*inner):
 		return canonicalDoubleSQLText(sqlValue), resolved, nil
-	case targetType == "double precision" && isBoolOperand(*inner):
-		return goqu.L("(?)::boolean::integer::double precision", sqlValue), resolved, nil
-	case targetType == "boolean" && isNumericalOperand(*inner):
-		return numberToBooleanSQLValue(sqlValue), resolved, nil
+	case targetType == "double precision":
+		return numberCastSQLValue(*inner, sqlValue), resolved, nil
+	case targetType == "boolean":
+		return booleanCastSQLValue(*inner, sqlValue), resolved, nil
 	}
 	return safeCastSQLValue(sqlValue, targetType), resolved, nil
+}
+
+// numberCastSQLValue casts the SQL value of an operand to xs:double as resolveNumCast does: a
+// number keeps its value, a Boolean is 1 or 0, and text is read as an xs:double lexical form.
+// Literals arrive as their bound xs:string text, see castInputToSQL.
+func numberCastSQLValue(inner Value, sqlValue interface{}) exp.Expression {
+	switch {
+	case isNumericalOperand(inner):
+		return goqu.L("(?)::double precision", sqlValue)
+	case isBoolOperand(inner):
+		return goqu.L("(?)::boolean::integer::double precision", sqlValue)
+	default:
+		return xsdDoubleSQLValue(sqlValue)
+	}
+}
+
+// booleanCastSQLValue casts the SQL value of an operand to xs:boolean as boolOperandValue does.
+// Literals arrive as their bound xs:string text, see castInputToSQL.
+func booleanCastSQLValue(inner Value, sqlValue interface{}) exp.Expression {
+	switch {
+	case isNumericalOperand(inner):
+		return numberToBooleanSQLValue(sqlValue)
+	case isBoolOperand(inner):
+		return goqu.L("(?)::boolean", sqlValue)
+	default:
+		return xsdBooleanSQLValue(sqlValue)
+	}
 }
 
 // fieldOperandToSQL renders a field as text. A TIMESTAMPTZ field reads as its xs:dateTime
@@ -1841,6 +1870,8 @@ func castInputToSQL(inner *Value, position string, collector *ResolvedFieldPathC
 	switch {
 	case inner.NumVal != nil:
 		return goqu.L("?::text", canonicalDoubleString(*inner.NumVal)), nil, nil
+	case inner.HexVal != nil:
+		return goqu.L("?::text", hexLiteralText(*inner.HexVal)), nil, nil
 	case inner.Boolean != nil:
 		return goqu.L("?::text", strconv.FormatBool(*inner.Boolean)), nil, nil
 	default:
@@ -1852,6 +1883,14 @@ func castInputToSQL(inner *Value, position string, collector *ResolvedFieldPathC
 // date part, as opposed to a number literal.
 func isComputedNumber(v Value) bool {
 	return isNumericalOperand(v) && v.NumVal == nil
+}
+
+// hexLiteralText returns the canonical text of a $hexVal, which the grammar validates.
+func hexLiteralText(literal HexLiteralPattern) string {
+	if canonical, ok := normalizeHexString(string(literal)); ok {
+		return canonical
+	}
+	return string(literal)
 }
 
 // timeOfDateTimeOperandToSQL casts an xs:dateTime operand to xs:time, keeping its local clock time and timezone.
@@ -3156,25 +3195,70 @@ func castFieldToTypedOperand(field *Value, other *Value) {
 	}
 }
 
-// buildComparisonExpression is a helper function to build comparison expressions
+var comparisonSQLOperators = map[string]string{
+	"$eq": "=",
+	"$ne": "!=",
+	"$gt": ">",
+	"$ge": ">=",
+	"$lt": "<",
+	"$le": "<=",
+}
+
+// buildComparisonExpression compares two operands as XPath compares values of their type:
+// numbers with NaN unequal and unordered, strings by code point, and hex values as numbers.
 func buildComparisonExpression(operands binarySQLOperands, operation string) (exp.Expression, error) {
-	left, right := operands.left, operands.right
-	switch operation {
-	case "$eq":
-		return exp.NewLiteralExpression("? = ?", left, right), nil
-	case "$ne":
-		return exp.NewLiteralExpression("? != ?", left, right), nil
-	case "$gt":
-		return exp.NewLiteralExpression("? > ?", left, right), nil
-	case "$ge":
-		return exp.NewLiteralExpression("? >= ?", left, right), nil
-	case "$lt":
-		return exp.NewLiteralExpression("? < ?", left, right), nil
-	case "$le":
-		return exp.NewLiteralExpression("? <= ?", left, right), nil
-	default:
-		return nil, fmt.Errorf("unsupported comparison operation: %s", operation)
+	operator, ok := comparisonSQLOperators[operation]
+	if !ok {
+		return nil, fmt.Errorf("GRAMMAR-SQLCOMPARE-OPERATOR: unsupported comparison operation: %s", operation)
 	}
+	left, right := operands.left, operands.right
+	kind, _ := operands.leftValue.IsComparableTo(*operands.rightValue)
+	ordering := operation != "$eq" && operation != "$ne"
+	switch {
+	case kind == KindNumber:
+		return numberComparisonSQL(operands, operation, operator), nil
+	case kind == KindString && ordering:
+		return goqu.L(`(?)::text COLLATE "C" `+operator+` ?`, left, right), nil
+	case kind == KindHex && ordering:
+		return goqu.L(`(length(?), (?)::text COLLATE "C") `+operator+` (length(?), (?)::text COLLATE "C")`, left, left, right, right), nil
+	default:
+		return goqu.L("? "+operator+" ?", left, right), nil
+	}
+}
+
+// numberComparisonSQL compares numbers as XPath does, where NaN equals nothing, not even itself,
+// and is neither less nor greater than any number. PostgreSQL instead treats NaN as equal to
+// itself and greater than every other number, so the comparison excludes NaN where that differs.
+// An unknown operand keeps the result unknown.
+func numberComparisonSQL(operands binarySQLOperands, operation, operator string) exp.Expression {
+	left, right := operands.left, operands.right
+	comparison := goqu.L("? "+operator+" ?", left, right)
+	leftNaN, rightNaN := mayBeNaN(*operands.leftValue), mayBeNaN(*operands.rightValue)
+	switch {
+	case operation == "$eq" && leftNaN && rightNaN:
+		return goqu.L("(? AND ? <> 'NaN'::double precision)", comparison, left)
+	case operation == "$ne" && leftNaN && rightNaN:
+		return goqu.L("(? OR (? = 'NaN'::double precision AND ? = 'NaN'::double precision))", comparison, left, right)
+	case (operation == "$gt" || operation == "$ge") && leftNaN:
+		return goqu.L("(? AND ?)", comparison, notNaNSQL(left, *operands.rightValue, right))
+	case (operation == "$lt" || operation == "$le") && rightNaN:
+		return goqu.L("(? AND ?)", comparison, notNaNSQL(right, *operands.leftValue, left))
+	default:
+		return comparison
+	}
+}
+
+// mayBeNaN reports whether an operand of a number comparison can be NaN: only a $numCast can.
+func mayBeNaN(v Value) bool {
+	return v.NumCast != nil
+}
+
+// notNaNSQL is true when value is not NaN and unknown when the other operand is unknown.
+func notNaNSQL(value interface{}, other Value, otherSQL interface{}) exp.Expression {
+	if other.NumVal != nil {
+		return goqu.L("? <> 'NaN'::double precision", value)
+	}
+	return goqu.L("(? <> 'NaN'::double precision OR (?) IS NULL)", value, otherSQL)
 }
 
 // safeCastSQLValue applies a PostgreSQL cast to the provided SQL value.
@@ -3188,10 +3272,6 @@ func safeCastSQLValue(sqlValue interface{}, targetType string) exp.Expression {
 		return instantSQLValue(xsdDateTimeSQLText(sqlValue))
 	case "time":
 		return timeInstantSQLValue(xsdTimeSQLText(sqlValue))
-	case "double precision":
-		return totalCastSQLValue(sqlValue, targetType, "double precision")
-	case "boolean":
-		return totalCastSQLValue(sqlValue, targetType, "boolean")
 	case "hex":
 		return hexCastSQLValue(sqlValue)
 	default:
@@ -3200,19 +3280,12 @@ func safeCastSQLValue(sqlValue interface{}, targetType string) exp.Expression {
 	}
 }
 
-// hexCastSQLValue casts an SQL value to a hex literal the way normalizeHexString does: trimmed,
-// upper case, and of the form 16#<hex digits>, or NULL otherwise.
+// hexCastSQLValue casts an SQL value to a hex value the way normalizeHexString does: trimmed,
+// upper case, of the form 16#<hex digits>, and without leading zeros, or NULL otherwise.
 func hexCastSQLValue(sqlValue interface{}) exp.Expression {
 	normalized := goqu.Func("upper", goqu.Func("btrim", goqu.L("?::text", sqlValue), hexWhitespace))
-	return goqu.L("substring(? from ?)", normalized, `^16#[0-9A-F]+$`)
-}
-
-func totalCastSQLValue(sqlValue interface{}, targetType string, validationType string) exp.Expression {
-	return goqu.L(
-		"basyx_validated_cast_input(?::text, ?)::"+targetType,
-		sqlValue,
-		validationType,
-	)
+	lexical := goqu.L("substring(? from ?)", normalized, `^16#[0-9A-F]+$`)
+	return goqu.Func("regexp_replace", lexical, `^16#0+([0-9A-F])`, `16#\1`)
 }
 
 // normalizeLiteralForSQL converts grammar literals to safe SQL encodable values.

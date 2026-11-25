@@ -149,6 +149,31 @@ target type `xs:integer`.
 - A number or Boolean literal inside a cast is bound as its `xs:string`, so
   drivers that bind arguments encode it as text and a negative number cannot bind
   tighter than the cast.
+- `$numCast` of text accepts the `xs:double` lexical space after trimming XSD
+  whitespace: decimal and scientific notation, `INF`, `+INF`, `-INF`, and `NaN`.
+  PostgreSQL spellings such as `inf`, `Infinity`, `0x10`, or `1_000` yield no
+  value. Values round to the nearest double, so `1e-400` is `0` and `1e400` is
+  `INF`.
+- `$boolCast` of text accepts only `true`, `false`, `1`, and `0` after trimming
+  XSD whitespace; PostgreSQL spellings such as `t`, `yes`, or `on` and other
+  whitespace such as a no-break space yield no value.
+- Numbers compare as XPath compares `xs:double` values: `NaN` equals no number,
+  not even itself, and is neither less nor greater than any number, so only
+  `$ne` holds. PostgreSQL treats `NaN` as equal to itself and greater than every
+  number; the generated SQL excludes it where that differs.
+- `$gt`, `$ge`, `$lt`, and `$le` order strings by Unicode code point, the XPath
+  default collation, with `COLLATE "C"` in SQL, never by the database collation.
+  Such range comparisons cannot use indexes built with another collation.
+- Hex values written `16#…` are non-negative integers in base 16, although the
+  casting table names `xs:hexBinary`, whose lexical space has no `16#` prefix.
+  `$hexCast` and `$hexVal` normalize to upper case without leading zeros, so
+  `16#0A` equals `16#A`, and ordering compares the numbers. A field compared
+  with a hex operand is cast to hex like the other typed operands.
+
+The `xs:double` cast decides values beyond the range of a double from the
+decimal exponent of the first significant digit and converts the rest through
+`numeric`, keeping the first 800 significant digits and whether a non-zero digit
+follows, which rounds like the complete decimal.
 
 ## Quick mental model (no background required)
 

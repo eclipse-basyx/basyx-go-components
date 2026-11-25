@@ -33,6 +33,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/doug-martin/goqu/v9"
@@ -73,14 +74,69 @@ func TestConstantFoldingMatchesPostgreSQL(t *testing.T) {
 		{"string of a Boolean literal", `{"$eq":[{"$strCast":{"$boolean":false}},{"$strVal":"false"}]}`, xpathTrue},
 		{"hex of a Boolean literal", `{"$eq":[{"$hexCast":{"$boolean":true}},{"$hexVal":"16#1"}]}`, nil},
 		{"hex of a number literal", `{"$eq":[{"$hexCast":{"$numVal":-1}},{"$hexVal":"16#1"}]}`, nil},
-		{"number of a Boolean literal", `{"$eq":[{"$numCast":{"$boolean":true}},{"$numVal":1}]}`, xpathTrue},
-		{"number of a cast Boolean", `{"$eq":[{"$numCast":{"$boolCast":{"$strVal":"false"}}},{"$numVal":0}]}`, xpathTrue},
+		{"Boolean true", `{"$eq":[{"$boolCast":{"$strVal":"true"}},{"$boolean":true}]}`, xpathTrue},
+		{"Boolean one with XSD whitespace", `{"$eq":[{"$boolCast":{"$strVal":"\t1 "}},{"$boolean":true}]}`, xpathTrue},
+		{"Boolean zero", `{"$eq":[{"$boolCast":{"$strVal":"0"}},{"$boolean":false}]}`, xpathTrue},
+		{"Boolean t is no xs:boolean", `{"$eq":[{"$boolCast":{"$strVal":"t"}},{"$boolean":true}]}`, nil},
+		{"Boolean yes is no xs:boolean", `{"$eq":[{"$boolCast":{"$strVal":"yes"}},{"$boolean":true}]}`, nil},
+		{"Boolean on is no xs:boolean", `{"$eq":[{"$boolCast":{"$strVal":"on"}},{"$boolean":true}]}`, nil},
+		{"Boolean is case-sensitive", `{"$eq":[{"$boolCast":{"$strVal":"TRUE"}},{"$boolean":true}]}`, nil},
+		{"Boolean prefix", `{"$eq":[{"$boolCast":{"$strVal":"tr"}},{"$boolean":true}]}`, nil},
+		{"no-break space is no XSD whitespace", `{"$eq":[{"$boolCast":{"$strVal":"\u00a0true"}},{"$boolean":true}]}`, nil},
 		{"Boolean of a number literal", `{"$eq":[{"$boolCast":{"$numVal":2}},{"$boolean":true}]}`, xpathTrue},
 		{"Boolean of zero", `{"$eq":[{"$boolCast":{"$numVal":0}},{"$boolean":false}]}`, xpathTrue},
 		{"Boolean of a cast number", `{"$eq":[{"$boolCast":{"$numCast":{"$strVal":"-2.5"}}},{"$boolean":true}]}`, xpathTrue},
 		{"Boolean of NaN", `{"$eq":[{"$boolCast":{"$numCast":{"$strVal":"NaN"}}},{"$boolean":false}]}`, xpathTrue},
 		{"Boolean of negative zero", `{"$eq":[{"$boolCast":{"$numCast":{"$strVal":"-0"}}},{"$boolean":false}]}`, xpathTrue},
 		{"Boolean of a year", `{"$eq":[{"$boolCast":{"$year":{"$dateTimeVal":"2024-01-01T00:00:00Z"}}},{"$boolean":true}]}`, xpathTrue},
+		{"number of a Boolean literal", `{"$eq":[{"$numCast":{"$boolean":true}},{"$numVal":1}]}`, xpathTrue},
+		{"number of a cast Boolean", `{"$eq":[{"$numCast":{"$boolCast":{"$strVal":"false"}}},{"$numVal":0}]}`, xpathTrue},
+		{"number with XSD whitespace", `{"$eq":[{"$numCast":{"$strVal":" 1\t"}},{"$numVal":1}]}`, xpathTrue},
+		{"hexadecimal is no xs:double", `{"$eq":[{"$numCast":{"$strVal":"0x10"}},{"$numVal":16}]}`, nil},
+		{"inf is no xs:double", `{"$gt":[{"$numCast":{"$strVal":"inf"}},{"$numVal":1}]}`, nil},
+		{"Infinity is no xs:double", `{"$gt":[{"$numCast":{"$strVal":"Infinity"}},{"$numVal":1}]}`, nil},
+		{"INF", `{"$gt":[{"$numCast":{"$strVal":"INF"}},{"$numVal":1e308}]}`, xpathTrue},
+		{"+INF", `{"$eq":[{"$numCast":{"$strVal":"+INF"}},{"$numCast":{"$strVal":"INF"}}]}`, xpathTrue},
+		{"-INF", `{"$lt":[{"$numCast":{"$strVal":"-INF"}},{"$numVal":-1e308}]}`, xpathTrue},
+		{"string of -INF", `{"$eq":[{"$strCast":{"$numCast":{"$strVal":"-INF"}}},{"$strVal":"-INF"}]}`, xpathTrue},
+		{"string of NaN", `{"$eq":[{"$strCast":{"$numCast":{"$strVal":"NaN"}}},{"$strVal":"NaN"}]}`, xpathTrue},
+		{"trailing point", `{"$eq":[{"$numCast":{"$strVal":"1."}},{"$numVal":1}]}`, xpathTrue},
+		{"leading point", `{"$eq":[{"$numCast":{"$strVal":"+.5"}},{"$numVal":0.5}]}`, xpathTrue},
+		{"exponent without digits", `{"$eq":[{"$numCast":{"$strVal":"1e"}},{"$numVal":1}]}`, nil},
+		{"underflow rounds to zero", `{"$eq":[{"$numCast":{"$strVal":"1e-400"}},{"$numVal":0}]}`, xpathTrue},
+		{"underflow keeps the sign", `{"$eq":[{"$strCast":{"$numCast":{"$strVal":"-1e-400"}}},{"$strVal":"-0"}]}`, xpathTrue},
+		{"overflow rounds to INF", `{"$eq":[{"$numCast":{"$strVal":"1e400"}},{"$numCast":{"$strVal":"INF"}}]}`, xpathTrue},
+		{"huge exponent", `{"$eq":[{"$numCast":{"$strVal":"1e99999999999999999999"}},{"$numCast":{"$strVal":"INF"}}]}`, xpathTrue},
+		{"zero with huge exponent", `{"$eq":[{"$numCast":{"$strVal":"0e99999999999999999999"}},{"$numVal":0}]}`, xpathTrue},
+		{"tiny with huge exponent", `{"$eq":[{"$numCast":{"$strVal":"10e-99999999999999999999"}},{"$numVal":0}]}`, xpathTrue},
+		{"below half the smallest subnormal", `{"$eq":[{"$numCast":{"$strVal":"2.4703282292062327e-324"}},{"$numVal":0}]}`, xpathTrue},
+		{"above half the smallest subnormal", `{"$eq":[{"$numCast":{"$strVal":"2.4703282292062328e-324"}},{"$numVal":5e-324}]}`, xpathTrue},
+		{"largest double", `{"$eq":[{"$numCast":{"$strVal":"1.7976931348623158e308"}},{"$numVal":1.7976931348623157e308}]}`, xpathTrue},
+		{"beyond the largest double", `{"$eq":[{"$numCast":{"$strVal":"1.7976931348623159e308"}},{"$numCast":{"$strVal":"INF"}}]}`, xpathTrue},
+		{"tie rounds to even", `{"$eq":[{"$numCast":{"$strVal":"1.00000000000000011102230246251565404236316680908203125"}},{"$numVal":1}]}`, xpathTrue},
+		{"digits beyond 800 break a tie", `{"$eq":[{"$numCast":{"$strVal":"1.00000000000000011102230246251565404236316680908203125` + strings.Repeat("0", 900) + `1"}},{"$numVal":1.0000000000000002}]}`, xpathTrue},
+		{"NaN is not greater", `{"$gt":[{"$numCast":{"$strVal":"NaN"}},{"$numVal":1}]}`, xpathFalse},
+		{"NaN is not less", `{"$lt":[{"$numCast":{"$strVal":"NaN"}},{"$numVal":1}]}`, xpathFalse},
+		{"nothing is greater than NaN", `{"$gt":[{"$numVal":1},{"$numCast":{"$strVal":"NaN"}}]}`, xpathFalse},
+		{"nothing is less or equal to NaN", `{"$le":[{"$numVal":1},{"$numCast":{"$strVal":"NaN"}}]}`, xpathFalse},
+		{"NaN is not equal to itself", `{"$eq":[{"$numCast":{"$strVal":"NaN"}},{"$numCast":{"$strVal":"NaN"}}]}`, xpathFalse},
+		{"NaN is unequal to itself", `{"$ne":[{"$numCast":{"$strVal":"NaN"}},{"$numCast":{"$strVal":"NaN"}}]}`, xpathTrue},
+		{"NaN is not greater or equal to itself", `{"$ge":[{"$numCast":{"$strVal":"NaN"}},{"$numCast":{"$strVal":"NaN"}}]}`, xpathFalse},
+		{"NaN is unequal to a number", `{"$ne":[{"$numCast":{"$strVal":"NaN"}},{"$numVal":1}]}`, xpathTrue},
+		{"negated NaN comparison", `{"$not":{"$gt":[{"$numCast":{"$strVal":"NaN"}},{"$numVal":1}]}}`, xpathTrue},
+		{"failed cast against NaN has no value", `{"$gt":[{"$numCast":{"$strVal":"x"}},{"$numCast":{"$strVal":"NaN"}}]}`, nil},
+		{"NaN against a failed cast has no value", `{"$ge":[{"$numCast":{"$strVal":"NaN"}},{"$numCast":{"$strVal":"x"}}]}`, nil},
+		{"failed cast unequal to NaN has no value", `{"$ne":[{"$numCast":{"$strVal":"x"}},{"$numCast":{"$strVal":"NaN"}}]}`, nil},
+		{"code point order of case", `{"$lt":[{"$strVal":"a"},{"$strVal":"M"}]}`, xpathFalse},
+		{"code point order of case, reversed", `{"$gt":[{"$strVal":"a"},{"$strVal":"M"}]}`, xpathTrue},
+		{"code point order beyond ASCII", `{"$gt":[{"$strVal":"é"},{"$strVal":"f"}]}`, xpathTrue},
+		{"character-wise order of digits", `{"$gt":[{"$strVal":"11"},{"$strVal":"2"}]}`, xpathFalse},
+		{"code point order of punctuation", `{"$lt":[{"$strVal":"a-b"},{"$strVal":"ab"}]}`, xpathTrue},
+		{"hex leading zeros", `{"$eq":[{"$hexVal":"16#0A"},{"$hexVal":"16#A"}]}`, xpathTrue},
+		{"hex order is numeric", `{"$gt":[{"$hexVal":"16#10"},{"$hexVal":"16#9"}]}`, xpathTrue},
+		{"cast hex order is numeric", `{"$lt":[{"$hexCast":{"$strVal":" 16#00f "}},{"$hexVal":"16#10"}]}`, xpathTrue},
+		{"hex zero", `{"$eq":[{"$hexCast":{"$strVal":"16#0"}},{"$hexVal":"16#000"}]}`, xpathTrue},
+		{"string of a cast hex", `{"$eq":[{"$strCast":{"$hexCast":{"$strVal":"16#00a"}}},{"$strVal":"16#A"}]}`, xpathTrue},
 	}
 	db := openConstantFoldingDatabase(t)
 	for _, testCase := range cases {
@@ -144,6 +200,108 @@ func TestTimestampFieldsCompareAsText(t *testing.T) {
 	}
 }
 
+// storedValueCase compares the stored text value of $aas#idShort with a typed operand, which
+// casts the field implicitly.
+type storedValueCase struct {
+	name, stored, condition string
+	want                    *bool
+}
+
+// TestStoredValuesCastAsXPath checks the implicit casts of a stored text value in SQL.
+func TestStoredValuesCastAsXPath(t *testing.T) {
+	cases := []storedValueCase{
+		{"NaN is not greater than a number", "NaN", `{"$gt":[{"$field":"$aas#idShort"},{"$numVal":100}]}`, xpathFalse},
+		{"NaN is not greater or equal to a number", "NaN", `{"$ge":[{"$field":"$aas#idShort"},{"$numVal":-1e308}]}`, xpathFalse},
+		{"NaN is unequal to a number", "NaN", `{"$ne":[{"$field":"$aas#idShort"},{"$numVal":1}]}`, xpathTrue},
+		{"INF is greater than every finite number", "INF", `{"$gt":[{"$field":"$aas#idShort"},{"$numVal":1.7976931348623157e308}]}`, xpathTrue},
+		{"PostgreSQL infinity spelling is no xs:double", "infinity", `{"$gt":[{"$field":"$aas#idShort"},{"$numVal":100}]}`, nil},
+		{"hexadecimal number is no xs:double", "0x10", `{"$eq":[{"$field":"$aas#idShort"},{"$numVal":16}]}`, nil},
+		{"underflow is zero", " 1e-400 ", `{"$eq":[{"$field":"$aas#idShort"},{"$numVal":0}]}`, xpathTrue},
+		{"yes is no xs:boolean", "yes", `{"$eq":[{"$field":"$aas#idShort"},{"$boolean":true}]}`, nil},
+		{"t is no xs:boolean", "t", `{"$eq":[{"$field":"$aas#idShort"},{"$boolean":true}]}`, nil},
+		{"one is true", "1", `{"$eq":[{"$field":"$aas#idShort"},{"$boolean":true}]}`, xpathTrue},
+		{"strings order by code point", "a", `{"$lt":[{"$field":"$aas#idShort"},{"$strVal":"M"}]}`, xpathFalse},
+		{"hex orders numerically", "16#9", `{"$gt":[{"$field":"$aas#idShort"},{"$hexVal":"16#10"}]}`, xpathFalse},
+		{"hex ignores leading zeros", " 16#00a", `{"$eq":[{"$field":"$aas#idShort"},{"$hexVal":"16#A"}]}`, xpathTrue},
+		{"text is no hex", "ten", `{"$ne":[{"$field":"$aas#idShort"},{"$hexVal":"16#A"}]}`, nil},
+	}
+	db := openConstantFoldingDatabase(t)
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			var expression grammar.LogicalExpression
+			require.NoError(t, json.Unmarshal([]byte(testCase.condition), &expression))
+			sqlExpression, _, err := expression.EvaluateToExpression(nil)
+			require.NoError(t, err)
+			row := goqu.L("(VALUES (?::text)) AS aas(id_short)", testCase.stored)
+			for _, prepared := range []bool{false, true} {
+				query, args, err := goqu.Dialect(common.Dialect).From(row).Select(goqu.L("(?)", sqlExpression)).Prepared(prepared).ToSQL()
+				require.NoError(t, err)
+				var value sql.NullBool
+				require.NoError(t, db.QueryRowContext(t.Context(), query, args...).Scan(&value), query)
+				require.Equal(t, testCase.want, nullableBool(value), query)
+			}
+		})
+	}
+}
+
+// TestRandomLexicalFormsMatchPostgreSQL compares Go folding and PostgreSQL for $numCast and
+// $boolCast of random text near the xs:double and xs:boolean lexical spaces.
+func TestRandomLexicalFormsMatchPostgreSQL(t *testing.T) {
+	db := openConstantFoldingDatabase(t)
+	random := rand.New(rand.NewPCG(1389, 2026)) //nolint:gosec // Reproducible test inputs, not secrets.
+	for range 1500 {
+		text := randomNumberLexical(random)
+		requireCastTextAgrees(t, db, fmt.Sprintf(`{"$strCast":{"$numCast":{"$strVal":%s}}}`, jsonString(t, text)))
+		requireCastTextAgrees(t, db, fmt.Sprintf(`{"$strCast":{"$boolCast":{"$strVal":%s}}}`, jsonString(t, randomBooleanLexical(random))))
+	}
+}
+
+func randomNumberLexical(random *rand.Rand) string {
+	pick := func(options ...string) string { return options[random.IntN(len(options))] }
+	digits := func(maximum int) string {
+		text := make([]byte, random.IntN(maximum+1))
+		for index := range text {
+			text[index] = "0123456789"[random.IntN(10)]
+		}
+		return string(text)
+	}
+	if random.IntN(8) == 0 {
+		return pick(" \t", "", "\u00a0", "\v") + pick("INF", "+INF", "-INF", "NaN", "inf", "Infinity", "nan", "-NaN", "+NaN", "0x1p3", "1_0") + pick("", " ", "\r")
+	}
+	mantissa := pick("", "0", "00") + digits(25) + pick("", ".", "."+digits(25))
+	exponent := ""
+	if random.IntN(2) == 0 {
+		exponent = pick("e", "E") + pick("", "+", "-") + pick(digits(3), digits(25), "0000"+digits(2))
+	}
+	return pick("", " ", "\t", "\u00a0") + pick("", "+", "-", "--") + mantissa + exponent + pick("", " ", "\r", "x")
+}
+
+func randomBooleanLexical(random *rand.Rand) string {
+	words := []string{"true", "false", "1", "0", "t", "f", "yes", "no", "on", "off", "TRUE", "True", "tr", "fals", "01", "1.0", "y", "n", ""}
+	spaces := []string{"", " ", "\t", "\r", "\u00a0", "\v"}
+	return spaces[random.IntN(len(spaces))] + words[random.IntN(len(words))] + spaces[random.IntN(len(spaces))]
+}
+
+// requireCastTextAgrees checks that Go folds a string-valued operand to the text PostgreSQL
+// computes for it. When PostgreSQL yields NULL, Go must not fold the operand to a value; it
+// may leave the condition to the database.
+func requireCastTextAgrees(t *testing.T, db rowQuerier, operand string) {
+	t.Helper()
+	var value grammar.Value
+	require.NoError(t, json.Unmarshal([]byte(operand), &value), operand)
+	var sqlText sql.NullString
+	query, args := constantSelectSQL(t, goqu.L("(?)", stringOperandSQL(t, value)), true)
+	require.NoError(t, db.QueryRowContext(t.Context(), query, args...).Scan(&sqlText), operand)
+	condition := fmt.Sprintf(`{"$eq":[%s,{"$strVal":%s}]}`, operand, jsonString(t, sqlText.String))
+	goResult, _ := evaluateConstantCondition(t, db, condition)
+	if !sqlText.Valid {
+		require.Nil(t, goResult.value, condition)
+		return
+	}
+	require.True(t, goResult.decided, condition)
+	require.Equal(t, xpathTrue, goResult.value, condition)
+}
+
 // TestRandomNumberStringsMatchPostgreSQL compares Go folding and PostgreSQL for $strCast of
 // random numbers, literal and cast from text.
 func TestRandomNumberStringsMatchPostgreSQL(t *testing.T) {
@@ -159,7 +317,7 @@ func TestRandomNumberStringsMatchPostgreSQL(t *testing.T) {
 		text := strconv.FormatFloat(number, 'g', -1, 64)
 		for _, operand := range []string{
 			fmt.Sprintf(`{"$numVal":%s}`, literal),
-			fmt.Sprintf(`{"$numCast":{"$strVal":%q}}`, text),
+			fmt.Sprintf(`{"$numCast":{"$strVal":%s}}`, jsonString(t, text)),
 		} {
 			condition := fmt.Sprintf(`{"$strCast":%s}`, operand)
 			requireConstantStringsAgree(t, db, condition)
@@ -218,16 +376,7 @@ type rowQuerier interface {
 // PostgreSQL computes for it.
 func requireConstantStringsAgree(t *testing.T, db rowQuerier, operand string) {
 	t.Helper()
-	var value grammar.Value
-	require.NoError(t, json.Unmarshal([]byte(operand), &value), operand)
-	var sqlText sql.NullString
-	query, args := constantSelectSQL(t, goqu.L("(?)", stringOperandSQL(t, value)), true)
-	require.NoError(t, db.QueryRowContext(t.Context(), query, args...).Scan(&sqlText), operand)
-	require.True(t, sqlText.Valid, operand)
-	condition := fmt.Sprintf(`{"$eq":[%s,{"$strVal":%q}]}`, operand, sqlText.String)
-	goResult, _ := evaluateConstantCondition(t, db, condition)
-	require.True(t, goResult.decided, condition)
-	require.Equal(t, xpathTrue, goResult.value, condition)
+	requireCastTextAgrees(t, db, operand)
 }
 
 func stringOperandSQL(t *testing.T, value grammar.Value) exp.Expression {
@@ -298,4 +447,11 @@ func openConstantFoldingDatabase(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	return db
+}
+
+func jsonString(t *testing.T, text string) string {
+	t.Helper()
+	encoded, err := json.Marshal(text)
+	require.NoError(t, err)
+	return string(encoded)
 }

@@ -26,7 +26,10 @@
 package grammar
 
 import (
+	"errors"
+	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -91,10 +94,88 @@ func canonicalDoubleSQLText(sqlValue interface{}) exp.Expression {
 	return goqu.L(canonicalDoubleSQL, xsdDoubleDecimalMin, xsdDoubleDecimalMax, sqlValue)
 }
 
-// xsdDoubleOverflowSQL is the smallest decimal that rounds to infinity as a double. PostgreSQL
-// raises an error when it converts this or a larger numeric to double precision. Numeric powers of
-// two with integer exponents are exact.
-const xsdDoubleOverflowSQL = "(power(2::numeric, 1024) - power(2::numeric, 970))"
+// xsdDoubleOverflowSQL is the smallest decimal that rounds to infinity as a double, and
+// xsdDoubleUnderflowSQL tests whether a positive numeric rounds to zero, at most 2^-1075.
+// PostgreSQL raises an error instead of rounding a numeric beyond either bound to double
+// precision. Numeric powers of two with integer exponents are exact.
+const (
+	xsdDoubleOverflowSQL  = "(power(2::numeric, 1024) - power(2::numeric, 970))"
+	xsdDoubleUnderflowSQL = "%s * power(2::numeric, 1075) <= 1"
+)
+
+// xsdDoubleLexicalSQLPattern matches the finite xs:double lexical forms without nested optional
+// groups, which PostgreSQL evaluates an order of magnitude slower.
+const xsdDoubleLexicalSQLPattern = `^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`
+
+var xsdDoubleLexical = regexp.MustCompile(xsdDoubleLexicalSQLPattern)
+
+// xsdDoubleSignificantDigits bounds the digits that decide how a decimal rounds to a double. A
+// decimal halfway between two doubles has at most 767 significant digits, so the first 800
+// digits and whether any non-zero digit follows round like the complete decimal.
+const xsdDoubleSignificantDigits = 800
+
+// parseXSDDouble casts text to xs:double as XPath does: the xs:double lexical space after
+// trimming XSD whitespace, rounded to the nearest double, so that "1e-400" is 0 and "1e400" INF.
+func parseXSDDouble(text string) (float64, bool) {
+	trimmed := strings.Trim(text, xsdWhitespace)
+	switch trimmed {
+	case "INF", "+INF":
+		return math.Inf(1), true
+	case "-INF":
+		return math.Inf(-1), true
+	case "NaN":
+		return math.NaN(), true
+	}
+	if !xsdDoubleLexical.MatchString(trimmed) {
+		return 0, false
+	}
+	value, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0, false
+	}
+	return value, true
+}
+
+// numberLiteral returns a number as an operand. NaN and the infinities have no JSON number and no
+// SQL literal, so they stay the $numCast of their xs:string.
+func numberLiteral(value float64) Value {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		text := StandardString(canonicalDoubleString(value))
+		return Value{NumCast: &Value{StrVal: &text}}
+	}
+	return Value{NumVal: &value}
+}
+
+// xsdDoubleSQLValue casts SQL text to double precision the way parseXSDDouble does, or NULL. The
+// decimal exponent of the first significant digit decides values beyond the range of a double
+// before PostgreSQL converts the rest as a numeric. The operand is bound once in a subquery
+// fenced with OFFSET 0.
+func xsdDoubleSQLValue(sqlValue interface{}) exp.Expression {
+	return goqu.L(xsdDoubleSQL,
+		xsdDoubleSignificantDigits, xsdDoubleSignificantDigits, xsdDoubleLexicalSQLPattern, xsdTrimmedSQLText(sqlValue))
+}
+
+var xsdDoubleSQL = strings.Join([]string{
+	"(SELECT CASE",
+	"WHEN lexical IN ('INF', '+INF') THEN 'Infinity'::double precision",
+	"WHEN lexical = '-INF' THEN '-Infinity'::double precision",
+	"WHEN lexical = 'NaN' THEN 'NaN'::double precision",
+	"ELSE CASE WHEN lexical LIKE '-%' THEN -1 ELSE 1 END * CASE",
+	"WHEN significant = '' OR exponent10 < -324 THEN 0::double precision",
+	"WHEN exponent10 > 308 THEN 'Infinity'::double precision",
+	"ELSE (SELECT CASE WHEN magnitude >= " + xsdDoubleOverflowSQL + " THEN 'Infinity'::double precision",
+	"WHEN " + fmt.Sprintf(xsdDoubleUnderflowSQL, "magnitude") + " THEN 0::double precision ELSE magnitude::double precision END",
+	"FROM (SELECT ('0.' || left(significant, ?) || CASE WHEN length(significant) > ? THEN '1' ELSE '' END",
+	"|| 'e' || (exponent10 + 1)::text)::numeric AS magnitude) AS xsd_double_magnitude) END",
+	"END",
+	"FROM (SELECT CASE WHEN trimmed IN ('INF', '+INF', '-INF', 'NaN') THEN trimmed ELSE substring(trimmed from ?) END AS lexical",
+	"FROM (SELECT ? AS trimmed) AS xsd_double_input OFFSET 0) AS xsd_double_lexical,",
+	"LATERAL (SELECT replace(substring(lexical from '^[+-]?([0-9.]*)'), '.', '') AS digits,",
+	"length(substring(lexical from '^[+-]?([0-9]*)')) AS integer_digits,",
+	"COALESCE(substring(lexical from '[eE]([+-]?[0-9]+)$'), '0')::numeric AS exponent) AS xsd_double_mantissa,",
+	"LATERAL (SELECT rtrim(ltrim(digits, '0'), '0') AS significant,",
+	"exponent + integer_digits - (length(digits) - length(ltrim(digits, '0'))) - 1 AS exponent10) AS xsd_double_parts)",
+}, " ")
 
 var canonicalDoubleSQL = strings.Join([]string{
 	"(SELECT CASE",

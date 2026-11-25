@@ -26,6 +26,7 @@
 package grammar
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -79,4 +80,54 @@ func TestCastOfNumberLiteralBindsText(t *testing.T) {
 	_, args, err := goqu.Dialect("postgres").Select(expression).Prepared(true).ToSQL()
 	require.NoError(t, err)
 	require.Equal(t, []any{"-1", "-1"}, args)
+}
+
+func TestParseXSDDouble(t *testing.T) {
+	valid := []struct {
+		text string
+		want float64
+	}{
+		{"1", 1}, {" 1.5\t", 1.5}, {"+.5", 0.5}, {"1.", 1}, {"-1E3", -1000}, {"1e-400", 0},
+		{"1e400", math.Inf(1)}, {"INF", math.Inf(1)}, {"+INF", math.Inf(1)}, {"-INF", math.Inf(-1)}, {"0001e00002", 100},
+	}
+	for _, testCase := range valid {
+		got, ok := parseXSDDouble(testCase.text)
+		require.True(t, ok, testCase.text)
+		require.Equal(t, testCase.want, got, testCase.text)
+	}
+	nan, ok := parseXSDDouble("NaN")
+	require.True(t, ok)
+	require.True(t, math.IsNaN(nan))
+	for _, text := range []string{"", "inf", "Infinity", "nan", "-NaN", "0x10", "1_000", "1e", "--1", "1 2", "\u00a01", "\v1", "."} {
+		_, ok := parseXSDDouble(text)
+		require.False(t, ok, text)
+	}
+}
+
+func TestParseXSDBoolean(t *testing.T) {
+	for _, testCase := range []struct {
+		text string
+		want bool
+	}{{"true", true}, {" 1\n", true}, {"false", false}, {"\t0", false}} {
+		got, ok := parseXSDBoolean(testCase.text)
+		require.True(t, ok, testCase.text)
+		require.Equal(t, testCase.want, got, testCase.text)
+	}
+	for _, text := range []string{"t", "yes", "on", "y", "TRUE", "True", "tr", "01", "\u00a0true", ""} {
+		_, ok := parseXSDBoolean(text)
+		require.False(t, ok, text)
+	}
+	require.True(t, numberToBoolean(-2.5))
+	require.False(t, numberToBoolean(math.Copysign(0, -1)))
+	require.False(t, numberToBoolean(math.NaN()))
+}
+
+func TestNonFiniteNumbersStayCasts(t *testing.T) {
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		operand := numberLiteral(value)
+		require.Nil(t, operand.NumVal)
+		require.NotNil(t, operand.NumCast)
+		_, err := json.Marshal(operand)
+		require.NoError(t, err)
+	}
 }

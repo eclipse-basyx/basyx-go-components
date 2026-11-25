@@ -1,0 +1,7 @@
+kind: fixed
+body: $numCast and $boolCast, including the implicit casts of fields compared with numbers and Booleans, accept only the XPath lexical forms. Numbers accept decimal and scientific notation, INF, +INF, -INF, and NaN after trimming XSD whitespace, and round to the nearest double, so "1e-400" is 0; PostgreSQL spellings such as "inf", "Infinity", or "0x10" yield no value. Booleans accept only "true", "false", "1", and "0"; spellings such as "t", "yes", or "on" yield no value. NaN is neither equal to, less than, nor greater than any number.
+time: 2026-12-01T10:03:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: 947
+    SecurityImpact: Access rules evaluated in the database matched stored values that XPath rejects or orders differently. A stored "NaN" satisfied every $gt and $ge comparison with a number, and stored values such as "t" or "yes" satisfied Boolean conditions. Such rules now match only values the query language accepts.
