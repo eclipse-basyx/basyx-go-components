@@ -54,9 +54,12 @@ func basicEventElementBody(submodelID string, direction string, state string) ma
 }
 
 func TestBasicEventElementUpdateAcceptsAllDirectionAndStateLiterals(t *testing.T) {
-	for name, baseURL := range map[string]string{"default": submodelRepositoryBaseURL, "strict": submodelRepositoryStrictBaseURL} {
+	for name, baseURL := range map[string]func(*testing.T) string{
+		"default": func(*testing.T) string { return submodelRepositoryBaseURL },
+		"strict":  requireStrictRepository,
+	} {
 		t.Run(name, func(t *testing.T) {
-			submodelID, elementEndpoint := createBasicEventElementSubmodel(t, baseURL)
+			submodelID, elementEndpoint := createBasicEventElementSubmodel(t, baseURL(t))
 			updates := []struct {
 				method    string
 				direction string
@@ -64,8 +67,10 @@ func TestBasicEventElementUpdateAcceptsAllDirectionAndStateLiterals(t *testing.T
 			}{
 				{http.MethodPut, "output", "on"},
 				{http.MethodPut, "input", "off"},
+				{http.MethodPut, "input", "on"},
 				{http.MethodPut, "output", "off"},
 				{http.MethodPatch, "input", "on"},
+				{http.MethodPatch, "input", "off"},
 				{http.MethodPatch, "output", "off"},
 				{http.MethodPatch, "output", "on"},
 			}
@@ -94,7 +99,7 @@ func TestBasicEventElementUpdateRejectsMissingDirectionOrState(t *testing.T) {
 }
 
 func TestBasicEventElementUpdateRejectsMaxIntervalForInputDirectionInStrictMode(t *testing.T) {
-	submodelID, elementEndpoint := createBasicEventElementSubmodel(t, submodelRepositoryStrictBaseURL)
+	submodelID, elementEndpoint := createBasicEventElementSubmodel(t, requireStrictRepository(t))
 	element := basicEventElementBody(submodelID, "input", "on")
 	element["maxInterval"] = "PT10S"
 	status, body, err := requestJSON(http.MethodPut, elementEndpoint, element)
