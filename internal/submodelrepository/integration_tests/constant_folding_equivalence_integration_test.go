@@ -149,7 +149,7 @@ func TestTimestampFieldsCompareAsText(t *testing.T) {
 func TestRandomNumberStringsMatchPostgreSQL(t *testing.T) {
 	db := openConstantFoldingDatabase(t)
 	random := rand.New(rand.NewPCG(917, 2026)) //nolint:gosec // Reproducible test inputs, not secrets.
-	numbers := []float64{1e23, -1.529906903274676e17, 9.720726937680768e16, 5e-324, 2.2250738585072014e-308, math.MaxFloat64, 999999.9999999999, 1e6, 1e-6, 9.999999999999999e-7}
+	numbers := []float64{1e23, -2047572414866152.75, 2161636471855163.25, 1.2914366338891388e14, -1.529906903274676e17, 9.720726937680768e16, 5e-324, 2.2250738585072014e-308, math.MaxFloat64, 999999.9999999999, 1e6, 1e-6, 9.999999999999999e-7}
 	for range 400 {
 		numbers = append(numbers, randomFiniteDouble(random))
 	}
