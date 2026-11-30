@@ -102,12 +102,6 @@ func (p PostgreSQLBasicEventElementHandler) Update(submodelID string, idShortOrP
 	if basicEvent.Observed() == nil {
 		return common.NewErrBadRequest(fmt.Sprintf("Missing Field 'Observed' for BasicEventElement with idShortPath '%s'", idShortOrPath))
 	}
-	if basicEvent.Direction() == 0 {
-		return common.NewErrBadRequest(fmt.Sprintf("Missing Field 'Direction' for BasicEventElement with idShortPath '%s'", idShortOrPath))
-	}
-	if basicEvent.State() == 0 {
-		return common.NewErrBadRequest(fmt.Sprintf("Missing Field 'State' for BasicEventElement with idShortPath '%s'", idShortOrPath))
-	}
 
 	// Update with goqu
 	dialect := goqu.Dialect("postgres")
