@@ -5,7 +5,8 @@ services:
       POSTGRES_USER: admin
       POSTGRES_PASSWORD: admin123
       POSTGRES_DB: basyxTestDB
-    command: ["postgres", "-c", "listen_addresses=*"]
+    # JIT compilation dominates short queries against the test data.
+    command: ["postgres", "-c", "listen_addresses=*", "-c", "jit=off"]
     ports:
       - "127.0.0.1:${BASYX_IT_DB_PORT:-6432}:5432"
     healthcheck:
