@@ -53,13 +53,8 @@ type PostgreSQLSubmodelElementListHandler struct {
 //
 // Returns:
 //   - *PostgreSQLSubmodelElementListHandler: Configured SubmodelElementList handler instance
-//   - error: Error if the decorated handler creation fails
-func NewPostgreSQLSubmodelElementListHandler(db *sql.DB) (*PostgreSQLSubmodelElementListHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLSubmodelElementListHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLSubmodelElementListHandler(db *sql.DB) *PostgreSQLSubmodelElementListHandler {
+	return &PostgreSQLSubmodelElementListHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing SubmodelElementList element identified by its idShort or path.
@@ -118,19 +113,6 @@ func (p PostgreSQLSubmodelElementListHandler) Update(submodelID string, idShortO
 	}
 
 	return common.CommitTransactionIfNeeded(tx, localTx)
-}
-
-// Delete removes a SubmodelElementList submodel element from the database.
-// Currently delegates to the decorated handler for base SubmodelElement deletion.
-// SubmodelElementList-specific data is automatically deleted due to foreign key constraints.
-//
-// Parameters:
-//   - idShortOrPath: The idShort or path identifier of the element to delete
-//
-// Returns:
-//   - error: Error if the delete operation fails
-func (p PostgreSQLSubmodelElementListHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of SubmodelElementList elements.

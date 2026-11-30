@@ -115,7 +115,7 @@ func flattenSubmodelElementsForInsert(db *sql.DB, elements []types.ISubmodelElem
 
 	for cursor := 0; cursor < len(pending); cursor++ {
 		item := pending[cursor]
-		handler, handlerErr := GetSMEHandler(item.element, db)
+		handler, handlerErr := GetSMEHandlerByModelType(item.element.ModelType(), db)
 		if handlerErr != nil {
 			return nil, nil, handlerErr
 		}

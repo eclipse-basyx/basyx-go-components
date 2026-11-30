@@ -36,12 +36,6 @@ import (
 	jsoniter "github.com/json-iterator/go"
 )
 
-// SubmodelElementToProcess represents a SubmodelElement along with its ID short path.
-type SubmodelElementToProcess struct {
-	Element     types.ISubmodelElement
-	IdShortPath string
-}
-
 // anyFieldsToUpdate checks if there are any fields to update in a goqu.Record
 func anyFieldsToUpdate(updateRecord goqu.Record) bool {
 	return len(updateRecord) > 0

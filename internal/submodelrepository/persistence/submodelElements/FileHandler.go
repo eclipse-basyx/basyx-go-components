@@ -66,13 +66,8 @@ type PostgreSQLFileHandler struct {
 //
 // Returns:
 //   - *PostgreSQLFileHandler: Configured File handler instance
-//   - error: Error if the decorated handler creation fails
-func NewPostgreSQLFileHandler(db *sql.DB) (*PostgreSQLFileHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLFileHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLFileHandler(db *sql.DB) *PostgreSQLFileHandler {
+	return &PostgreSQLFileHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing File submodel element in the database.
@@ -232,19 +227,6 @@ func releaseReplacedFileContent(ctx context.Context, tx *sql.Tx, elementID int64
 	return deleteManagedFileReference(tx, elementID)
 }
 
-// Delete removes a File submodel element from the database.
-// Currently delegates to the decorated handler for base SubmodelElement deletion.
-// File-specific data is automatically deleted due to foreign key constraints.
-//
-// Parameters:
-//   - idShortOrPath: The idShort or path identifier of the element to delete
-//
-// Returns:
-//   - error: Error if the delete operation fails
-func (p PostgreSQLFileHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
-}
-
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of File elements.
 // It returns the table name and record for inserting into the file_element table.
 //
@@ -311,13 +293,6 @@ func (p PostgreSQLFileHandler) UploadFileAttachmentReader(submodelID string, idS
 	}
 	committed = true
 	return nil
-}
-
-// UploadFileAttachmentTx uploads attachment content using the provided transaction.
-func (p PostgreSQLFileHandler) UploadFileAttachmentTx(tx *sql.Tx, submodelID string, idShortPath string, file *os.File, fileName string) error {
-	return withReopenedUploadFile(file, func(uploadFile io.Reader) error {
-		return p.UploadFileAttachmentReaderTx(tx, submodelID, idShortPath, uploadFile, fileName)
-	})
 }
 
 // UploadFileAttachmentReaderTx uploads attachment content from a reader using the provided transaction.
@@ -839,45 +814,6 @@ func (p PostgreSQLFileHandler) DownloadManagedFileAttachment(ctx context.Context
 	}
 	committed = true
 	return content, metadata.contentType, metadata.fileName, nil
-}
-
-// StreamManagedFileAttachment supplies attachment metadata and a bounded-memory reader.
-//
-// Parameters:
-//   - ctx: Request context preserving authorization and cancellation.
-//   - submodelID: Identifier of the attachment's parent submodel.
-//   - idShortPath: Path of the File submodel element.
-//   - consume: Callback receiving content type, filename, known size, and a scoped reader.
-//
-// Returns:
-//   - error: Lookup, consumer, stream, or transaction error.
-func (p PostgreSQLFileHandler) StreamManagedFileAttachment(
-	ctx context.Context,
-	submodelID string,
-	idShortPath string,
-	consume func(string, string, int64, io.Reader) error,
-) error {
-	if consume == nil {
-		return common.NewInternalServerError("SMREPO-STREAMATTACHMENT-NILCONSUMER stream consumer is required")
-	}
-	tx, err := p.db.BeginTx(ctx, nil)
-	if err != nil {
-		return common.NewInternalServerError("SMREPO-STREAMATTACHMENT-STARTTX " + err.Error())
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-	if err = p.StreamManagedFileAttachmentTx(ctx, tx, submodelID, idShortPath, consume); err != nil {
-		return err
-	}
-	if err = common.CommitTransaction(tx); err != nil {
-		return common.CommitError("SMREPO-STREAMATTACHMENT-COMMIT", err)
-	}
-	committed = true
-	return nil
 }
 
 // StreamManagedFileAttachmentTx supplies attachment metadata and a
