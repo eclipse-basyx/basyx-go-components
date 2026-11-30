@@ -139,7 +139,8 @@ target type `xs:integer`.
 - `$strCast` of a number yields the XPath string of an `xs:double`: decimal
   notation for magnitudes from 0.000001 up to, but excluding, 1000000 (`100`,
   `0.5`), and scientific notation otherwise (`1.0E6`, `-1.5E-7`). Both Go and
-  SQL use the fewest digits that read back as the same value. PostgreSQL prints
+  SQL use the fewest digits that read back as the same value and, of two equally
+  close candidates, the one whose last digit is even. PostgreSQL prints
   a few doubles with more digits, such as `9.999999999999999e+22` for `1e23`, and
   fewer digits when `extra_float_digits` is below 1. The SQL therefore derives the
   exact decimal value from the IEEE 754 bits of the double and searches the

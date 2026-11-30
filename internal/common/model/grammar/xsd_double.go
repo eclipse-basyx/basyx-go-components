@@ -83,7 +83,8 @@ func numberToBooleanSQLValue(sqlValue interface{}) exp.Expression {
 // bits, so the result depends neither on extra_float_digits nor on how PostgreSQL prints doubles.
 // The shortest digits are searched among the decimals next to that exact value: for each
 // precision, the value truncated to it and the next larger decimal. The first that reads back as
-// the double wins, the closer one within a precision. The operand, its exact value, and the
+// the double wins, the closer one within a precision, and of two equally close ones the one whose
+// last digit is even, as strconv.FormatFloat does. The operand, its exact value, and the
 // shortest digits are each bound once in a subquery fenced with OFFSET 0, so PostgreSQL neither
 // copies nor re-evaluates them.
 func canonicalDoubleSQLText(sqlValue interface{}) exp.Expression {
@@ -115,7 +116,9 @@ var canonicalDoubleSQL = strings.Join([]string{
 	"LATERAL (SELECT trunc(printed, digit_count - 1 - printed_parts.exponent10) AS truncated) AS xsd_double_truncated,",
 	"LATERAL (VALUES (truncated), (truncated + ('1e' || (printed_parts.exponent10 - digit_count + 1))::numeric)) AS xsd_double_candidate(candidate)",
 	"WHERE candidate > 0 AND candidate < " + xsdDoubleOverflowSQL + " AND candidate::double precision = abs(d)",
-	"ORDER BY digit_count, abs(candidate - printed), candidate LIMIT 1) AS shortest_text OFFSET 0) AS xsd_double_shortest,",
+	"ORDER BY digit_count, abs(candidate - printed),",
+	"mod(candidate * ('1e' || (digit_count - 1 - printed_parts.exponent10))::numeric, 2)",
+	"LIMIT 1) AS shortest_text OFFSET 0) AS xsd_double_shortest,",
 	decimalPartsSQL("shortest_text", "shortest_parts") + ")",
 }, " ")
 
