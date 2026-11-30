@@ -368,8 +368,7 @@ func TestFailedNumericCastsYieldNoValue(t *testing.T) {
 	t.Parallel()
 
 	abc := StandardString("abc")
-	yes := true
-	for _, operand := range []Value{{StrVal: &abc}, {Boolean: &yes}, {Attribute: map[string]string{"GLOBAL": "UTCNOW"}}} {
+	for _, operand := range []Value{{StrVal: &abc}, {Attribute: map[string]string{"GLOBAL": "UTCNOW"}}} {
 		if value := resolveCastValue(Value{NumCast: &operand}, func(AttributeValue) any { return "2025-01-01T00:00:00Z" }); value != nil {
 			t.Errorf("$numCast of %#v resolved to %#v, want no value", operand, value)
 		}

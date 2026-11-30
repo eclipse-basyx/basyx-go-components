@@ -85,21 +85,24 @@ session TimeZone:
   timestamp range yield no match.
 - TIMESTAMPTZ fields such as `$aasdesc#createdAt` are compared as instants
   directly, so their indexes stay usable, and read as canonical `xs:dateTime`
-  text in UTC with `Z`.
+  text in UTC with `Z`, for example `2024-01-01T08:00:00Z`. String comparisons,
+  `$contains`, `$starts-with`, `$ends-with`, `$regex`, `$strCast`, and `$hexCast`
+  use that text, so they neither fail nor depend on the session TimeZone when
+  implicit casts are disabled. `$contains`, `$starts-with`, and `$ends-with`
+  compare that text literally, so `%` and `_` match only themselves.
 - A field compared with a date-time, time, number, boolean, or hex operand is always
   cast to that type, as the query language requires, even when the simplifier's
   implicit casts are disabled.
 - `$numCast` and `$hexCast` of a date-time or time are type errors in XPath and
-  yield no match. A `$numCast` of any other value that is not a number also
+  yield no match. `$numCast` of a Boolean is `1` or `0`, and `$boolCast` of a
+  number is `false` for zero and NaN and `true` otherwise, as `fn:number` and
+  `fn:boolean` define. A `$numCast` of any other value that is not a number
   yields no match in constant folding, as it does in SQL.
 - A cast of a missing value and a `$regex` over a missing text or pattern count as
   indeterminate in ABAC rules, so a negated rule over them denies. The other
   string operations treat a missing text as a non-match. A `$regex` whose operands are all literals or
   claims is decided in Go with RE2, whose syntax differs slightly from
   PostgreSQL's.
-- With implicit casts disabled, a TIMESTAMPTZ field compared with a string or used
-  in a string operation is not cast: PostgreSQL then parses the string in the
-  session TimeZone or rejects the operation.
 - `$hexCast` trims space, tab, line feed, vertical tab, form feed, and carriage
   return, upper-cases the value, and yields no match unless it has the form
   `16#<hex digits>`, in constant folding and in SQL alike.
@@ -128,6 +131,23 @@ evaluates those an order of magnitude slower. A cast costs roughly 1 to 2 µs pe
 row on a one-million-row scan, depending on how many values are temporal text. Constant folding in Go accepts only
 temporal input whose PostgreSQL result it reproduces exactly and leaves
 everything else to the database.
+
+Numbers follow `fn:number`, which IDTA-01002 names as the definition of
+`$numCast`: they are `xs:double` values, although the casting table calls the
+target type `xs:integer`.
+
+- `$strCast` of a number yields the XPath string of an `xs:double`: decimal
+  notation for magnitudes from 0.000001 up to, but excluding, 1000000 (`100`,
+  `0.5`), and scientific notation otherwise (`1.0E6`, `-1.5E-7`). Both Go and
+  SQL use the fewest digits that read back as the same value. PostgreSQL prints
+  a few doubles with more digits, such as `9.999999999999999e+22` for `1e23`, and
+  fewer digits when `extra_float_digits` is below 1. The SQL therefore derives the
+  exact decimal value from the IEEE 754 bits of the double and searches the
+  shortest neighbouring decimal that reads back as the same double, independent
+  of the session settings.
+- A number or Boolean literal inside a cast is bound as its `xs:string`, so
+  drivers that bind arguments encode it as text and a negative number cannot bind
+  tighter than the cast.
 
 ## Quick mental model (no background required)
 

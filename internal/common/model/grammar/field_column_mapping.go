@@ -76,9 +76,9 @@ func isTimestampField(v Value) bool {
 	return ok
 }
 
-// timestampFieldText renders a TIMESTAMPTZ field value as xs:dateTime text in UTC.
+// timestampFieldText renders a TIMESTAMPTZ field value as canonical xs:dateTime text in UTC with "Z".
 func timestampFieldText(sqlValue interface{}) exp.Expression {
-	return goqu.L(common.PostgreSQLTimestampColumnTextSQL("?"), sqlValue)
+	return goqu.Func("regexp_replace", goqu.L(common.PostgreSQLTimestampColumnTextSQL("?"), sqlValue), `\+00:00$`, "Z")
 }
 
 const propertyValueColumn = "COALESCE(property_element.value_text, property_element.value_num::text, property_element.value_bool::text, multilanguage_property_value.text)"
