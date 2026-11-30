@@ -84,6 +84,18 @@ var submodelRepositorySyncBaseURL = testenv.LocalhostURLFromEnv("BASYX_IT_SYNC_A
 var submodelRepositorySyncExternalURL = testenv.LocalURLFromEnv("BASYX_IT_SYNC_API_PORT", 6008)
 var submodelRepositoryIntegrationTestDSN = testenv.PostgresURLFromEnv("BASYX_IT_DB_PORT", 6432, "basyxTestDB")
 
+func strictRepositoryAvailable() bool {
+	return os.Getenv("BASYX_EXTERNAL_COMPOSE") != "1" || os.Getenv("BASYX_IT_STRICT_API_PORT") != ""
+}
+
+func requireStrictRepository(t *testing.T) string {
+	t.Helper()
+	if !strictRepositoryAvailable() {
+		t.Skip("BASYX_IT_STRICT_API_PORT is not set; the strict verification repository instance is unavailable")
+	}
+	return submodelRepositoryStrictBaseURL
+}
+
 // uploadFileAttachment uploads a file to the attachment endpoint
 func uploadFileAttachment(endpoint string, filePath string, fileName string) (int, error) {
 	file, err := os.Open(filePath)
