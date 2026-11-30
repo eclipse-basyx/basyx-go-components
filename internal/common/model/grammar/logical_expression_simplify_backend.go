@@ -1174,16 +1174,28 @@ func resolveStrCast(operand Value, resolve AttributeResolver) any {
 	return valueOrNil(canonicalDateTimeString(instant))
 }
 
-// resolveNumCast casts a resolved operand to a number. A date-time or time, and any value that
-// is not a number, yields nil, like the PostgreSQL cast in SQL generation.
+// resolveNumCast casts a resolved operand to a number as fn:number does: a Boolean is 1 or 0. A
+// date-time or time, and any other value that is not a number, yields nil, like the PostgreSQL cast
+// in SQL generation.
 func resolveNumCast(raw any) any {
 	if isTemporalValue(raw) {
 		return nil
+	}
+	if boolean, ok := raw.(bool); ok {
+		return boolToNumber(boolean)
 	}
 	if f, ok := toFloat(raw); ok {
 		return f
 	}
 	return nil
+}
+
+// boolToNumber casts an xs:boolean to xs:double: true is 1 and false is 0.
+func boolToNumber(value bool) float64 {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 // valueOrNil returns value when ok is true and nil otherwise.
@@ -1338,8 +1350,11 @@ func claimStringArrayItems(value any) ([]any, bool) {
 }
 
 func boolOperandValue(value any) (bool, bool) {
-	if boolean, ok := value.(bool); ok {
-		return boolean, true
+	switch operand := value.(type) {
+	case bool:
+		return operand, true
+	case float64:
+		return numberToBoolean(operand), true
 	}
 	text, ok := value.(string)
 	if !ok {

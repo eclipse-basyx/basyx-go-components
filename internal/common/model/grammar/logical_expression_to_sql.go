@@ -1817,8 +1817,13 @@ func castResolvedOperandToSQL(inner *Value, position, targetType string, collect
 	if err != nil {
 		return nil, nil, err
 	}
-	if targetType == "text" && isComputedNumber(*inner) {
+	switch {
+	case targetType == "text" && isComputedNumber(*inner):
 		return canonicalDoubleSQLText(sqlValue), resolved, nil
+	case targetType == "double precision" && isBoolOperand(*inner):
+		return goqu.L("(?)::boolean::integer::double precision", sqlValue), resolved, nil
+	case targetType == "boolean" && isNumericalOperand(*inner):
+		return numberToBooleanSQLValue(sqlValue), resolved, nil
 	}
 	return safeCastSQLValue(sqlValue, targetType), resolved, nil
 }
@@ -2453,6 +2458,15 @@ func (le *LogicalExpression) evaluateFragmentToExpression(collector *ResolvedFie
 
 type binaryOperationValidator func(leftOperand, rightOperand *Value) error
 
+// binarySQLOperands holds both rendered operands of a binary operation and the operands they
+// were rendered from, after implicit casts.
+type binarySQLOperands struct {
+	left, right           interface{}
+	leftValue, rightValue *Value
+}
+
+type binaryExpressionBuilder func(operands binarySQLOperands, operation string) (exp.Expression, error)
+
 // resolvedSQLPredicate is a rendered condition with the fields it reads.
 // mayBeUnknown marks a condition that can evaluate to SQL NULL, such as a failed
 // temporal cast or an indeterminate term; under authorization-policy negation it
@@ -2473,7 +2487,7 @@ func handleBinaryOperationWithoutApply(
 	operation string,
 	collector *ResolvedFieldPathCollector,
 	fieldToFieldErr error,
-	build func(left interface{}, right interface{}, operation string) (exp.Expression, error),
+	build binaryExpressionBuilder,
 	validate binaryOperationValidator,
 ) (resolvedSQLPredicate, error) {
 	if leftOperand == nil || rightOperand == nil {
@@ -2508,7 +2522,7 @@ func handleBinaryOperationWithoutApply(
 		}
 	}
 
-	opExpr, err := build(leftSQL, rightSQL, operation)
+	opExpr, err := build(binarySQLOperands{left: leftSQL, right: rightSQL, leftValue: leftOperand, rightValue: rightOperand}, operation)
 	if err != nil {
 		return resolvedSQLPredicate{}, err
 	}
@@ -2525,7 +2539,7 @@ func handleBinaryOperationWithCollector(
 	operation string,
 	collector *ResolvedFieldPathCollector,
 	fieldToFieldErr error,
-	build func(left interface{}, right interface{}, operation string) (exp.Expression, error),
+	build binaryExpressionBuilder,
 	validate binaryOperationValidator,
 ) (exp.Expression, []ResolvedFieldPath, error) {
 	predicate, err := handleBinaryOperationWithoutApply(leftOperand, rightOperand, operation, collector, fieldToFieldErr, build, validate)
@@ -3033,7 +3047,11 @@ func stringValueToValue(item StringValue) Value {
 }
 
 // buildStringOperationExpression maps string operations to SQL expressions.
-func buildStringOperationExpression(left interface{}, right interface{}, operation string) (exp.Expression, error) {
+func buildStringOperationExpression(operands binarySQLOperands, operation string) (exp.Expression, error) {
+	left, right := operands.left, operands.right
+	if operation != "$regex" && isTimestampField(*operands.leftValue) {
+		return buildLiteralSubstringExpression(left, right, operation)
+	}
 	switch operation {
 	case "$contains":
 		return goqu.L("? LIKE '%' || ? || '%'", left, right), nil
@@ -3045,6 +3063,22 @@ func buildStringOperationExpression(left interface{}, right interface{}, operati
 		return goqu.L("? ~ basyx_safe_regex_pattern(?)", left, right), nil
 	default:
 		return nil, fmt.Errorf("unsupported string operation: %s", operation)
+	}
+}
+
+// buildLiteralSubstringExpression maps $contains, $starts-with, and $ends-with to operations
+// without pattern characters, so "%" and "_" in the second operand match only themselves. It is
+// used for TIMESTAMPTZ fields, whose text has no index that LIKE could use.
+func buildLiteralSubstringExpression(left interface{}, right interface{}, operation string) (exp.Expression, error) {
+	switch operation {
+	case "$contains":
+		return goqu.L("strpos(?, ?) > 0", left, right), nil
+	case "$starts-with":
+		return goqu.L("starts_with(?, ?)", left, right), nil
+	case "$ends-with":
+		return goqu.L("right(?, length(?)) = ?", left, right, right), nil
+	default:
+		return nil, fmt.Errorf("GRAMMAR-SQLSUBSTRING-OPERATION: unsupported string operation: %s", operation)
 	}
 }
 
@@ -3141,7 +3175,8 @@ func castFieldToTypedOperand(field *Value, other *Value) {
 }
 
 // buildComparisonExpression is a helper function to build comparison expressions
-func buildComparisonExpression(left interface{}, right interface{}, operation string) (exp.Expression, error) {
+func buildComparisonExpression(operands binarySQLOperands, operation string) (exp.Expression, error) {
+	left, right := operands.left, operands.right
 	switch operation {
 	case "$eq":
 		return exp.NewLiteralExpression("? = ?", left, right), nil

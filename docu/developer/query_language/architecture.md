@@ -88,21 +88,21 @@ session TimeZone:
   text in UTC with `Z`, for example `2024-01-01T08:00:00Z`. String comparisons,
   `$contains`, `$starts-with`, `$ends-with`, `$regex`, `$strCast`, and `$hexCast`
   use that text, so they neither fail nor depend on the session TimeZone when
-  implicit casts are disabled.
+  implicit casts are disabled. `$contains`, `$starts-with`, and `$ends-with`
+  compare that text literally, so `%` and `_` match only themselves.
 - A field compared with a date-time, time, number, boolean, or hex operand is always
   cast to that type, as the query language requires, even when the simplifier's
   implicit casts are disabled.
 - `$numCast` and `$hexCast` of a date-time or time are type errors in XPath and
-  yield no match. A `$numCast` of any other value that is not a number also
+  yield no match. `$numCast` of a Boolean is `1` or `0`, and `$boolCast` of a
+  number is `false` for zero and NaN and `true` otherwise, as `fn:number` and
+  `fn:boolean` define. A `$numCast` of any other value that is not a number
   yields no match in constant folding, as it does in SQL.
 - A cast of a missing value and a `$regex` over a missing text or pattern count as
   indeterminate in ABAC rules, so a negated rule over them denies. The other
   string operations treat a missing text as a non-match. A `$regex` whose operands are all literals or
   claims is decided in Go with RE2, whose syntax differs slightly from
   PostgreSQL's.
-- With implicit casts disabled, a TIMESTAMPTZ field compared with a string or used
-  in a string operation is not cast: PostgreSQL then parses the string in the
-  session TimeZone or rejects the operation.
 - `$hexCast` trims space, tab, line feed, vertical tab, form feed, and carriage
   return, upper-cases the value, and yields no match unless it has the form
   `16#<hex digits>`, in constant folding and in SQL alike.
@@ -140,9 +140,11 @@ target type `xs:integer`.
   notation for magnitudes from 0.000001 up to, but excluding, 1000000 (`100`,
   `0.5`), and scientific notation otherwise (`1.0E6`, `-1.5E-7`). Both Go and
   SQL use the fewest digits that read back as the same value. PostgreSQL prints
-  a few doubles with more digits, such as `9.999999999999999e+22` for `1e23`, so
-  the SQL tries the shorter neighbouring decimals of the printed value. This
-  needs `extra_float_digits` of at least 1, the PostgreSQL default.
+  a few doubles with more digits, such as `9.999999999999999e+22` for `1e23`, and
+  fewer digits when `extra_float_digits` is below 1. The SQL therefore derives the
+  exact decimal value from the IEEE 754 bits of the double and searches the
+  shortest neighbouring decimal that reads back as the same double, independent
+  of the session settings.
 - A number or Boolean literal inside a cast is bound as its `xs:string`, so
   drivers that bind arguments encode it as text and a negative number cannot bind
   tighter than the cast.

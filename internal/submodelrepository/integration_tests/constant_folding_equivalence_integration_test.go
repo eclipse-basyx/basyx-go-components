@@ -26,6 +26,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -72,6 +73,14 @@ func TestConstantFoldingMatchesPostgreSQL(t *testing.T) {
 		{"string of a Boolean literal", `{"$eq":[{"$strCast":{"$boolean":false}},{"$strVal":"false"}]}`, xpathTrue},
 		{"hex of a Boolean literal", `{"$eq":[{"$hexCast":{"$boolean":true}},{"$hexVal":"16#1"}]}`, nil},
 		{"hex of a number literal", `{"$eq":[{"$hexCast":{"$numVal":-1}},{"$hexVal":"16#1"}]}`, nil},
+		{"number of a Boolean literal", `{"$eq":[{"$numCast":{"$boolean":true}},{"$numVal":1}]}`, xpathTrue},
+		{"number of a cast Boolean", `{"$eq":[{"$numCast":{"$boolCast":{"$strVal":"false"}}},{"$numVal":0}]}`, xpathTrue},
+		{"Boolean of a number literal", `{"$eq":[{"$boolCast":{"$numVal":2}},{"$boolean":true}]}`, xpathTrue},
+		{"Boolean of zero", `{"$eq":[{"$boolCast":{"$numVal":0}},{"$boolean":false}]}`, xpathTrue},
+		{"Boolean of a cast number", `{"$eq":[{"$boolCast":{"$numCast":{"$strVal":"-2.5"}}},{"$boolean":true}]}`, xpathTrue},
+		{"Boolean of NaN", `{"$eq":[{"$boolCast":{"$numCast":{"$strVal":"NaN"}}},{"$boolean":false}]}`, xpathTrue},
+		{"Boolean of negative zero", `{"$eq":[{"$boolCast":{"$numCast":{"$strVal":"-0"}}},{"$boolean":false}]}`, xpathTrue},
+		{"Boolean of a year", `{"$eq":[{"$boolCast":{"$year":{"$dateTimeVal":"2024-01-01T00:00:00Z"}}},{"$boolean":true}]}`, xpathTrue},
 	}
 	db := openConstantFoldingDatabase(t)
 	for _, testCase := range cases {
@@ -99,6 +108,11 @@ func TestTimestampFieldsCompareAsText(t *testing.T) {
 		{"string order", `{"$gt":[{"$field":"$aasdesc#createdAt"},{"$strVal":"2024-01-01T07"}]}`, xpathTrue},
 		{"contains", `{"$contains":[{"$field":"$aasdesc#createdAt"},{"$strVal":"T08:00"}]}`, xpathTrue},
 		{"starts with", `{"$starts-with":[{"$field":"$aasdesc#createdAt"},{"$strVal":"2024-01-01T08"}]}`, xpathTrue},
+		{"percent is no wildcard", `{"$contains":[{"$field":"$aasdesc#createdAt"},{"$strVal":"%"}]}`, xpathFalse},
+		{"underscore is no wildcard", `{"$contains":[{"$field":"$aasdesc#createdAt"},{"$strVal":"2024_01"}]}`, xpathFalse},
+		{"starts with a pattern character", `{"$starts-with":[{"$field":"$aasdesc#createdAt"},{"$strVal":"2024%"}]}`, xpathFalse},
+		{"ends with", `{"$ends-with":[{"$field":"$aasdesc#createdAt"},{"$strVal":"08:00:00Z"}]}`, xpathTrue},
+		{"ends with a pattern character", `{"$ends-with":[{"$field":"$aasdesc#createdAt"},{"$strVal":"_0Z"}]}`, xpathFalse},
 		{"regex", `{"$regex":[{"$field":"$aasdesc#createdAt"},{"$strVal":"^2024-01-01T08:00:00"}]}`, xpathTrue},
 		{"string cast", `{"$eq":[{"$strCast":{"$field":"$aasdesc#createdAt"}},{"$strVal":"2024-01-01T08:00:00Z"}]}`, xpathTrue},
 		{"date-time cast keeps the instant", `{"$eq":[{"$field":"$aasdesc#createdAt"},{"$dateTimeVal":"2024-01-01T10:00:00+02:00"}]}`, xpathTrue},
@@ -170,9 +184,39 @@ func randomFiniteDouble(random *rand.Rand) float64 {
 	}
 }
 
+// TestNumberStringsIgnoreExtraFloatDigits checks that $strCast of a number computed in SQL does
+// not depend on the session's extra_float_digits, which shortens the text PostgreSQL prints for
+// doubles when it is below 1.
+func TestNumberStringsIgnoreExtraFloatDigits(t *testing.T) {
+	db := openConstantFoldingDatabase(t)
+	conn, err := db.Conn(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(t.Context()), "RESET extra_float_digits") }()
+
+	random := rand.New(rand.NewPCG(920, 2026)) //nolint:gosec // Reproducible test inputs, not secrets.
+	numbers := []float64{0.30000000000000004, 1.0 / 3, 1e23, 5e-324, math.MaxFloat64, 123456.78901234567}
+	for range 100 {
+		numbers = append(numbers, randomFiniteDouble(random))
+	}
+	for _, setting := range []string{"0", "-15"} {
+		_, err = conn.ExecContext(t.Context(), "SET extra_float_digits = "+setting)
+		require.NoError(t, err)
+		for _, number := range numbers {
+			text := strconv.FormatFloat(number, 'g', -1, 64)
+			requireConstantStringsAgree(t, conn, fmt.Sprintf(`{"$strCast":{"$numCast":{"$strVal":%q}}}`, text))
+		}
+	}
+}
+
+// rowQuerier is a database pool or a single connection with its own session settings.
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // requireConstantStringsAgree checks that a string-valued operand folds in Go to the text that
 // PostgreSQL computes for it.
-func requireConstantStringsAgree(t *testing.T, db *sql.DB, operand string) {
+func requireConstantStringsAgree(t *testing.T, db rowQuerier, operand string) {
 	t.Helper()
 	var value grammar.Value
 	require.NoError(t, json.Unmarshal([]byte(operand), &value), operand)
@@ -203,7 +247,7 @@ type foldedResult struct {
 
 // evaluateConstantCondition folds a condition in Go and evaluates the unfolded condition in
 // PostgreSQL with interpolated and with bound arguments.
-func evaluateConstantCondition(t *testing.T, db *sql.DB, condition string) (foldedResult, map[string]*bool) {
+func evaluateConstantCondition(t *testing.T, db rowQuerier, condition string) (foldedResult, map[string]*bool) {
 	t.Helper()
 	var expression grammar.LogicalExpression
 	require.NoError(t, json.Unmarshal([]byte(condition), &expression), condition)

@@ -67,13 +67,25 @@ func canonicalDoubleString(value float64) string {
 	return mantissa + "E" + strconv.Itoa(power)
 }
 
+// numberToBoolean casts an xs:double to xs:boolean as XPath does: zero and NaN are false.
+func numberToBoolean(value float64) bool {
+	return value != 0 && !math.IsNaN(value)
+}
+
+// numberToBooleanSQLValue casts an SQL number, or the text of a number literal, to boolean the
+// way numberToBoolean does. PostgreSQL treats NaN as equal to itself.
+func numberToBooleanSQLValue(sqlValue interface{}) exp.Expression {
+	return goqu.L("((?)::double precision NOT IN (0, 'NaN'::double precision))", sqlValue)
+}
+
 // canonicalDoubleSQLText casts an SQL double precision value to xs:string the way
-// canonicalDoubleString does. PostgreSQL prints a double with digits that read back as the same
-// value but, unlike Go, never with a decimal that lies exactly halfway to a neighbouring double,
-// for example "9.999999999999999e+22" for 1e23. The shortest digits are therefore searched among
-// the decimals next to the printed value: for each precision, the value truncated to it and the
-// next larger decimal. The first that reads back as the double wins, the closer one within a
-// precision. The operand is bound once in a subquery fenced with OFFSET 0.
+// canonicalDoubleString does. The exact decimal value of the double is derived from its IEEE 754
+// bits, so the result depends neither on extra_float_digits nor on how PostgreSQL prints doubles.
+// The shortest digits are searched among the decimals next to that exact value: for each
+// precision, the value truncated to it and the next larger decimal. The first that reads back as
+// the double wins, the closer one within a precision. The operand, its exact value, and the
+// shortest digits are each bound once in a subquery fenced with OFFSET 0, so PostgreSQL neither
+// copies nor re-evaluates them.
 func canonicalDoubleSQLText(sqlValue interface{}) exp.Expression {
 	return goqu.L(canonicalDoubleSQL, xsdDoubleDecimalMin, xsdDoubleDecimalMax, sqlValue)
 }
@@ -96,16 +108,29 @@ var canonicalDoubleSQL = strings.Join([]string{
 	"END",
 	"FROM (SELECT ?::double precision AS d OFFSET 0) AS xsd_double,",
 	"LATERAL (SELECT CASE WHEN d IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision) OR d = 0",
-	"THEN NULL ELSE trim_scale(abs(d)::text::numeric) END AS printed) AS xsd_double_printed,",
+	"THEN NULL ELSE " + exactDoubleSQL("abs(d)") + " END AS printed OFFSET 0) AS xsd_double_printed,",
 	decimalPartsSQL("printed::text", "printed_parts") + ",",
 	"LATERAL (SELECT (SELECT trim_scale(candidate)::text",
 	"FROM generate_series(1, 17) AS digit_count,",
 	"LATERAL (SELECT trunc(printed, digit_count - 1 - printed_parts.exponent10) AS truncated) AS xsd_double_truncated,",
 	"LATERAL (VALUES (truncated), (truncated + ('1e' || (printed_parts.exponent10 - digit_count + 1))::numeric)) AS xsd_double_candidate(candidate)",
 	"WHERE candidate > 0 AND candidate < " + xsdDoubleOverflowSQL + " AND candidate::double precision = abs(d)",
-	"ORDER BY digit_count, abs(candidate - printed), candidate LIMIT 1) AS shortest_text) AS xsd_double_shortest,",
+	"ORDER BY digit_count, abs(candidate - printed), candidate LIMIT 1) AS shortest_text OFFSET 0) AS xsd_double_shortest,",
 	decimalPartsSQL("shortest_text", "shortest_parts") + ")",
 }, " ")
+
+// exactDoubleSQL renders the exact decimal value of a positive, finite double precision
+// expression as numeric. The value is its significand times a power of two, read from the IEEE 754
+// bits; a negative power of two is written as a power of five times a power of ten, so every step
+// is exact numeric arithmetic.
+func exactDoubleSQL(value string) string {
+	bits := "('x' || encode(float8send(" + value + "), 'hex'))::bit(64)::bigint"
+	return "(SELECT trim_scale(CASE WHEN power2 >= 0 THEN significand * power(2::numeric, power2)" +
+		" ELSE significand * power(5::numeric, -power2) * ('1e' || power2)::numeric END)" +
+		" FROM (SELECT (CASE WHEN biased = 0 THEN fraction ELSE fraction + 4503599627370496 END)::numeric AS significand," +
+		" greatest(biased, 1) - 1075 AS power2" +
+		" FROM (SELECT (" + bits + " >> 52)::integer AS biased, " + bits + " & 4503599627370495 AS fraction) AS xsd_double_bits) AS xsd_double_binary)"
+}
 
 // decimalPartsSQL splits the text of a positive numeric into its significant digits and the
 // decimal exponent of its first significant digit.
