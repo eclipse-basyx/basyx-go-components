@@ -936,7 +936,7 @@ jobs:
 
       - name: Run aasx file server unit tests
         run: |
-          go test -v ./internal/aasxfileserver/... ./cmd/aasxfileserverservice ./pkg/aasxfileserverapi/go
+          go test -count=1 -v ./internal/aasxfileserver/... ./cmd/aasxfileserverservice ./pkg/aasxfileserverapi/go
 
   dpp-api-integration-tests:
     name: DPP API Integration Tests
