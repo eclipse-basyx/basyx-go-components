@@ -40,35 +40,6 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// ReadSubmodelDescriptorsByAASDescriptorID returns all submodel descriptors that
-// belong to a single Asset Administration Shell (AAS) identified by its internal
-// descriptor id (not the AAS Id string).
-//
-// The function delegates to ReadSubmodelDescriptorsByAASDescriptorIDs for the
-// heavy lifting and unwraps the single-entry map. The returned slice contains
-// fully materialized submodel descriptors including optional fields such as
-// SemanticId, Administration, DisplayName, Description, Endpoints, Extensions
-// and SupplementalSemanticId where available. The order of results is by
-// internal descriptor id, then the submodel descriptor position, and finally
-// submodel descriptor id ascending.
-//
-// Parameters:
-//   - ctx: request-scoped context used for cancellation and deadlines
-//   - db:  open SQL database handle
-//   - aasDescriptorID: internal descriptor id of the owning AAS
-//
-// Returns the submodel descriptors slice for the given AAS or an error if the
-// query or any of the dependent lookups fail.
-func ReadSubmodelDescriptorsByAASDescriptorID(
-	ctx context.Context,
-	db DBQueryer,
-	aasDescriptorID int64,
-	isMain bool,
-) ([]model.SubmodelDescriptor, error) {
-	v, err := ReadSubmodelDescriptorsByAASDescriptorIDs(ctx, db, []int64{aasDescriptorID}, isMain)
-	return v[aasDescriptorID], err
-}
-
 // ReadSubmodelDescriptorsByDescriptorIDs returns submodel descriptors addressed
 // by their own descriptor IDs (i.e., submodel_descriptor.descriptor_id). This
 // is used for the Submodel Registry Service, where descriptors are not tied to

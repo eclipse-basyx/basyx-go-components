@@ -46,22 +46,6 @@ func CreateSpecificAssetIDDescriptor(tx *sql.Tx, descriptorID int64, aasRef sql.
 	)
 }
 
-// CreateSpecificAssetIDForAssetInformation stores specific asset IDs for an
-// asset information record.
-func CreateSpecificAssetIDForAssetInformation(
-	tx *sql.Tx,
-	assetInformationID int64,
-	specificAssetIDs []types.ISpecificAssetID,
-) error {
-	return InsertSpecificAssetIDs(
-		tx,
-		sql.NullInt64{},
-		sql.NullInt64{Int64: assetInformationID, Valid: true},
-		sql.NullInt64{},
-		specificAssetIDs,
-	)
-}
-
 // InsertSpecificAssetIDs inserts specific asset IDs with either a descriptor
 // owner or an asset information owner, including related references and payload
 // records.

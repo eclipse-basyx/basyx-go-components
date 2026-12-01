@@ -495,17 +495,6 @@ func (s *SubmodelDatabase) GetSubmodelByIDAndDate(ctx context.Context, submodelI
 	return submodel, nil
 }
 
-// RecordCurrentSubmodelVersion appends a full snapshot of the current Submodel state.
-func (s *SubmodelDatabase) RecordCurrentSubmodelVersion(ctx context.Context, submodelIdentifier string, changeType string) error {
-	return common.ExecuteInTransaction(s.db, "SMREPO-HISTORY-STARTTX", "SMREPO-HISTORY-COMMIT", func(tx *sql.Tx) error {
-		previousSnapshot, err := s.loadSubmodelHistorySnapshotBeforeMutationTx(ctx, tx, submodelIdentifier)
-		if err != nil {
-			return err
-		}
-		return s.appendCurrentSubmodelHistoryTx(ctx, tx, submodelIdentifier, previousSnapshot, changeType)
-	})
-}
-
 // QuerySubmodels applies query conditions to the context and reuses the regular submodel listing logic.
 func (s *SubmodelDatabase) QuerySubmodels(ctx context.Context, limit int32, cursor string, queryWrapper *grammar.QueryWrapper, _ bool) ([]types.ISubmodel, string, error) {
 	if queryWrapper == nil || queryWrapper.Query.Condition == nil {

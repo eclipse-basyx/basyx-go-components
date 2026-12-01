@@ -1442,8 +1442,36 @@ func listMemberIDShortVisibility(dialect goqu.DialectWrapper, dataAlias string, 
 	return goqu.Or(goqu.L("NOT ?", goqu.Exists(parent)), mask)
 }
 
-func buildMaskedSMEValuePayloadExpr(rawValueAlias string) exp.Expression {
-	return goqu.L("(COALESCE(?::jsonb, '{}'::jsonb) - 'value')", goqu.I(rawValueAlias))
+func buildMaskedSMEValuePayloadExpr(rawValue exp.IdentifierExpression) exp.Expression {
+	return goqu.L("(COALESCE(?::jsonb, '{}'::jsonb) - 'value')", rawValue)
+}
+
+func selectMaskedSMERows(dialect goqu.DialectWrapper, innerQuery *goqu.SelectDataset, dataAlias string, idShortVisibleExpr, valueVisibleExpr, semanticVisibleExpr exp.Expression) *goqu.SelectDataset {
+	table := goqu.T(dataAlias)
+	rawValue := table.Col("raw_value_payload")
+	return dialect.From(innerQuery.As(dataAlias)).
+		Select(
+			table.Col("c_id"),
+			table.Col("c_parent_sme_id"),
+			table.Col("c_root_sme_id"),
+			goqu.Case().When(idShortVisibleExpr, table.Col("c_id_short")).Else(nil),
+			table.Col("c_idshort_path"),
+			table.Col("c_category"),
+			table.Col("c_model_type"),
+			table.Col("c_position"),
+			table.Col("raw_embedded_data_specification_payload"),
+			table.Col("raw_supplemental_semantic_ids_payload"),
+			table.Col("raw_extensions_payload"),
+			table.Col("raw_displayname_payload"),
+			table.Col("raw_description_payload"),
+			goqu.Case().When(valueVisibleExpr, rawValue).Else(buildMaskedSMEValuePayloadExpr(rawValue)),
+			table.Col("raw_semantic_id_referred_payload"),
+			table.Col("raw_supplemental_semantic_ids_referred_payload"),
+			table.Col("raw_qualifiers_payload"),
+			goqu.Case().When(semanticVisibleExpr, table.Col("raw_semantic_payload")).Else(nil),
+			goqu.Case().When(semanticVisibleExpr, goqu.L("TRUE")).Else(goqu.L("FALSE")),
+			goqu.Case().When(valueVisibleExpr, goqu.L("TRUE")).Else(goqu.L("FALSE")),
+		)
 }
 
 // smeRowScope selects which rows a path read loads besides the element itself.
@@ -1561,29 +1589,7 @@ func readSubmodelElementRowsByPath(ctx context.Context, db DBQueryer, submodelDa
 		return nil, common.NewInternalServerError("SMREPO-GETSMEBYPATH-ROWFILTER " + rowFilterErr.Error())
 	}
 
-	query := dialect.From(innerQuery.As(dataAlias)).
-		Select(
-			goqu.I(dataAlias+".c_id"),
-			goqu.I(dataAlias+".c_parent_sme_id"),
-			goqu.I(dataAlias+".c_root_sme_id"),
-			goqu.Case().When(idShortVisibleExpr, goqu.I(dataAlias+".c_id_short")).Else(nil),
-			goqu.I(dataAlias+".c_idshort_path"),
-			goqu.I(dataAlias+".c_category"),
-			goqu.I(dataAlias+".c_model_type"),
-			goqu.I(dataAlias+".c_position"),
-			goqu.I(dataAlias+".raw_embedded_data_specification_payload"),
-			goqu.I(dataAlias+".raw_supplemental_semantic_ids_payload"),
-			goqu.I(dataAlias+".raw_extensions_payload"),
-			goqu.I(dataAlias+".raw_displayname_payload"),
-			goqu.I(dataAlias+".raw_description_payload"),
-			goqu.Case().When(valueVisibleExpr, goqu.I(dataAlias+".raw_value_payload")).Else(buildMaskedSMEValuePayloadExpr(dataAlias+".raw_value_payload")),
-			goqu.I(dataAlias+".raw_semantic_id_referred_payload"),
-			goqu.I(dataAlias+".raw_supplemental_semantic_ids_referred_payload"),
-			goqu.I(dataAlias+".raw_qualifiers_payload"),
-			goqu.Case().When(semanticVisibleExpr, goqu.I(dataAlias+".raw_semantic_payload")).Else(nil),
-			goqu.Case().When(semanticVisibleExpr, goqu.L("TRUE")).Else(goqu.L("FALSE")),
-			goqu.Case().When(valueVisibleExpr, goqu.L("TRUE")).Else(goqu.L("FALSE")),
-		).
+	query := selectMaskedSMERows(dialect, innerQuery, dataAlias, idShortVisibleExpr, valueVisibleExpr, semanticVisibleExpr).
 		Order(goqu.I(dataAlias+".c_idshort_path").Asc(), goqu.I(dataAlias+".c_position").Asc())
 
 	sqlQuery, args, toSQLErr := query.Prepared(true).ToSQL()
@@ -1680,29 +1686,7 @@ func readSubmodelElementRowsByRootIDs(ctx context.Context, db DBQueryer, submode
 		return nil, common.NewInternalServerError("SMREPO-GETSMES-BATCHREAD-ROWFILTER " + rowFilterErr.Error())
 	}
 
-	query := dialect.From(innerQuery.As(dataAlias)).
-		Select(
-			goqu.I(dataAlias+".c_id"),
-			goqu.I(dataAlias+".c_parent_sme_id"),
-			goqu.I(dataAlias+".c_root_sme_id"),
-			goqu.Case().When(idShortVisibleExpr, goqu.I(dataAlias+".c_id_short")).Else(nil),
-			goqu.I(dataAlias+".c_idshort_path"),
-			goqu.I(dataAlias+".c_category"),
-			goqu.I(dataAlias+".c_model_type"),
-			goqu.I(dataAlias+".c_position"),
-			goqu.I(dataAlias+".raw_embedded_data_specification_payload"),
-			goqu.I(dataAlias+".raw_supplemental_semantic_ids_payload"),
-			goqu.I(dataAlias+".raw_extensions_payload"),
-			goqu.I(dataAlias+".raw_displayname_payload"),
-			goqu.I(dataAlias+".raw_description_payload"),
-			goqu.Case().When(valueVisibleExpr, goqu.I(dataAlias+".raw_value_payload")).Else(buildMaskedSMEValuePayloadExpr(dataAlias+".raw_value_payload")),
-			goqu.I(dataAlias+".raw_semantic_id_referred_payload"),
-			goqu.I(dataAlias+".raw_supplemental_semantic_ids_referred_payload"),
-			goqu.I(dataAlias+".raw_qualifiers_payload"),
-			goqu.Case().When(semanticVisibleExpr, goqu.I(dataAlias+".raw_semantic_payload")).Else(nil),
-			goqu.Case().When(semanticVisibleExpr, goqu.L("TRUE")).Else(goqu.L("FALSE")),
-			goqu.Case().When(valueVisibleExpr, goqu.L("TRUE")).Else(goqu.L("FALSE")),
-		).
+	query := selectMaskedSMERows(dialect, innerQuery, dataAlias, idShortVisibleExpr, valueVisibleExpr, semanticVisibleExpr).
 		Order(
 			goqu.I(dataAlias+".sort_root_order").Asc(),
 			goqu.I(dataAlias+".c_position").Asc(),

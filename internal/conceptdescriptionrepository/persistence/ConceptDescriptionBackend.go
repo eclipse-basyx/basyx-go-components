@@ -62,32 +62,6 @@ type ConceptDescriptionBackend struct {
 	verificationMode model.VerificationMode
 }
 
-// NewConceptDescriptionBackend creates a new instance of ConceptDescriptionBackend with the given database connection parameters.
-// It establishes a connection to the database and returns an error if the connection fails.
-//
-// Parameters:
-// - connectionString: The connection string for the PostgreSQL database.
-// - maxOpenConnections: The maximum number of open connections to the database.
-// - maxIdleConnections: The maximum number of idle connections in the connection pool.
-// - connMaxLifetimeMinutes: The maximum lifetime of a connection in minutes.
-// - strictVerification: The semantic verification mode: off, permissive, or strict.
-//
-// Returns:
-// - A pointer to a ConceptDescriptionBackend instance if the connection is successful.
-// - An error if the connection fails or if there is an issue with the database configuration.
-func NewConceptDescriptionBackend(dsn string, maxOpenConnections int32, maxIdleConnections int, connMaxLifetimeMinutes int, strictVerification string) (*ConceptDescriptionBackend, error) {
-	db, err := common.NewDatabaseConnectionWithConfig(dsn, common.PostgresConfig{
-		MaxOpenConnections:     int(maxOpenConnections),
-		MaxIdleConnections:     maxIdleConnections,
-		ConnMaxLifetimeMinutes: connMaxLifetimeMinutes,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return NewConceptDescriptionBackendFromDB(db, strictVerification)
-}
-
 // NewConceptDescriptionBackendFromDB creates a new backend instance from an existing DB pool.
 func NewConceptDescriptionBackendFromDB(db *sql.DB, strictVerification string) (*ConceptDescriptionBackend, error) {
 	if db == nil {

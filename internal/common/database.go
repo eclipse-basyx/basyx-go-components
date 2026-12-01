@@ -442,19 +442,6 @@ func closePostgresAfterSchemaValidationFailure(db *sql.DB, validationErr error) 
 	)
 }
 
-// ValidateSchemaVersionByDSN opens a temporary database connection and validates the schema version.
-func ValidateSchemaVersionByDSN(dsn string, expectedVersion string) error {
-	db, err := NewDatabaseConnection(dsn)
-	if err != nil {
-		return fmt.Errorf("DB-CHECKVER-CONNECTFAIL failed to connect while validating version: %w", err)
-	}
-	defer func() {
-		_ = db.Close()
-	}()
-
-	return ValidateSchemaVersion(db, expectedVersion)
-}
-
 func StartTransaction(db *sql.DB) (*sql.Tx, func(*error), error) {
 	tx, err := db.Begin()
 	return startedTransaction(tx, err)

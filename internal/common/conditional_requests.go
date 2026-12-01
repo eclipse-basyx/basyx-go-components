@@ -63,16 +63,6 @@ func CommitError(code string, err error) error {
 	return NewInternalServerError(code + " " + err.Error())
 }
 
-// IsErrPreconditionFailed reports whether err is a failed precondition (412).
-func IsErrPreconditionFailed(err error) bool {
-	return conditional.IsPreconditionFailed(err)
-}
-
-// IsErrPreconditionRequired reports whether err is a missing precondition (428).
-func IsErrPreconditionRequired(err error) bool {
-	return conditional.IsPreconditionRequired(err)
-}
-
 // NewConditionalGuard creates the conditional request guard of a service.
 func NewConditionalGuard(cfg *Config) *conditional.Guard {
 	options := conditional.Options{DecodeIdentifier: DecodeString}

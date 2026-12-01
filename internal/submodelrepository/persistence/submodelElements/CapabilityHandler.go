@@ -53,13 +53,8 @@ type PostgreSQLCapabilityHandler struct {
 //
 // Returns:
 //   - *PostgreSQLCapabilityHandler: Configured handler instance
-//   - error: Error if handler initialization fails
-func NewPostgreSQLCapabilityHandler(db *sql.DB) (*PostgreSQLCapabilityHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLCapabilityHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLCapabilityHandler(db *sql.DB) *PostgreSQLCapabilityHandler {
+	return &PostgreSQLCapabilityHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing Capability element identified by its idShort or path.
@@ -74,19 +69,6 @@ func NewPostgreSQLCapabilityHandler(db *sql.DB) (*PostgreSQLCapabilityHandler, e
 //   - error: Error if update fails
 func (p PostgreSQLCapabilityHandler) Update(submodelID string, idShortOrPath string, submodelElement types.ISubmodelElement, tx *sql.Tx, isPut bool) error {
 	return p.decorated.Update(submodelID, idShortOrPath, submodelElement, tx, isPut)
-}
-
-// Delete removes a Capability element identified by its idShort or path from the database.
-// This method delegates the deletion operation to the decorated CRUD handler which handles
-// the cascading deletion of all related data and child elements.
-//
-// Parameters:
-//   - idShortOrPath: idShort or hierarchical path to the element to delete
-//
-// Returns:
-//   - error: Error if deletion fails
-func (p PostgreSQLCapabilityHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of Capability elements.

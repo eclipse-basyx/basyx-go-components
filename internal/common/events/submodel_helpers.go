@@ -32,28 +32,6 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 )
 
-// SemanticIDFromSubmodel reads the final semantic-reference key.
-//
-// Parameters:
-//   - submodel: Submodel whose semantic identifier is requested; nil is allowed.
-//
-// Returns:
-//   - string: Final key value, or empty when the Submodel or reference is absent.
-func SemanticIDFromSubmodel(submodel types.ISubmodel) string {
-	if submodel == nil {
-		return ""
-	}
-	ref := submodel.SemanticID()
-	if ref == nil {
-		return ""
-	}
-	keys := ref.Keys()
-	if len(keys) == 0 || keys[len(keys)-1] == nil {
-		return ""
-	}
-	return keys[len(keys)-1].Value()
-}
-
 func pcnRecordElements(submodel types.ISubmodel) []types.ISubmodelElement {
 	if submodel == nil {
 		return nil

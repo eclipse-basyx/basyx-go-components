@@ -37,6 +37,7 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
+	submodelpersistence "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence"
 	aasopenapi "github.com/eclipse-basyx/basyx-go-components/pkg/aasrepositoryapi/go"
 	submodelopenapi "github.com/eclipse-basyx/basyx-go-components/pkg/submodelrepositoryapi"
 	"github.com/stretchr/testify/require"
@@ -112,6 +113,36 @@ func TestQueryAssetAdministrationShellsRejectsHierarchyFieldsOutsideAASEnvironme
 	require.NoError(t, disabledContextErr)
 	require.True(t, grammar.AASHierarchyQueriesEnabled(enabledContext))
 	require.False(t, grammar.AASHierarchyQueriesEnabled(disabledContext))
+}
+
+func TestGetSubmodelByIdAasRepositoryValidatesRequestBeforeLookup(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		backend   *submodelpersistence.SubmodelDatabase
+		shellID   string
+		status    int
+		errorCode string
+	}{
+		{"missing backend", nil, "%", http.StatusInternalServerError, "AASREPO-500-GetSubmodelByIdAasRepository-InternalServerError-InternalServerError"},
+		{"invalid shell ID", &submodelpersistence.SubmodelDatabase{}, "%", http.StatusBadRequest, "AASREPO-400-GetSubmodelByIdAasRepository-BadRequest-MalformedAssetAdministrationShellIdentifier"},
+		{"invalid submodel ID", &submodelpersistence.SubmodelDatabase{}, "YWFz", http.StatusBadRequest, "AASREPO-400-GetSubmodelByIdAasRepository-BadRequest-MalformedSubmodelIdentifier"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			service := NewAssetAdministrationShellRepositoryAPIAPIService(t.Context(), nil, tc.backend, false)
+			response, err := service.GetSubmodelByIdAasRepository(contextWithABACDisabled(t), tc.shellID, "%", "", "")
+			require.NoError(t, err)
+			require.Equal(t, tc.status, response.Code)
+
+			result, ok := response.Body.(model.Result)
+			require.True(t, ok)
+			require.Len(t, result.Messages, 1)
+			require.Equal(t, tc.errorCode, result.Messages[0].CorrelationID)
+		})
+	}
 }
 
 func TestToAASOperationRedirectRewritesSubmodelNamespace(t *testing.T) {

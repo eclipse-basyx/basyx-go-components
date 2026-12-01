@@ -69,13 +69,8 @@ type PostgreSQLRelationshipElementHandler struct {
 //
 // Returns:
 //   - *PostgreSQLRelationshipElementHandler: Initialized handler ready for CRUD operations
-//   - error: An error if the decorated handler creation fails
-func NewPostgreSQLRelationshipElementHandler(db *sql.DB) (*PostgreSQLRelationshipElementHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLRelationshipElementHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLRelationshipElementHandler(db *sql.DB) *PostgreSQLRelationshipElementHandler {
+	return &PostgreSQLRelationshipElementHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update updates an existing RelationshipElement identified by its idShort or path.
@@ -139,20 +134,6 @@ func (p PostgreSQLRelationshipElementHandler) Update(submodelID string, idShortO
 // UpdateValueOnly stores the decoded ValueOnly references of a RelationshipElement; absent references stay untouched.
 func (p PostgreSQLRelationshipElementHandler) UpdateValueOnly(ctx context.Context, tx *sql.Tx, update gen.ValueOnlyUpdate) error {
 	return updateValueOnlyRelationship(ctx, tx, "relationship_element", update, "SMREPO-UPDRELVALONLY")
-}
-
-// Delete removes a RelationshipElement identified by its idShort or path.
-//
-// This method delegates to the decorated handler for delete operations. When implemented,
-// it will handle cascading deletion of relationship-specific data along with base element data.
-//
-// Parameters:
-//   - idShortOrPath: The idShort or full path of the element to delete
-//
-// Returns:
-//   - error: An error if the decorated delete operation fails
-func (p PostgreSQLRelationshipElementHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of RelationshipElement elements.

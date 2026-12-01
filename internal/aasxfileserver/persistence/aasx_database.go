@@ -70,21 +70,6 @@ type AASXFileServerDatabase struct {
 	readerDB *sql.DB
 }
 
-// NewAASXFileServerDatabaseFromDB creates an AASX database backend from a shared pool.
-//
-// Parameters:
-//   - db: Caller-owned PostgreSQL connection pool.
-//
-// Returns:
-//   - *AASXFileServerDatabase: Backend sharing db.
-//   - error: Validation error when db is nil.
-func NewAASXFileServerDatabaseFromDB(db *sql.DB) (*AASXFileServerDatabase, error) {
-	if db == nil {
-		return nil, common.NewErrBadRequest("AASXFS-NEWFROMDB-NILDB database handle must not be nil")
-	}
-	return NewAASXFileServerDatabaseFromPools(db, db)
-}
-
 // NewAASXFileServerDatabaseFromPools creates an AASX backend from caller-owned
 // writer and reader pools.
 func NewAASXFileServerDatabaseFromPools(writer *sql.DB, reader *sql.DB) (*AASXFileServerDatabase, error) {

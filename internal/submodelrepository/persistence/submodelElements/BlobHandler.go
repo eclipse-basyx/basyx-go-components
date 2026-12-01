@@ -60,13 +60,8 @@ type PostgreSQLBlobHandler struct {
 //
 // Returns:
 //   - *PostgreSQLBlobHandler: Configured handler instance
-//   - error: Error if handler initialization fails
-func NewPostgreSQLBlobHandler(db *sql.DB) (*PostgreSQLBlobHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLBlobHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLBlobHandler(db *sql.DB) *PostgreSQLBlobHandler {
+	return &PostgreSQLBlobHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing Blob element identified by its idShort or path.
@@ -103,7 +98,7 @@ func (p PostgreSQLBlobHandler) Update(submodelID string, idShortOrPath string, s
 		slog.Error("submodel database ID lookup failed", "error.code", "SMREPO-SMEUPDATE-GETSMDBID", "error", err)
 		return common.NewInternalServerError("Failed to execute PostgreSQL Query - no changes applied - see console for details.")
 	}
-	elementID, err := p.decorated.GetDatabaseIDWithTx(localTx, smDbID, idShortOrPath)
+	elementID, err := getElementDatabaseID(localTx, smDbID, idShortOrPath)
 	if err != nil {
 		return err
 	}
@@ -156,19 +151,6 @@ func (p PostgreSQLBlobHandler) UpdateValueOnly(ctx context.Context, tx *sql.Tx, 
 		record["value"] = common.Encode(*patch.Value)
 	}
 	return execValueOnlyUpdate(ctx, tx, "blob_element", record, update.ElementID, "SMREPO-UPDBLOBVALONLY")
-}
-
-// Delete removes a Blob element identified by its idShort or path from the database.
-// This method delegates the deletion operation to the decorated CRUD handler which handles
-// the cascading deletion of all related data and child elements.
-//
-// Parameters:
-//   - idShortOrPath: idShort or hierarchical path to the element to delete
-//
-// Returns:
-//   - error: Error if deletion fails
-func (p PostgreSQLBlobHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of Blob elements.

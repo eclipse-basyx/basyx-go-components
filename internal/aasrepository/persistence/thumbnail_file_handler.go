@@ -35,7 +35,6 @@ import (
 
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
-	persistenceutils "github.com/eclipse-basyx/basyx-go-components/internal/aasrepository/persistence/utils"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/binarycontent"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/conditional"
@@ -52,111 +51,6 @@ type PostgreSQLThumbnailFileHandler struct {
 // NewPostgreSQLThumbnailFileHandler creates a handler for thumbnail file operations.
 func NewPostgreSQLThumbnailFileHandler(db *sql.DB) (*PostgreSQLThumbnailFileHandler, error) {
 	return &PostgreSQLThumbnailFileHandler{db: db}, nil
-}
-
-// DownloadThumbnailByAASID retrieves thumbnail content and metadata by AAS identifier.
-func (h *PostgreSQLThumbnailFileHandler) DownloadThumbnailByAASID(aasIdentifier string) ([]byte, string, string, string, error) {
-	tx, cleanup, err := common.StartTransaction(h.db)
-	if err != nil {
-		return nil, "", "", "", common.NewInternalServerError("AASREPO-GETTHUMBNAIL-STARTTX " + err.Error())
-	}
-	defer cleanup(&err)
-
-	aasDBID, err := persistenceutils.GetAssetAdministrationShellDatabaseID(tx, aasIdentifier)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, "", "", "", common.NewErrNotFound("AASREPO-GETTHUMBNAIL-AASNOTFOUND Asset Administration Shell with ID '" + aasIdentifier + "' not found")
-		}
-		return nil, "", "", "", common.NewInternalServerError("AASREPO-GETTHUMBNAIL-GETAASDBID " + err.Error())
-	}
-
-	dialect := goqu.Dialect("postgres")
-	querySQL, queryArgs, buildErr := dialect.
-		From("thumbnail_file_element").
-		Select("value", "content_type", "file_name").
-		Where(goqu.I("id").Eq(aasDBID)).
-		ToSQL()
-	if buildErr != nil {
-		return nil, "", "", "", common.NewInternalServerError("AASREPO-GETTHUMBNAIL-BUILDELEMENTSQL " + buildErr.Error())
-	}
-
-	var filePath sql.NullString
-	var contentType sql.NullString
-	var fileName sql.NullString
-	if queryErr := tx.QueryRow(querySQL, queryArgs...).Scan(&filePath, &contentType, &fileName); queryErr != nil {
-		if queryErr == sql.ErrNoRows {
-			return nil, "", "", "", common.NewErrNotFound("AASREPO-GETTHUMBNAIL-THUMBNAILNOTFOUND Thumbnail for Asset Administration Shell with ID '" + aasIdentifier + "' not found")
-		}
-		return nil, "", "", "", common.NewInternalServerError("AASREPO-GETTHUMBNAIL-EXECELEMENTSQL " + queryErr.Error())
-	}
-
-	path := ""
-	if filePath.Valid {
-		path = filePath.String
-	}
-
-	if path == "" {
-		return nil, "", "", "", common.NewErrNotFound("AASREPO-GETTHUMBNAIL-EMPTYPATH Thumbnail path is empty")
-	}
-
-	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
-		err = common.CommitTransaction(tx)
-		if err != nil {
-			return nil, "", "", "", common.CommitError("AASREPO-GETTHUMBNAIL-COMMIT", err)
-		}
-		return nil, contentType.String, fileName.String, path, nil
-	}
-
-	dataSQL, dataArgs, dataBuildErr := dialect.
-		From("thumbnail_file_data").
-		Select("file_oid").
-		Where(goqu.I("id").Eq(aasDBID)).
-		ToSQL()
-	if dataBuildErr != nil {
-		return nil, "", "", "", common.NewInternalServerError("AASREPO-GETTHUMBNAIL-BUILDDATASQL " + dataBuildErr.Error())
-	}
-
-	var fileOID sql.NullInt64
-	if dataErr := tx.QueryRow(dataSQL, dataArgs...).Scan(&fileOID); dataErr != nil {
-		if dataErr == sql.ErrNoRows {
-			return nil, "", "", "", common.NewErrNotFound("AASREPO-GETTHUMBNAIL-DATANOTFOUND Thumbnail data for Asset Administration Shell with ID '" + aasIdentifier + "' not found")
-		}
-		return nil, "", "", "", common.NewInternalServerError("AASREPO-GETTHUMBNAIL-EXECDATASQL " + dataErr.Error())
-	}
-
-	if !fileOID.Valid {
-		return nil, "", "", "", common.NewErrNotFound("AASREPO-GETTHUMBNAIL-NULLOID Thumbnail file OID is null")
-	}
-
-	var loFD int
-	if openErr := tx.QueryRow(`SELECT lo_open($1, $2)`, fileOID.Int64, 0x00040000).Scan(&loFD); openErr != nil {
-		return nil, "", "", "", common.NewInternalServerError("AASREPO-GETTHUMBNAIL-OPENLO " + openErr.Error())
-	}
-
-	fileContent := make([]byte, 0)
-	for {
-		var bytesRead []byte
-		readErr := tx.QueryRow(`SELECT loread($1, $2)`, loFD, 8192).Scan(&bytesRead)
-		if readErr != nil {
-			_, _ = tx.Exec(`SELECT lo_close($1)`, loFD)
-			return nil, "", "", "", common.NewInternalServerError("AASREPO-GETTHUMBNAIL-READLO " + readErr.Error())
-		}
-		if len(bytesRead) == 0 {
-			break
-		}
-		fileContent = append(fileContent, bytesRead...)
-	}
-
-	if _, closeErr := tx.Exec(`SELECT lo_close($1)`, loFD); closeErr != nil {
-		return nil, "", "", "", common.NewInternalServerError("AASREPO-GETTHUMBNAIL-CLOSELO " + closeErr.Error())
-	}
-
-	err = common.CommitTransaction(tx)
-	if err != nil {
-		return nil, "", "", "", common.CommitError("AASREPO-GETTHUMBNAIL-COMMIT", err)
-	}
-
-	return fileContent, contentType.String, fileName.String, path, nil
 }
 
 func (h *PostgreSQLThumbnailFileHandler) uploadManagedThumbnailTx(

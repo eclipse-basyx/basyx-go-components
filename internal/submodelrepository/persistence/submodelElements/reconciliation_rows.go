@@ -118,12 +118,6 @@ type ReconciliationElementRow struct {
 	Changes                 ReconciliationElementChanges  `json:"changes"`
 }
 
-// BuildReconciliationElementRows flattens an AAS element tree and converts it
-// into database-ready rows without executing SQL.
-func BuildReconciliationElementRows(db *sql.DB, elements []types.ISubmodelElement) ([]ReconciliationElementRow, error) {
-	return BuildReconciliationElementRowsWithContext(db, elements, nil)
-}
-
 // BuildReconciliationElementRowsWithContext flattens elements that are placed
 // below the parent described by insertCtx. Only ParentPath, IsFromList,
 // StartPosition and StartDepth are used; database IDs are resolved by the

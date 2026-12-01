@@ -60,40 +60,6 @@ type PostgreSQLDiscoveryDatabase struct {
 	readerDB *sql.DB
 }
 
-// NewPostgreSQLDiscoveryBackend creates and initializes a new PostgreSQL discovery database backend.
-//
-// This function establishes a connection pool to the PostgreSQL database using the provided DSN
-// (Data Source Name), configures connection pool settings, and optionally initializes the database
-// schema using the provided schema file path.
-//
-// Parameters:
-//   - dsn: PostgreSQL connection string (e.g., "postgres://user:pass@localhost:5432/dbname")
-//   - maxOpenConns: Maximum number of open connections in the pool
-//   - maxIdleConns: Maximum number of idle connections in the pool
-//   - connMaxLifetimeMinutes: Maximum connection lifetime in minutes
-//   - databaseSchema: SQL schema file path for initialization (empty to skip)
-//
-// Returns:
-//   - *PostgreSQLDiscoveryDatabase: Initialized database instance
-//   - error: Configuration, connection, or schema initialization error
-func NewPostgreSQLDiscoveryBackend(
-	dsn string,
-	maxOpenConns int32,
-	maxIdleConns int,
-	connMaxLifetimeMinutes int,
-) (*PostgreSQLDiscoveryDatabase, error) {
-	db, err := common.NewDatabaseConnectionWithConfig(dsn, common.PostgresConfig{
-		MaxOpenConnections:     int(maxOpenConns),
-		MaxIdleConnections:     maxIdleConns,
-		ConnMaxLifetimeMinutes: connMaxLifetimeMinutes,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return NewPostgreSQLDiscoveryBackendFromDB(db)
-}
-
 // NewPostgreSQLDiscoveryBackendFromDB creates a new backend instance from an existing DB pool.
 func NewPostgreSQLDiscoveryBackendFromDB(db *sql.DB) (*PostgreSQLDiscoveryDatabase, error) {
 	if db == nil {

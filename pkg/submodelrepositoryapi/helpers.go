@@ -27,24 +27,10 @@ func Response(code int, body interface{}) ImplResponse {
 	}
 }
 
-// encodeIdentifierForPath encodes an identifier as base64url without padding for path usage.
-func encodeIdentifierForPath(identifier string) string {
-	if identifier == "" {
-		return ""
-	}
-
-	return base64.RawURLEncoding.EncodeToString([]byte(identifier))
-}
-
-// buildBaseLocation builds an absolute base URL from scheme, host, and configured context path.
-func (c *SubmodelRepositoryAPIAPIController) buildBaseLocation(r *http.Request) string {
-	return common.APIBaseLocation(r, c.contextPath)
-}
-
 // buildSubmodelLocationFromEncodedIdentifier builds the absolute location URL for a submodel resource
 // when the identifier already follows the encoded path contract.
 func (c *SubmodelRepositoryAPIAPIController) buildSubmodelLocationFromEncodedIdentifier(r *http.Request, encodedSubmodelIdentifier string) string {
-	baseLocation := c.buildBaseLocation(r)
+	baseLocation := common.APIBaseLocation(r, c.contextPath)
 	if baseLocation == "" {
 		return ""
 	}
@@ -57,21 +43,18 @@ func (c *SubmodelRepositoryAPIAPIController) buildSubmodelLocationFromEncodedIde
 // buildSubmodelLocationFromRawId builds the absolute location URL for a submodel resource
 // from a raw identifier by applying base64url path encoding once.
 func (c *SubmodelRepositoryAPIAPIController) buildSubmodelLocationFromRawId(r *http.Request, rawSubmodelID string) string {
-	return c.buildSubmodelLocationFromEncodedIdentifier(r, encodeIdentifierForPath(rawSubmodelID))
+	return c.buildSubmodelLocationFromEncodedIdentifier(r, base64.RawURLEncoding.EncodeToString([]byte(rawSubmodelID)))
 }
 
 // buildSubmodelElementLocationFromEncodedIdentifier builds the absolute location URL for a submodel element resource
 // when the submodel identifier already follows the encoded path contract.
 func (c *SubmodelRepositoryAPIAPIController) buildSubmodelElementLocationFromEncodedIdentifier(r *http.Request, encodedSubmodelIdentifier string, idShortPath string) string {
-	baseLocation := c.buildBaseLocation(r)
-	if baseLocation == "" {
+	submodelLocation := c.buildSubmodelLocationFromEncodedIdentifier(r, encodedSubmodelIdentifier)
+	if submodelLocation == "" {
 		return ""
 	}
 
-	escapedSubmodelID := url.PathEscape(encodedSubmodelIdentifier)
-	escapedIDShortPath := url.PathEscape(idShortPath)
-
-	return baseLocation + "/submodels/" + escapedSubmodelID + "/submodel-elements/" + escapedIDShortPath
+	return submodelLocation + "/submodel-elements/" + url.PathEscape(idShortPath)
 }
 
 func (c *SubmodelRepositoryAPIAPIController) contextualizeOperationRedirect(r *http.Request, body any) any {

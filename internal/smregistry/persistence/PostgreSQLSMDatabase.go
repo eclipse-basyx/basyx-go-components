@@ -46,26 +46,6 @@ type PostgreSQLSMDatabase struct {
 	readerDB *sql.DB
 }
 
-// NewPostgreSQLSMBackend creates and initializes a new PostgreSQL Submodel Registry database backend.
-func NewPostgreSQLSMBackend(
-	dsn string,
-	maxOpenConns int32,
-	maxIdleConns int,
-	connMaxLifetimeMinutes int,
-	_ bool,
-) (*PostgreSQLSMDatabase, error) {
-	db, err := common.NewDatabaseConnectionWithConfig(dsn, common.PostgresConfig{
-		MaxOpenConnections:     int(maxOpenConns),
-		MaxIdleConnections:     maxIdleConns,
-		ConnMaxLifetimeMinutes: connMaxLifetimeMinutes,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return NewPostgreSQLSMBackendFromDB(db)
-}
-
 // NewPostgreSQLSMBackendFromDB creates a new backend instance from an existing DB pool.
 func NewPostgreSQLSMBackendFromDB(db *sql.DB) (*PostgreSQLSMDatabase, error) {
 	if db == nil {

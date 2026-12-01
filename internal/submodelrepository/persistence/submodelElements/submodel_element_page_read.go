@@ -592,7 +592,7 @@ func buildSubmodelElementPageOuterProjections(
 		goqu.I(dataAlias + ".raw_extensions_payload"),
 		goqu.I(dataAlias + ".raw_displayname_payload"),
 		goqu.I(dataAlias + ".raw_description_payload"),
-		goqu.Case().When(valueVisible, goqu.I(dataAlias+".raw_value_payload")).Else(buildMaskedSMEValuePayloadExpr(dataAlias + ".raw_value_payload")),
+		goqu.Case().When(valueVisible, goqu.I(dataAlias+".raw_value_payload")).Else(buildMaskedSMEValuePayloadExpr(goqu.I(dataAlias + ".raw_value_payload"))),
 		goqu.I(dataAlias + ".raw_semantic_id_referred_payload"),
 		goqu.I(dataAlias + ".raw_supplemental_semantic_ids_referred_payload"),
 		goqu.I(dataAlias + ".raw_qualifiers_payload"),

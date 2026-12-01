@@ -42,28 +42,6 @@ type AASXFileElementLocation struct {
 	FileElement *aastypes.File
 }
 
-// AASXFileLocation represents a File element and its location in a submodel.
-type AASXFileLocation struct {
-	SubmodelID  string
-	IDShortPath string
-	FileValue   string
-}
-
-// CollectAASXFileLocations returns all File element locations in the environment.
-func CollectAASXFileLocations(environment aastypes.IEnvironment) []AASXFileLocation {
-	elementLocations := CollectAASXFileElementLocations(environment)
-	locations := make([]AASXFileLocation, 0, len(elementLocations))
-	for _, location := range elementLocations {
-		locations = append(locations, AASXFileLocation{
-			SubmodelID:  location.SubmodelID,
-			IDShortPath: location.IDShortPath,
-			FileValue:   location.FileValue,
-		})
-	}
-
-	return locations
-}
-
 // CollectAASXFileElementLocations returns all File element locations together
 // with mutable File element handles from the environment.
 func CollectAASXFileElementLocations(environment aastypes.IEnvironment) []AASXFileElementLocation {
@@ -185,21 +163,6 @@ func buildAASXIDShortPath(parentPath string, isFromList bool, position int, idSh
 func IsExternalAASXReference(reference string) bool {
 	trimmed := strings.ToLower(strings.TrimSpace(reference))
 	return strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://")
-}
-
-// MatchAASXSupplementaryTarget checks whether a file value resolves to a supplementary URI.
-func MatchAASXSupplementaryTarget(fileValue string, specURI *url.URL, supplementaryURI *url.URL) bool {
-	reference := strings.TrimSpace(fileValue)
-	if reference == "" {
-		return false
-	}
-	if IsExternalAASXReference(reference) {
-		return false
-	}
-
-	resolvedReference := ResolveAASXReferenceAgainstSpec(reference, specURI)
-	resolvedSupplementary := NormalizeAASXPartURI(supplementaryURI)
-	return resolvedReference != "" && resolvedReference == resolvedSupplementary
 }
 
 // ResolveAASXReferenceAgainstSpec resolves a file reference relative to the AASX spec URI.
