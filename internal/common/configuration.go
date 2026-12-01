@@ -471,7 +471,7 @@ type GeneralConfig struct {
 	TrustedProxyCIDRs                      []string         `mapstructure:"trustedProxyCIDRs" yaml:"trustedProxyCIDRs" json:"trustedProxyCIDRs"`                                                                // CIDR allowlist for proxy source addresses eligible to provide forwarded headers
 	UploadMaxSizeBytes                     int64            `mapstructure:"uploadMaxSizeBytes" yaml:"uploadMaxSizeBytes" json:"uploadMaxSizeBytes"`                                                             // Maximum uploaded file content size in bytes
 	DelegatedResponseMaxBytes              int64            `mapstructure:"delegatedOperationResponseMaxSizeBytes" yaml:"delegatedOperationResponseMaxSizeBytes" json:"delegatedOperationResponseMaxSizeBytes"`
-	Delegation                             DelegationConfig `mapstructure:"delegation" yaml:"delegation" json:"delegation"` // Operation delegation settings including optional token exchange
+	Delegation                             DelegationConfig `mapstructure:"delegation" yaml:"delegation" json:"delegation"`                                                          // Operation delegation settings including optional token exchange
 	AASXMaxPartCount                       int              `mapstructure:"aasxMaxPartCount" yaml:"aasxMaxPartCount" json:"aasxMaxPartCount"`                                        // Maximum non-directory entries in an AASX package
 	AASXMaxOPCMetadataSizeBytes            int64            `mapstructure:"aasxMaxOPCMetadataSizeBytes" yaml:"aasxMaxOPCMetadataSizeBytes" json:"aasxMaxOPCMetadataSizeBytes"`       // Maximum combined expanded OPC metadata size
 	AASXMaxPartExpandedSizeBytes           int64            `mapstructure:"aasxMaxPartExpandedSizeBytes" yaml:"aasxMaxPartExpandedSizeBytes" json:"aasxMaxPartExpandedSizeBytes"`    // Maximum expanded size of one AASX payload part
@@ -1457,6 +1457,12 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("general.trustedProxyCIDRs", DefaultConfig.GeneralTrustedProxyCIDRs)
 	v.SetDefault("general.uploadMaxSizeBytes", DefaultConfig.GeneralUploadMaxSizeBytes)
 	v.SetDefault("general.delegatedOperationResponseMaxSizeBytes", DefaultConfig.GeneralDelegatedResponseMaxBytes)
+	v.SetDefault("general.delegation.tokenExchange.tokenEndpoint", "")
+	v.SetDefault("general.delegation.tokenExchange.clientId", "")
+	v.SetDefault("general.delegation.tokenExchange.clientSecret", "")
+	v.SetDefault("general.delegation.tokenExchange.clientSecretPath", "")
+	v.SetDefault("general.delegation.tokenExchange.targetAudience", "")
+	v.SetDefault("general.delegation.tokenExchange.scopes", []string{})
 	v.SetDefault("general.aasxMaxPartCount", DefaultConfig.GeneralAASXMaxPartCount)
 	v.SetDefault("general.aasxMaxOPCMetadataSizeBytes", DefaultConfig.GeneralAASXMaxOPCMetadataSizeBytes)
 	v.SetDefault("general.aasxMaxPartExpandedSizeBytes", DefaultConfig.GeneralAASXMaxPartExpandedSizeBytes)
