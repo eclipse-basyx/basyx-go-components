@@ -1007,45 +1007,53 @@ func viewFormulaCollector(
 func submodelRowFormulaCollector(
 	caller *grammar.ResolvedFieldPathCollector,
 ) (*grammar.ResolvedFieldPathCollector, error) {
-	alias, column, inline, found := submodelRowKey(caller)
+	key, found := submodelRowKey(caller)
 	if !found {
 		return nil, nil
 	}
-	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootSM)
+	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(key.root)
 	if err != nil {
 		return nil, fmt.Errorf("SECURITY-CONDITIONVIEW-SMCOLLECTOR: %w", err)
 	}
-	collector.SetRootJoinKey(alias, column)
-	if inline {
-		collector.AllowInlineAliases(alias)
+	collector.SetRootJoinKey(key.alias, key.column)
+	if key.inline {
+		collector.AllowInlineAliases(key.alias)
 	}
 	return collector, nil
 }
 
-// submodelRowKey names the column of the caller's dataset that identifies the
-// Submodel of a caller operand. inline reports a Submodel row whose own
-// columns may be read directly.
-func submodelRowKey(
-	caller *grammar.ResolvedFieldPathCollector,
-) (alias string, column string, inline bool, found bool) {
+// submodelRowJoinKey names the column of the caller's dataset that identifies
+// the Submodel of a caller operand and the collector root whose join plan
+// reaches the Submodel from that column. inline reports a Submodel row whose
+// own columns may be read directly.
+type submodelRowJoinKey struct {
+	root   grammar.CollectorRoot
+	alias  string
+	column string
+	inline bool
+}
+
+func submodelRowKey(caller *grammar.ResolvedFieldPathCollector) (submodelRowJoinKey, bool) {
 	root, _, rootAlias, ok := caller.AuthorizationRoot()
 	if !ok {
-		return "", "", false, false
+		return submodelRowJoinKey{}, false
 	}
 	switch root {
 	case grammar.CollectorRootSME:
-		return rootAlias, "submodel_id", false, true
+		return submodelRowJoinKey{root: grammar.CollectorRootSME, alias: rootAlias, column: "submodel_id"}, true
 	case grammar.CollectorRootSM, grammar.CollectorRootAAS:
-		return "submodel", "id", true, true
+		return submodelRowJoinKey{root: grammar.CollectorRootSM, alias: "submodel", column: "id", inline: true}, true
 	default:
-		return "", "", false, false
+		return submodelRowJoinKey{}, false
 	}
 }
 
 // evaluateViewFormula renders a view formula as a witness for a caller
-// operand. Without a per-resource collector only formulas without negation
-// are rendered row-locally: they are then stricter than the policy, while a
-// negation could hold for a single row of a rejected resource.
+// operand. The formula is a trusted policy condition, so an indeterminate
+// comparison fails closed as it does for a direct read. Without a per-resource
+// collector only formulas without negation are rendered row-locally: they are
+// then stricter than the policy, while a negation could hold for a single row
+// of a rejected resource.
 func evaluateViewFormula(
 	formula *grammar.LogicalExpression,
 	collector *grammar.ResolvedFieldPathCollector,
@@ -1056,7 +1064,7 @@ func evaluateViewFormula(
 		}
 		return formula.EvaluateToExpression(nil)
 	}
-	expression, _, err := formula.EvaluateToExpression(collector)
+	expression, _, err := formula.EvaluateToExpression(collector.ForAuthorizationPolicy())
 	if err != nil {
 		return nil, nil, fmt.Errorf("SECURITY-CONDITIONVIEW-VIEWFORMULA: %w", err)
 	}

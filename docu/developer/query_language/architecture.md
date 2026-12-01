@@ -42,8 +42,10 @@ Operands containing `$not` or `$and` are evaluated on their own, so a negated
 operand holds only when no related row matches it. A query condition on a field
 of a Submodel or SubmodelElement that the caller reads through another resource,
 such as `$sme#idShort` in `/query/submodels`, applies the access view formula of
-that Submodel once per Submodel rather than per joined row. Without such a
-correlation, a formula containing `$not` hides the operand.
+that Submodel once per Submodel rather than per joined row. The formula is
+evaluated like a direct read, so an indeterminate comparison inside `$not`
+hides the operand. Without such a correlation, a formula containing `$not`
+hides the operand.
 
 Queries and policy expressions are limited to 64 nested JSON container levels
 and 8,192 JSON tokens (including keys and delimiters), checked before recursive

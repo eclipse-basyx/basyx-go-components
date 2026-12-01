@@ -176,6 +176,31 @@ func TestPositiveRelatedViewFormulaKeepsSubmodelColumnsOnCallerRow(t *testing.T)
 	}
 }
 
+func TestSubmodelScalarViewFormulaJoinsSubmodelOfElementRow(t *testing.T) {
+	t.Parallel()
+
+	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootSME)
+	if err != nil {
+		t.Fatalf("create collector: %v", err)
+	}
+	collector.SetRootJoinKey("sme", "submodel_id")
+	formulaCollector, err := viewFormulaCollector(SemanticResourceSME, SemanticResourceSM, collector)
+	if err != nil {
+		t.Fatalf("create view formula collector: %v", err)
+	}
+	formula := parseViewFormulaTestExpression(t, `{"$not":{"$eq":[{"$field":"$sm#idShort"},{"$strVal":"S"}]}}`)
+	expression, _, err := evaluateViewFormula(&formula, formulaCollector)
+	if err != nil {
+		t.Fatalf("evaluate view formula: %v", err)
+	}
+	sql := renderViewFormulaTestExpression(t, expression)
+	if !strings.Contains(sql, `INNER JOIN "submodel" AS "submodel" ON ("submodel"."id" = "submodel_element"."submodel_id")`) ||
+		!strings.Contains(sql, `"submodel_element"."submodel_id" = "sme"."submodel_id"`) ||
+		strings.Contains(sql, `"submodel" AS "s"`) {
+		t.Fatalf("Submodel scalar must be read through the Submodel of the element row:\n%s", sql)
+	}
+}
+
 func TestUncorrelatedViewFormulaFailsClosedOnNegation(t *testing.T) {
 	t.Parallel()
 

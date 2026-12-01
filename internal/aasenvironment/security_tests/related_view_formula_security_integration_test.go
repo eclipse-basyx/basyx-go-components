@@ -82,6 +82,81 @@ func TestNegatedSubmodelFormulaHidesSubmodelFromAASQueryConditions(t *testing.T)
 	}
 }
 
+func TestNegatedIndeterminateSubmodelFormulaMatchesDirectRead(t *testing.T) {
+	provider := testenv.NewPasswordGrantTokenProvider(testKeycloakTokenURL, "basyx-ui", 10*time.Second)
+	adminToken, err := provider.GetAccessToken(&testenv.TokenCredentials{User: "admin", Password: "pwd"})
+	require.NoError(t, err)
+	editorToken, err := provider.GetAccessToken(&testenv.TokenCredentials{User: "userx", Password: "pwd"})
+	require.NoError(t, err)
+	originalVersion := activePolicyVersionID(t, adminToken)
+	t.Cleanup(func() {
+		restoredVersion := clonePolicyVersion(t, originalVersion, adminToken)
+		validatePolicyVersion(t, restoredVersion, adminToken)
+		activatePolicyVersion(t, restoredVersion, adminToken)
+	})
+
+	suffix := time.Now().UnixNano()
+	hiddenAAS := fmt.Sprintf("urn:test:aas:indeterminate-view-hidden:%d", suffix)
+	visibleAAS := fmt.Sprintf("urn:test:aas:indeterminate-view-visible:%d", suffix)
+	hiddenSubmodel := fmt.Sprintf("IndeterminateViewHidden%d", suffix)
+	visibleSubmodel := fmt.Sprintf("IndeterminateViewVisible%d", suffix)
+	createStoryAAS(t, hiddenAAS, "IndeterminateViewHidden", adminToken)
+	createStoryAAS(t, visibleAAS, "IndeterminateViewVisible", adminToken)
+	putSubmodelWithPropertiesUnderAAS(t, hiddenAAS, "urn:test:sm:"+hiddenSubmodel, hiddenSubmodel, adminToken, stringProperty{idShort: "Level", value: "high"})
+	putSubmodelWithPropertiesUnderAAS(t, visibleAAS, "urn:test:sm:"+visibleSubmodel, visibleSubmodel, adminToken, stringProperty{idShort: "Level", value: "1"})
+
+	queryRule := environmentRouteRule("/query/shells", map[string]bool{"$boolean": true})
+	submodelRule := environmentRouteRule("/submodels/*", map[string]any{
+		"$not": map[string]any{"$gt": []any{
+			map[string]any{"$numCast": map[string]string{"$field": "$sme#value"}},
+			map[string]float64{"$numVal": 5},
+		}},
+	})
+	installEnvironmentRules(t, adminToken, queryRule, submodelRule)
+
+	submodelEndpoint := func(id string) string {
+		return testBaseURL + "/submodels/" + common.EncodeString("urn:test:sm:"+id)
+	}
+	assertStatus(t, http.MethodGet, submodelEndpoint(hiddenSubmodel), "", editorToken, http.StatusNotFound)
+	assertStatus(t, http.MethodGet, submodelEndpoint(visibleSubmodel), "", editorToken, http.StatusOK)
+	assertAuthorizedAASQueryIDs(t, editorToken, equalsQueryCondition("$sm#idShort", hiddenSubmodel))
+	assertAuthorizedAASQueryIDs(t, editorToken, equalsQueryCondition("$sm#idShort", visibleSubmodel), visibleAAS)
+}
+
+func TestSubmodelScalarViewFormulaRendersForSubmodelElementReadsOfQueryResults(t *testing.T) {
+	provider := testenv.NewPasswordGrantTokenProvider(testKeycloakTokenURL, "basyx-ui", 10*time.Second)
+	adminToken, err := provider.GetAccessToken(&testenv.TokenCredentials{User: "admin", Password: "pwd"})
+	require.NoError(t, err)
+	editorToken, err := provider.GetAccessToken(&testenv.TokenCredentials{User: "userx", Password: "pwd"})
+	require.NoError(t, err)
+	originalVersion := activePolicyVersionID(t, adminToken)
+	t.Cleanup(func() {
+		restoredVersion := clonePolicyVersion(t, originalVersion, adminToken)
+		validatePolicyVersion(t, restoredVersion, adminToken)
+		activatePolicyVersion(t, restoredVersion, adminToken)
+	})
+
+	suffix := time.Now().UnixNano()
+	aasID := fmt.Sprintf("urn:test:aas:parent-scalar-view:%d", suffix)
+	allowedSubmodel := fmt.Sprintf("ParentScalarAllowed%d", suffix)
+	hiddenSubmodel := fmt.Sprintf("ParentScalarHidden%d", suffix)
+	createStoryAAS(t, aasID, "ParentScalarView", adminToken)
+	putSubmodelWithElementsUnderAAS(t, aasID, "urn:test:sm:"+allowedSubmodel, allowedSubmodel, adminToken, "Shared")
+	putSubmodelWithElementsUnderAAS(t, aasID, "urn:test:sm:"+hiddenSubmodel, hiddenSubmodel, adminToken, "Shared")
+
+	queryRule := environmentRouteRule("/query/submodels", map[string]bool{"$boolean": true})
+	submodelRule := environmentRouteRule("/submodels/*", equalsQueryCondition("$sm#idShort", allowedSubmodel))
+	installEnvironmentRules(t, adminToken, queryRule, submodelRule)
+
+	assertAuthorizedQueryIDs(t, "/query/submodels", editorToken, map[string]any{"$and": []any{
+		equalsQueryCondition("$sme#idShort", "Shared"),
+		map[string]any{"$or": []any{
+			equalsQueryCondition("$sm#id", "urn:test:sm:"+allowedSubmodel),
+			equalsQueryCondition("$sm#id", "urn:test:sm:"+hiddenSubmodel),
+		}},
+	}}, "urn:test:sm:"+allowedSubmodel, "urn:test:sm:"+hiddenSubmodel)
+}
+
 func environmentRouteRule(route string, formula any) map[string]any {
 	return map[string]any{
 		"ACL":     map[string]any{"ATTRIBUTES": []any{map[string]string{"CLAIM": "role"}}, "RIGHTS": []string{"READ"}, "ACCESS": "ALLOW"},
@@ -92,10 +167,24 @@ func environmentRouteRule(route string, formula any) map[string]any {
 
 func putSubmodelWithElementsUnderAAS(t *testing.T, aasID, submodelID, idShort, token string, elementIDShorts ...string) {
 	t.Helper()
-	elements := make([]map[string]string, 0, len(elementIDShorts))
+	properties := make([]stringProperty, 0, len(elementIDShorts))
 	for _, elementIDShort := range elementIDShorts {
+		properties = append(properties, stringProperty{idShort: elementIDShort, value: elementIDShort})
+	}
+	putSubmodelWithPropertiesUnderAAS(t, aasID, submodelID, idShort, token, properties...)
+}
+
+type stringProperty struct {
+	idShort string
+	value   string
+}
+
+func putSubmodelWithPropertiesUnderAAS(t *testing.T, aasID, submodelID, idShort, token string, properties ...stringProperty) {
+	t.Helper()
+	elements := make([]map[string]string, 0, len(properties))
+	for _, property := range properties {
 		elements = append(elements, map[string]string{
-			"idShort": elementIDShort, "modelType": "Property", "valueType": "xs:string", "value": elementIDShort,
+			"idShort": property.idShort, "modelType": "Property", "valueType": "xs:string", "value": property.value,
 		})
 	}
 	body, err := json.Marshal(map[string]any{
