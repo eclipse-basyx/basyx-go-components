@@ -47,8 +47,8 @@ evaluated like a direct read, so an indeterminate comparison inside `$not`
 hides the operand. A formula that reads fields outside the Submodel and its
 elements, or a formula of another related resource, is evaluated on the joined
 row. There, `$not` is allowed only over scalar fields of that resource, which
-have one value per resource; a `$not` over a list field or a field of another
-resource hides the operand.
+have one value per resource; a `$not` over a list field, a field of another
+resource, or any field of a SubmodelElement formula hides the operand.
 
 Queries and policy expressions are limited to 64 nested JSON container levels
 and 8,192 JSON tokens (including keys and delimiters), checked before recursive

@@ -234,6 +234,38 @@ func TestUncorrelatedViewFormulaFailsClosedOnRowDependentNegation(t *testing.T) 
 	}
 }
 
+func TestSubmodelViewFormulaWithForeignFieldFailsClosedOnRowDependentNegation(t *testing.T) {
+	t.Parallel()
+
+	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootAAS)
+	if err != nil {
+		t.Fatalf("create collector: %v", err)
+	}
+	for _, test := range []struct {
+		view    SemanticResourceKind
+		negated string
+	}{
+		{view: SemanticResourceSM, negated: `{"$eq":[{"$field":"$sm#supplementalSemanticIds"},{"$strVal":"urn:secret"}]}`},
+		{view: SemanticResourceSM, negated: `{"$eq":[{"$field":"$sm#supplementalSemanticIds.keys[0].value"},{"$strVal":"urn:secret"}]}`},
+		{view: SemanticResourceSME, negated: `{"$eq":[{"$field":"$sme#idShort"},{"$strVal":"Restricted"}]}`},
+		{view: SemanticResourceSME, negated: `{"$eq":[{"$field":"$sme.a.b#value"},{"$strVal":"secret"}]}`},
+	} {
+		scope, err := newViewFormulaScope(test.view, SemanticResourceAAS, collector)
+		if err != nil {
+			t.Fatalf("create view formula scope: %v", err)
+		}
+		formula := parseViewFormulaTestExpression(t,
+			`{"$or":[{"$eq":[{"$field":"$aas#idShort"},{"$strVal":"public"}]},{"$not":`+test.negated+`}]}`)
+		expression, _, err := evaluateViewFormula(&formula, scope)
+		if err != nil {
+			t.Fatalf("evaluate view formula: %v", err)
+		}
+		if sql := renderViewFormulaTestExpression(t, expression); !strings.Contains(sql, "WHERE FALSE") {
+			t.Fatalf("%s formula negating %s on the joined row must deny:\n%s", test.view, test.negated, sql)
+		}
+	}
+}
+
 func TestSubmodelViewFormulaOnAASFieldIsRenderedRowLocally(t *testing.T) {
 	t.Parallel()
 

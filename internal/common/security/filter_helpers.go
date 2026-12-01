@@ -1031,9 +1031,10 @@ func (s viewFormulaScope) correlates(formula *grammar.LogicalExpression) bool {
 }
 
 // negatesRowDependentField reports a negation over a field whose value may
-// differ between the joined rows of one resource: a list field or a field of
-// another resource. A negation over the scalar fields of the resource holds
-// for every row of the resource or for none.
+// differ between the joined rows of one resource: a list field, a field of
+// another resource, or any field of a SubmodelElement view, whose formula
+// decides about the whole Submodel. A negation over the scalar fields of the
+// resource holds for every row of the resource or for none.
 func (s viewFormulaScope) negatesRowDependentField(formula *grammar.LogicalExpression) bool {
 	if formula == nil {
 		return false
@@ -1052,8 +1053,14 @@ func (s viewFormulaScope) negatesRowDependentField(formula *grammar.LogicalExpre
 	return false
 }
 
+// listFieldPattern matches field paths that read every item of a list:
+// an unindexed list segment or the supplementalSemanticIds shorthand.
+var listFieldPattern = regexp.MustCompile(`\[\]|supplementalSemanticIds(?:\.|$)`)
+
 func (s viewFormulaScope) rowDependent(field grammar.ModelStringPattern) bool {
-	return grammar.ModelFieldRoot(field) != "$"+string(s.resource) || strings.Contains(string(field), "[]")
+	return s.resource == SemanticResourceSME ||
+		grammar.ModelFieldRoot(field) != "$"+string(s.resource) ||
+		listFieldPattern.MatchString(string(field))
 }
 
 // submodelRowFormulaCollector correlates Submodel and SubmodelElement formulas
