@@ -103,8 +103,8 @@ func (b *reconciliationQueryBuilder) addInputs(planJSON []byte, submodelID strin
 			goqu.I("fr.path_token"),
 			goqu.I("fr.safe_file_name"),
 		))
-	b.add("update_rows", sanitizeManagedFileRows(b.dialect, "raw_update_rows", false))
-	b.add("insert_rows", sanitizeManagedFileRows(b.dialect, "raw_insert_rows", true))
+	b.add("update_rows", sanitizeManagedFileRows(b.dialect, "raw_update_rows"))
+	b.add("insert_rows", sanitizeManagedFileRows(b.dialect, "raw_insert_rows"))
 }
 
 func jsonRecordRows(dialect goqu.DialectWrapper, field string) *goqu.SelectDataset {
@@ -129,20 +129,17 @@ func deletedOwnedPath(dialect goqu.DialectWrapper) *goqu.SelectDataset {
 		Where(goqu.I("deleted.path").Eq(goqu.I("owned.path")))
 }
 
-func sanitizeManagedFileRows(dialect goqu.DialectWrapper, source string, inheritDeletedOwnerValue bool) *goqu.SelectDataset {
+func sanitizeManagedFileRows(dialect goqu.DialectWrapper, source string) *goqu.SelectDataset {
 	row := goqu.I("source.row")
 	value := goqu.L("? -> 'typeData' ->> 'value'", row)
 	path := goqu.L("? ->> 'path'", row)
-	conditions := []exp.Expression{
-		goqu.I("owned.value").Eq(value),
-		goqu.I("owned.path").Neq(path),
-	}
-	if inheritDeletedOwnerValue {
-		conditions = append(conditions, goqu.L("NOT ?", goqu.Exists(deletedOwnedPath(dialect))))
-	}
 	reassigned := dialect.From(goqu.T("owned_managed_files").As("owned")).
 		Select(goqu.L("1")).
-		Where(conditions...)
+		Where(
+			goqu.I("owned.value").Eq(value),
+			goqu.I("owned.path").Neq(path),
+			goqu.L("NOT ?", goqu.Exists(deletedOwnedPath(dialect))),
+		)
 	return dialect.From(goqu.T(source).As("source")).Select(
 		goqu.Case().
 			When(
@@ -171,10 +168,11 @@ func (b *reconciliationQueryBuilder) addResolutionAndCleanupCTEs() {
 	))
 	b.add("resolved_insert_rows", resolvedInsertRows(b.dialect))
 	b.add("delete_element_targets", deleteElementTargets(b.dialect))
-	b.add("changed_file_rows", changedFileRows(b.dialect))
 	b.add("managed_file_transfers", managedFileTransfers(b.dialect))
+	b.add("changed_file_rows", changedFileRows(b.dialect))
 	b.add("file_cleanup_targets", b.dialect.From(goqu.T("delete_element_targets").As("d")).Select("d.id").
-		Union(b.dialect.From(goqu.T("changed_file_rows").As("f")).Select("f.id")))
+		Union(b.dialect.From(goqu.T("changed_file_rows").As("f")).Select("f.id")).
+		Union(b.dialect.From(goqu.T("managed_file_transfers").As("transfer")).Select("transfer.id")))
 	b.add("unlinked_large_objects", b.dialect.From(goqu.T("file_data").As("fd")).
 		Join(goqu.T("file_cleanup_targets").As("cleanup"), goqu.On(goqu.I("cleanup.id").Eq(goqu.I("fd.id")))).
 		Select(goqu.Func("lo_unlink", goqu.I("fd.file_oid")).As("unlinked")))
@@ -192,6 +190,7 @@ func (b *reconciliationQueryBuilder) addResolutionAndCleanupCTEs() {
 			goqu.L("(SELECT COUNT(*) FROM unlinked_large_objects) >= 0"),
 		).
 		Returning(goqu.I("file_data.id")))
+	b.add("deleted_transferred_file_data", deletedTransferredFileData(b.dialect))
 	b.add("deleted_element_rows", b.dialect.Delete("submodel_element").
 		Where(
 			goqu.Exists(b.dialect.From(goqu.T("delete_element_targets").As("target")).
@@ -244,36 +243,89 @@ func deleteElementTargets(dialect goqu.DialectWrapper) *goqu.SelectDataset {
 }
 
 func changedFileRows(dialect goqu.DialectWrapper) *goqu.SelectDataset {
+	rowValue := jsonNestedText("u.row", "typeData", "value")
 	return dialect.From(goqu.T("resolved_update_rows").As("u")).
 		Join(goqu.T("file_element").As("fe"), goqu.On(goqu.I("fe.id").Eq(goqu.I("u.id")))).
 		Select(goqu.I("u.id")).
 		Where(
 			jsonText("u.row", "typeTable").Eq(common.PostgreSQLTextLiteral("file_element")),
-			goqu.L("fe.value IS DISTINCT FROM ?", jsonNestedText("u.row", "typeData", "value")),
+			goqu.L("fe.value IS DISTINCT FROM ?", rowValue),
+			goqu.L("NOT ?", goqu.Exists(managedFileTransferByElement(dialect))),
+			goqu.L("NOT ?", deadManagedFileValue(rowValue)),
 		)
 }
 
+func managedFileTransferByElement(dialect goqu.DialectWrapper) *goqu.SelectDataset {
+	return dialect.From(goqu.T("managed_file_transfers").As("transfer")).
+		Select(goqu.L("1")).
+		Where(goqu.I("transfer.id").Eq(goqu.I("u.id")))
+}
+
+// deadManagedFileValue matches a managed file locator whose path token no
+// longer names a stored binary reference, for example a locator carried by a
+// replayed PUT after a transfer issued a fresh token for the same content.
+func deadManagedFileValue(value exp.Expression) exp.Expression {
+	return goqu.And(
+		goqu.L("? LIKE '/aasx/files/%'", value),
+		goqu.L("NOT EXISTS (SELECT 1 FROM file_binary_reference AS reference WHERE reference.path_token = ?)",
+			goqu.L("split_part(?, '/', 3)", value)),
+	)
+}
+
 func managedFileTransfers(dialect goqu.DialectWrapper) *goqu.SelectDataset {
-	rowPath := jsonText("i.row", "path")
-	rowValue := jsonNestedText("i.row", "typeData", "value")
-	return dialect.From(goqu.T("resolved_insert_rows").As("i")).
+	return dialect.From(managedFileTransferRequests(dialect).As("request")).
 		Join(goqu.T("owned_managed_files").As("owned"), goqu.On(
-			goqu.I("owned.value").Eq(rowValue),
+			goqu.I("owned.value").Eq(goqu.I("request.value")),
 			goqu.Or(
-				goqu.I("owned.path").Eq(rowPath),
 				goqu.L("?", goqu.Exists(deletedOwnedPath(dialect))),
+				goqu.And(
+					goqu.I("request.kind").Eq(common.PostgreSQLTextLiteral("insert")),
+					goqu.I("owned.path").Eq(goqu.I("request.path")),
+				),
 			),
 		)).
 		Select(
-			goqu.I("i.id"),
+			goqu.I("request.id"),
 			goqu.I("owned.binary_content_id"),
 			goqu.Case().
-				When(goqu.I("owned.path").Eq(rowPath), goqu.I("owned.path_token")).
+				When(goqu.I("owned.path").Eq(goqu.I("request.path")), goqu.I("owned.path_token")).
 				Else(goqu.L("replace(gen_random_uuid()::text, '-', '')")).
 				As("path_token"),
 			goqu.I("owned.path_token").As("source_path_token"),
 			goqu.I("owned.safe_file_name"),
 		)
+}
+
+// managedFileTransferRequests lists every reconciliation row that may carry a
+// managed file value: inserted elements and updated File elements.
+func managedFileTransferRequests(dialect goqu.DialectWrapper) *goqu.SelectDataset {
+	inserts := dialect.From(goqu.T("resolved_insert_rows").As("i")).Select(
+		common.PostgreSQLTextLiteral("insert").As("kind"),
+		goqu.I("i.id"),
+		jsonText("i.row", "path").As("path"),
+		jsonNestedText("i.row", "typeData", "value").As("value"),
+	)
+	updates := dialect.From(goqu.T("resolved_update_rows").As("u")).
+		Select(
+			common.PostgreSQLTextLiteral("update").As("kind"),
+			goqu.I("u.id"),
+			jsonText("u.row", "path").As("path"),
+			jsonNestedText("u.row", "typeData", "value").As("value"),
+		).
+		Where(jsonText("u.row", "typeTable").Eq(common.PostgreSQLTextLiteral("file_element")))
+	return inserts.UnionAll(updates)
+}
+
+func deletedTransferredFileData(dialect goqu.DialectWrapper) *goqu.DeleteDataset {
+	return dialect.Delete("file_data").
+		Where(
+			goqu.Exists(dialect.From(goqu.T("managed_file_transfers").As("transfer")).
+				Select(goqu.L("1")).
+				Where(goqu.I("file_data.id").Eq(goqu.I("transfer.id")))),
+
+			goqu.L("(SELECT COUNT(*) FROM unlinked_large_objects) >= 0"),
+		).
+		Returning(goqu.I("file_data.id"))
 }
 
 func (b *reconciliationQueryBuilder) addSubmodelMetadataCTEs() {
@@ -810,6 +862,13 @@ func (b *reconciliationQueryBuilder) addTypeSpecificCTEs() {
 type reconciliationTypeSpec struct {
 	table   string
 	columns []reconciliationTypeColumn
+	joins   []reconciliationTypeJoin
+}
+
+type reconciliationTypeJoin struct {
+	table string
+	alias string
+	on    exp.Expression
 }
 
 type reconciliationTypeColumn struct {
@@ -838,7 +897,12 @@ func reconciliationTypeSpecs() []reconciliationTypeSpec {
 		{table: "blob_element", columns: []reconciliationTypeColumn{{"content_type", text("content_type")}, {"value", func(alias string) exp.Expression {
 			return goqu.L("convert_to(COALESCE(?, ''), 'UTF8')", jsonNestedText(alias, "typeData", "value"))
 		}}}},
-		{table: "file_element", columns: []reconciliationTypeColumn{{"content_type", text("content_type")}, {"file_name", fileNameExpression}, {"value", managedFileValueExpression}}},
+		{table: "file_element",
+			joins: []reconciliationTypeJoin{
+				{table: "managed_file_transfers", alias: "transfer", on: goqu.I("transfer.id").Eq(goqu.I("a.id"))},
+				{table: "file_element", alias: "existing", on: goqu.I("existing.id").Eq(goqu.I("a.id"))},
+			},
+			columns: []reconciliationTypeColumn{{"content_type", text("content_type")}, {"file_name", managedFileNameExpression}, {"value", managedFileValueExpression}}},
 		{table: "range_element", columns: []reconciliationTypeColumn{{"value_type", integer("value_type")}, {"min_text", text("min_text")}, {"max_text", text("max_text")}, {"min_num", typed("min_num", "numeric")}, {"max_num", typed("max_num", "numeric")}}},
 		{table: "reference_element", columns: []reconciliationTypeColumn{{"value", jsonValue("value")}}},
 		{table: "relationship_element", columns: []reconciliationTypeColumn{{"first", jsonValue("first")}, {"second", jsonValue("second")}}},
@@ -859,7 +923,11 @@ func buildTypeUpsert(dialect goqu.DialectWrapper, spec reconciliationTypeSpec) *
 		columns = append(columns, column.name)
 		projections = append(projections, column.expr(alias))
 	}
-	source := dialect.From(goqu.T("affected_element_rows").As("a")).Select(projections...).
+	source := dialect.From(goqu.T("affected_element_rows").As("a"))
+	for _, join := range spec.joins {
+		source = source.LeftJoin(goqu.T(join.table).As(join.alias), goqu.On(join.on))
+	}
+	source = source.Select(projections...).
 		Where(
 			jsonChange("a.row", "typeData"),
 			jsonText("a.row", "typeTable").Eq(common.PostgreSQLTextLiteral(spec.table)),
@@ -951,16 +1019,24 @@ func insertManagedFileTransfers(dialect goqu.DialectWrapper) *goqu.InsertDataset
 	source := dialect.From(goqu.T("managed_file_transfers").As("transfer")).
 		Join(goqu.T("upserted_file_element").As("file"), goqu.On(goqu.I("file.id").Eq(goqu.I("transfer.id")))).
 		Select("transfer.id", "transfer.binary_content_id", "transfer.path_token", "transfer.safe_file_name")
-	return dialect.Insert("file_binary_reference").Cols("file_element_id", "binary_content_id", "path_token", "safe_file_name").FromQuery(source).Returning("file_element_id")
+	return dialect.Insert("file_binary_reference").
+		Cols("file_element_id", "binary_content_id", "path_token", "safe_file_name").
+		FromQuery(source).
+		OnConflict(goqu.DoUpdate("file_element_id", excludedRecord("binary_content_id", "path_token", "safe_file_name"))).
+		Returning("file_element_id")
 }
 
-func fileNameExpression(alias string) exp.Expression {
-	return goqu.L("COALESCE((SELECT safe_file_name FROM managed_file_transfers WHERE id = ?), (SELECT CASE WHEN existing.value IS NOT DISTINCT FROM ? THEN existing.file_name END FROM file_element AS existing WHERE existing.id = ?))", goqu.I("a.id"), jsonNestedText(alias, "typeData", "value"), goqu.I("a.id"))
+func managedFileNameExpression(alias string) exp.Expression {
+	rowValue := jsonNestedText(alias, "typeData", "value")
+	preserved := goqu.L("CASE WHEN existing.id IS NOT NULL AND (existing.value IS NOT DISTINCT FROM ? OR ?) THEN existing.file_name END", rowValue, deadManagedFileValue(rowValue))
+	return goqu.L("COALESCE(?, ?)", goqu.I("transfer.safe_file_name"), preserved)
 }
 
 func managedFileValueExpression(alias string) exp.Expression {
 	rowValue := jsonNestedText(alias, "typeData", "value")
-	return goqu.L("COALESCE((SELECT replace(?, t.source_path_token, t.path_token) FROM managed_file_transfers AS t WHERE t.id = ?), ?)", rowValue, goqu.I("a.id"), rowValue)
+	rewritten := goqu.L("replace(?, transfer.source_path_token, transfer.path_token)", rowValue)
+	preserved := goqu.L("CASE WHEN existing.id IS NOT NULL AND ? THEN existing.value ELSE ? END", deadManagedFileValue(rowValue), rowValue)
+	return goqu.L("COALESCE(?, ?)", rewritten, preserved)
 }
 
 func jsonText(alias string, key string) exp.LiteralExpression {
