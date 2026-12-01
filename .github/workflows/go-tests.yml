@@ -9,6 +9,8 @@ on:
       - '.github/workflows/go-tests.yml'
       - '**.sql'
       - 'internal/**/*.json'
+      - 'internal/aasenvironment/integration_tests/docker_compose/docker_compose.yml'
+      - 'internal/submodelrepository/integration_tests/docker_compose/docker_compose.yml'
       - 'cmd/aasxfileserverservice/openapi.yaml'
       - 'examples/BaSyxMCPExample/secured/keycloak/**'
   push:
@@ -20,11 +22,13 @@ on:
       - '.github/workflows/go-tests.yml'
       - '**.sql'
       - 'internal/**/*.json'
+      - 'internal/aasenvironment/integration_tests/docker_compose/docker_compose.yml'
+      - 'internal/submodelrepository/integration_tests/docker_compose/docker_compose.yml'
       - 'cmd/aasxfileserverservice/openapi.yaml'
       - 'examples/BaSyxMCPExample/secured/keycloak/**'
 
 concurrency:
-  group: go-tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: go-application-tests-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -90,12 +94,12 @@ jobs:
       - name: Run submodel repository integration tests
         run: |
           cd internal/submodelrepository/integration_tests
-          go test -v .
+          go test -count=1 -v .
 
       - name: Run submodel element access integration tests
         run: |
           cd internal/submodelrepository/integration_tests/element_access_filtering
-          go test -v .
+          go test -count=1 -v .
 
   submodel-repository-query-tests:
     name: Submodel Repository Query Tests
@@ -116,7 +120,7 @@ jobs:
       - name: Run submodel repository query tests
         run: |
           cd internal/submodelrepository/query_integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   submodel-repository-unit-tests:
     name: Submodel Repository Unit Tests
@@ -492,7 +496,7 @@ jobs:
       - name: Run aas environment integration tests
         run: |
           cd internal/aasenvironment/integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   mcp-unit-tests:
     name: MCP Unit Tests
@@ -532,7 +536,7 @@ jobs:
       - name: Run MCP integration tests
         run: |
           cd internal/mcp/integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   aas-environment-marker-access-integration-tests:
     name: CatenaX Example Integration Tests
@@ -553,7 +557,7 @@ jobs:
       - name: Run aas environment marker access integration tests
         run: |
           cd internal/aasenvironment/marker_access_integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   aas-environment-preconfiguration-integration-tests:
     name: AAS Environment Preconfiguration Integration Tests
@@ -574,7 +578,7 @@ jobs:
       - name: Run aas environment preconfiguration integration tests
         run: |
           cd internal/aasenvironment/preconfiguration_integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   aas-environment-migration-integration-tests:
     name: AAS Environment Migration Integration Tests
@@ -595,7 +599,7 @@ jobs:
       - name: Run aas environment migration integration tests
         run: |
           cd internal/aasenvironment/migration_integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   aas-environment-security-tests:
     name: AAS Environment Security Tests
@@ -616,7 +620,7 @@ jobs:
       - name: Run aas environment security and ABAC policy management tests
         run: |
           cd internal/aasenvironment/security_tests
-          go test -v .
+          go test -count=1 -v .
 
   digital-twin-registry-tractusx-integration-tests:
     name: Digital Twin Registry Tractus-X Integration Tests
@@ -658,7 +662,7 @@ jobs:
       - name: Run concept description repository integration tests
         run: |
           cd internal/conceptdescriptionrepository/integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   concept-description-repository-unit-tests:
     name: Concept Description Repository Unit Tests
@@ -698,7 +702,7 @@ jobs:
       - name: Run concept description repository security tests
         run: |
           cd internal/conceptdescriptionrepository/security_tests
-          go test -v .
+          go test -count=1 -v .
 
   submodel-registry-integration-tests:
     name: Submodel Registry Integration Tests
@@ -845,7 +849,7 @@ jobs:
       - name: Run aas repository integration tests
         run: |
           cd internal/aasrepository/integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   aas-repository-security-tests:
     name: Asset Administration Shell Repository Security Tests
@@ -866,7 +870,7 @@ jobs:
       - name: Run aas repository security tests
         run: |
           cd internal/aasrepository/security_tests
-          go test -v .
+          go test -count=1 -v .
 
   rebac-security-tests:
     name: ReBAC Security Tests
@@ -891,7 +895,7 @@ jobs:
       - name: Run ReBAC security tests
         run: |
           cd internal/common/security/rebac/integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   aasx-file-server-integration-tests:
     name: AASX File Server Integration Tests
@@ -912,7 +916,7 @@ jobs:
       - name: Run aasx file server integration tests
         run: |
           cd internal/aasxfileserver/integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   aasx-file-server-unit-tests:
     name: AASX File Server Unit Tests
@@ -960,7 +964,7 @@ jobs:
       - name: Run dpp api integration tests
         run: |
           cd internal/dppapiservice/integration_tests
-          go test -v .
+          go test -count=1 -v .
 
   generated-api-and-tool-unit-tests:
     name: Generated API and Tool Unit Tests
