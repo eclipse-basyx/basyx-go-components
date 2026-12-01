@@ -104,19 +104,6 @@ func (rb *ReferenceBuilder) CreateKey(keyID int64, keyType types.KeyTypes, keyVa
 	}
 }
 
-// SetReferredSemanticID directly assigns a ReferredSemanticID to the root reference.
-// This is used when the referred semantic ID is already constructed and needs to be
-// attached to the reference.
-//
-// Parameters:
-//   - referredSemanticID: A pointer to the Reference that should be set as the ReferredSemanticId
-//
-// Note: This method is typically used after the referred semantic ID has been fully
-// constructed with all its keys and nested structure.
-func (rb *ReferenceBuilder) SetReferredSemanticID(referredSemanticID types.IReference) {
-	rb.reference.SetReferredSemanticID(referredSemanticID)
-}
-
 // CreateReferredSemanticID creates a new ReferredSemanticID reference within the hierarchy.
 // ReferredSemanticIds can be nested, forming a tree structure where each reference can have
 // its own ReferredSemanticId. This method handles creating new references and tracking their

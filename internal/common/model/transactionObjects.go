@@ -97,27 +97,6 @@ type ReferenceRow struct {
 	KeyValue *string `json:"key_value"`
 }
 
-// EdsReferenceRow represents a data row for an embedded data specification reference entity in the database.
-// This structure is used to store references associated with embedded data specifications (EDS).
-//
-// Each row contains information about a single key within a reference that is part of an
-// embedded data specification. Multiple rows with the same EdsID and ReferenceID are aggregated
-// to form complete reference objects.
-type EdsReferenceRow struct {
-	// EdsID is the unique identifier of the embedded data specification in the database
-	EdsID int64 `json:"eds_id"`
-	// ReferenceID is the unique identifier of the reference in the database
-	ReferenceID int64 `json:"reference_id"`
-	// ReferenceType specifies the type of reference (nullable)
-	ReferenceType *int64 `json:"reference_type"`
-	// KeyID is the unique identifier of the key in the database (nullable)
-	KeyID *int64 `json:"key_id"`
-	// KeyType specifies the type of the key (nullable)
-	KeyType *int64 `json:"key_type"`
-	// KeyValue contains the actual value of the key (nullable)
-	KeyValue *string `json:"key_value"`
-}
-
 // ReferredReferenceRow represents a data row for a referred Reference entity in the database.
 // There will be multiple ReferredReferenceRow entries for each referred Reference, one for
 // each Key associated with that referred Reference.
@@ -145,47 +124,6 @@ type ReferredReferenceRow struct {
 	KeyType *int64 `json:"key_type"`
 	// KeyValue contains the actual value of the key (nullable)
 	KeyValue *string `json:"key_value"`
-}
-
-// EdsContentIec61360Row represents a data row for IEC 61360 data specification content.
-// IEC 61360 is an international standard for representing data element types with semantic descriptions.
-//
-// This structure contains all the information needed to represent a data element according to
-// IEC 61360, including preferred names, definitions, value formats, and unit references.
-// Many fields are stored as JSON to handle complex nested structures like language strings and references.
-type EdsContentIec61360Row struct {
-	// EdsID is the unique identifier of the embedded data specification
-	EdsID int64 `json:"eds_id"`
-	// IecID is the unique identifier of the IEC 61360 content in the database
-	IecID int64 `json:"iec_id"`
-	// Unit specifies the unit of measurement for the data element
-	Unit string `json:"unit"`
-	// Position specifies the position of the IEC 61360 entry
-	Position int `json:"position"`
-	// SourceOfDefinition identifies where the definition comes from
-	SourceOfDefinition string `json:"source_of_definition"`
-	// Symbol is the symbolic representation of the data element
-	Symbol string `json:"symbol"`
-	// DataType specifies the data type of the value (e.g., STRING, INTEGER)
-	DataType string `json:"data_type"`
-	// ValueFormat describes the format of the value (e.g., date format, number format)
-	ValueFormat string `json:"value_format"`
-	// Value is the actual value of the data element
-	Value string `json:"value"`
-	// LevelType contains IEC level type information as JSON data
-	LevelType json.RawMessage `json:"level_type"`
-	// PreferredName contains localized preferred names as JSON data
-	PreferredName json.RawMessage `json:"preferred_name"`
-	// ShortName contains localized short names as JSON data
-	ShortName json.RawMessage `json:"short_name"`
-	// Definition contains localized definitions as JSON data
-	Definition json.RawMessage `json:"definition"`
-	// UnitReferenceKeys contains reference keys for the unit as JSON data
-	UnitReferenceKeys json.RawMessage `json:"unit_reference_keys"`
-	// UnitReferenceReferred contains referred unit references as JSON data
-	UnitReferenceReferred json.RawMessage `json:"unit_reference_referred"`
-	// ValueListEntries contains value list entries as JSON data
-	ValueListEntries json.RawMessage `json:"value_list_entries"`
 }
 
 // ValueListRow represents a data row for value list entries in IEC 61360 data specifications.
@@ -236,60 +174,6 @@ type QualifierRow struct {
 	SupplementalSemanticIDs json.RawMessage `json:"supplementalSemanticIdReferenceRows"`
 	// SupplementalSemanticIDsReferredReferences contains referred supplemental semantic ID references as JSON data
 	SupplementalSemanticIDsReferredReferences json.RawMessage `json:"supplementalSemanticIdReferredReferenceRows"`
-}
-
-// ExtensionRow represents a data row for an Extension entity in the database.
-// Extensions provide a way to add custom information to AAS elements beyond the standard metamodel.
-//
-// Extensions allow users to attach additional metadata or properties to elements that are not
-// covered by the standard AAS specification. They include semantic references to define the
-// meaning of the extension and can refer to other elements in the AAS.
-type ExtensionRow struct {
-	// DbID is the unique identifier of the extension in the database
-	DbID int64 `json:"dbId"`
-	// Position specifies the position of the extension
-	Position int `json:"position"`
-	// Name is the name of the extension
-	Name string `json:"name"`
-	// ValueType specifies the data type of the extension value
-	ValueType string `json:"value_type"`
-	// Value is the actual value of the extension
-	Value string `json:"value"`
-	// SemanticID contains semantic ID reference data as JSON data
-	SemanticID json.RawMessage `json:"semanticIdReferenceRows"`
-	// SemanticIDReferredReferences contains referred semantic ID references as JSON data
-	SemanticIDReferredReferences json.RawMessage `json:"semanticIdReferredReferencesRows"`
-	// SupplementalSemanticIDs contains supplemental semantic ID references as JSON data
-	SupplementalSemanticIDs json.RawMessage `json:"supplementalSemanticIdReferenceRows"`
-	// SupplementalSemanticIDsReferredReferences contains referred supplemental semantic ID references as JSON data
-	SupplementalSemanticIDsReferredReferences json.RawMessage `json:"supplementalSemanticIdReferredReferenceRows"`
-	// RefersTo contains references to other elements as JSON data
-	RefersTo json.RawMessage `json:"refersToReferenceRows"`
-	// RefersToReferredReferences contains referred references to other elements as JSON data
-	RefersToReferredReferences json.RawMessage `json:"refersToReferredReferencesRows"`
-}
-
-// AdministrationRow represents a data row for administrative information in the database.
-// Administrative information includes version control, revision tracking, and data specifications.
-//
-// This structure captures metadata about the lifecycle and provenance of AAS elements,
-// including version numbers, revision information, creator references, and associated
-// data specifications that define the element's structure and semantics.
-type AdministrationRow struct {
-	// DbID is the unique identifier of the administration record in the database
-	DbID int64 `json:"dbId"`
-	// Version is the version number of the element
-	Version string `json:"version"`
-	// Revision is the revision number of the element
-	Revision string `json:"revision"`
-	// TemplateID is the identifier of the template this element is based on
-	TemplateID string `json:"templateId"`
-	// EmbeddedDataSpecification contains embedded data specifications as JSON data
-	EmbeddedDataSpecification json.RawMessage `json:"embedded_data_specification"`
-	// Creator contains creator reference data as JSON data
-	Creator json.RawMessage `json:"creator"`
-	// CreatorReferred contains referred creator references as JSON data
-	CreatorReferred json.RawMessage `json:"creatorReferred"`
 }
 
 // SubmodelElementRow represents a row from the SubmodelElement table in the database.

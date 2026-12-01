@@ -56,12 +56,6 @@ func FindCompose() (bin string, args []string, err error) {
 	return "", nil, errors.New("no compose engine found (docker compose, podman compose)")
 }
 
-// RunCompose executes a Docker Compose command with the given base command and arguments.
-// Streams stdout and stderr to the current process's output streams.
-func RunCompose(ctx context.Context, base string, args ...string) error {
-	return RunComposeWithEnv(ctx, base, nil, args...)
-}
-
 // RunComposeWithEnv executes a Docker Compose command with additional environment variables.
 // Streams stdout and stderr to the current process's output streams.
 func RunComposeWithEnv(ctx context.Context, base string, env []string, args ...string) error {

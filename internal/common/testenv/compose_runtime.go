@@ -171,17 +171,6 @@ func sanitizeComposeProjectName(prefix string) string {
 	return result
 }
 
-// ReserveLocalPort returns a currently available localhost TCP port and locks it for this process.
-func ReserveLocalPort() (int, error) {
-	port, lock, err := reserveLockedLocalPort(nil)
-	if err != nil {
-		return 0, err
-	}
-
-	trackReservedPortLock(lock)
-	return port, nil
-}
-
 func trackReservedPortLock(lock *portLock) {
 	reservedPortLocks.Lock()
 	reservedPortLocks.locks = append(reservedPortLocks.locks, lock)

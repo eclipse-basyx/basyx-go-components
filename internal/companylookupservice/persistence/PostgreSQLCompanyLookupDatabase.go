@@ -49,53 +49,6 @@ type PostgreSQLCompanyLookupDatabase struct {
 	cacheEnabled bool
 }
 
-// NewPostgreSQLCompanyLookupBackend creates a Company Lookup backend with its
-// own PostgreSQL connection pool.
-//
-// Positive pool limits are applied to the new pool. Zero values use the common
-// pool defaults and negative values are rejected. The backend retains the pool
-// for its service lifetime.
-//
-// Parameters:
-//   - dsn: PostgreSQL connection string.
-//   - maxOpenConns: Maximum number of open connections.
-//   - maxIdleConns: Maximum number of idle connections.
-//   - connMaxLifetimeMinutes: Maximum connection lifetime in minutes.
-//   - cacheEnabled: Whether descriptor lookup caching is enabled.
-//
-// Returns:
-//   - *PostgreSQLCompanyLookupDatabase: Backend using the newly created pool.
-//   - error: Connection or backend validation error.
-func NewPostgreSQLCompanyLookupBackend(dsn string, maxOpenConns int32, maxIdleConns int, connMaxLifetimeMinutes int, cacheEnabled bool) (*PostgreSQLCompanyLookupDatabase, error) {
-	db, err := common.NewDatabaseConnectionWithConfig(dsn, common.PostgresConfig{
-		MaxOpenConnections:     int(maxOpenConns),
-		MaxIdleConnections:     maxIdleConns,
-		ConnMaxLifetimeMinutes: connMaxLifetimeMinutes,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return NewPostgreSQLCompanyLookupBackendFromDB(db, cacheEnabled)
-}
-
-// NewPostgreSQLCompanyLookupBackendFromDB creates a backend using an existing
-// PostgreSQL pool. The caller retains ownership of db and must close it.
-//
-// Parameters:
-//   - db: Shared PostgreSQL connection pool.
-//   - cacheEnabled: Whether descriptor lookup caching is enabled.
-//
-// Returns:
-//   - *PostgreSQLCompanyLookupDatabase: Backend sharing the caller-owned pool.
-//   - error: Validation error when db is nil.
-func NewPostgreSQLCompanyLookupBackendFromDB(db *sql.DB, cacheEnabled bool) (*PostgreSQLCompanyLookupDatabase, error) {
-	if db == nil {
-		return nil, common.NewErrBadRequest("COMPANYLOOKUP-NEWFROMDB-NILDB database handle must not be nil")
-	}
-	return NewPostgreSQLCompanyLookupBackendFromPools(db, db, cacheEnabled)
-}
-
 // NewPostgreSQLCompanyLookupBackendFromPools creates a backend using
 // caller-owned writer and reader pools.
 func NewPostgreSQLCompanyLookupBackendFromPools(writer *sql.DB, reader *sql.DB, cacheEnabled bool) (*PostgreSQLCompanyLookupDatabase, error) {

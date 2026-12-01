@@ -95,42 +95,6 @@ func ListSubmodelDescriptorsForAAS(
 	return listSubmodelDescriptorsForAASSingleStatement(ctx, db, descID, limit, cursor)
 }
 
-// InsertSubmodelDescriptorForAAS inserts a single SubmodelDescriptor under the
-// AAS identified by aasID (the AAS Id string).
-//
-// The function first resolves the internal AAS descriptor id. If the AAS does
-// not exist, a NotFound error is returned. The insert runs inside a database
-// transaction and uses the same creation helpers as other write paths. On any
-// failure, the transaction is rolled back.
-//
-// Parameters:
-//   - ctx: request context used for cancellation/deadlines
-//   - db:  open SQL database handle
-//   - aasID: AAS Id string owning the submodel
-//   - submodel: descriptor to insert
-func InsertSubmodelDescriptorForAAS(
-	ctx context.Context,
-	db *sql.DB,
-	aasID string,
-	submodel model.SubmodelDescriptor,
-) (model.SubmodelDescriptor, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.SubmodelDescriptor{}, common.NewInternalServerError("Failed to start postgres transaction. See console for information.")
-	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			_ = tx.Rollback()
-		}
-	}()
-	result, err := insertSubmodelDescriptorForAASTx(ctx, tx, aasID, submodel)
-	if err != nil {
-		_ = tx.Rollback()
-		return model.SubmodelDescriptor{}, err
-	}
-	return result, common.CommitTransaction(tx)
-}
-
 // InsertSubmodelDescriptorForAASTx inserts a submodel descriptor for an AAS
 // using the provided transaction.
 func InsertSubmodelDescriptorForAASTx(
@@ -227,39 +191,6 @@ func getSubmodelDescriptorForAASByIDOrDenied(
 		}
 	}
 	return model.SubmodelDescriptor{}, common.NewErrDenied("Submodel Descriptor access not allowed")
-}
-
-// DeleteSubmodelDescriptorForAASByID deletes the submodel descriptor under the
-// given AAS. The function locates the base descriptor id by joining the AAS and
-// submodel tables and then deletes the row from the base descriptor table. ON
-// DELETE CASCADE in the schema cleans up related rows. The delete runs in a
-// transaction.
-func DeleteSubmodelDescriptorForAASByID(
-	ctx context.Context,
-	db *sql.DB,
-	aasID string,
-	submodelID string,
-) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return common.NewInternalServerError("Failed to start postgres transaction. See console for information.")
-	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	_, err = GetSubmodelDescriptorForAASByID(ctx, db, aasID, submodelID)
-	if err != nil {
-		return err
-	}
-	err = deleteSubmodelDescriptorForAASByIDTx(ctx, tx, aasID, submodelID)
-	if err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return common.CommitTransaction(tx)
 }
 
 // DeleteSubmodelDescriptorForAASByIDTx deletes a submodel descriptor for an AAS
@@ -370,30 +301,6 @@ func ListSubmodelDescriptors(
 	return listSubmodelDescriptorsSingleStatement(ctx, db, limit, cursor, createdFrom, updatedFrom)
 }
 
-// InsertSubmodelDescriptor inserts a single SubmodelDescriptor that is not
-// associated with an AAS (aas_descriptor_id IS NULL).
-func InsertSubmodelDescriptor(
-	ctx context.Context,
-	db *sql.DB,
-	submodel model.SubmodelDescriptor,
-) (model.SubmodelDescriptor, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.SubmodelDescriptor{}, common.NewInternalServerError("Failed to start postgres transaction. See console for information.")
-	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			_ = tx.Rollback()
-		}
-	}()
-	result, err := insertSubmodelDescriptorTx(ctx, tx, submodel)
-	if err != nil {
-		_ = tx.Rollback()
-		return model.SubmodelDescriptor{}, err
-	}
-	return result, common.CommitTransaction(tx)
-}
-
 // InsertSubmodelDescriptorTx inserts a global submodel descriptor using the
 // provided transaction.
 func InsertSubmodelDescriptorTx(
@@ -443,34 +350,6 @@ func getSubmodelDescriptorByIDOrDenied(
 		return model.SubmodelDescriptor{}, err
 	}
 	return smd, nil
-}
-
-// DeleteSubmodelDescriptorByID deletes the submodel descriptor that is not
-// associated with any AAS (aas_descriptor_id IS NULL).
-func DeleteSubmodelDescriptorByID(
-	ctx context.Context,
-	db *sql.DB,
-	submodelID string,
-) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return common.NewInternalServerError("Failed to start postgres transaction. See console for information.")
-	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	_, err = GetSubmodelDescriptorByID(ctx, db, submodelID)
-	if err != nil {
-		return err
-	}
-	if err = deleteSubmodelDescriptorByIDTx(ctx, tx, submodelID); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return common.CommitTransaction(tx)
 }
 
 // DeleteSubmodelDescriptorByIDTx deletes a global submodel descriptor by id

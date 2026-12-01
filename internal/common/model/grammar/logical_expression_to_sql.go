@@ -1642,11 +1642,6 @@ func buildSMEDescendantCorrelationForColumns(
 	)
 }
 
-func hasAlias(aliases map[string]struct{}, alias string) bool {
-	_, exists := aliases[alias]
-	return exists
-}
-
 func defaultJoinPlanConfig() JoinPlanConfig {
 	return JoinPlanConfig{
 		PreferredBase:   "aas_descriptor",
@@ -2245,13 +2240,6 @@ func smeIDShortPathRegex(path string) string {
 	escapedPath := regexp.QuoteMeta(path)
 	escapedWildcard := regexp.QuoteMeta("[]")
 	return "^" + strings.ReplaceAll(escapedPath, escapedWildcard, `\[[0-9]+\]`) + "$"
-}
-
-func escapeSQLLikePattern(value string) string {
-	escaped := strings.ReplaceAll(value, "!", "!!")
-	escaped = strings.ReplaceAll(escaped, "%", "!%")
-	escaped = strings.ReplaceAll(escaped, "_", "!_")
-	return escaped
 }
 
 // wrapBindingsAsResolvedPath wraps bare array bindings into a minimal ResolvedFieldPath
@@ -3008,12 +2996,6 @@ func HandleComparisonWithCollector(leftOperand, rightOperand *Value, operation s
 		buildComparisonExpression,
 		validate,
 	)
-}
-
-// HandleStringOperation builds SQL expressions for string-specific operators.
-func HandleStringOperation(leftOperand, rightOperand *Value, operation string) (exp.Expression, error) {
-	expr, _, err := HandleStringOperationWithCollector(leftOperand, rightOperand, operation, nil)
-	return expr, err
 }
 
 // HandleStringOperationWithCollector builds SQL expressions for string-specific operators

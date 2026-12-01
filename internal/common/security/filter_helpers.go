@@ -124,52 +124,6 @@ func AddFilterQueriesFromContext(
 	return ds, nil
 }
 
-// AddAllFilterQueriesFromContext appends WHERE clauses for every fragment
-// filter stored in ctx.
-//
-// The collector resolves grammar field paths to SQL aliases. When ctx has no
-// QueryFilter, or the QueryFilter has no filters, the original dataset is
-// returned unchanged.
-func AddAllFilterQueriesFromContext(
-	ctx context.Context,
-	ds *goqu.SelectDataset,
-	collector *grammar.ResolvedFieldPathCollector,
-) (*goqu.SelectDataset, error) {
-	return AddAllFilterQueriesFromContextExcept(ctx, ds, collector, nil)
-}
-
-// AddAllFilterQueriesFromContextExcept appends WHERE clauses for every
-// fragment filter stored in ctx except fragments matching excluded patterns.
-//
-// Excluded patterns are matched by fragment shape, including array segments, so
-// callers can omit a fragment family while still applying the remaining ABAC
-// filters. The returned dataset is sorted by fragment name before predicates
-// are applied to keep generated SQL deterministic.
-func AddAllFilterQueriesFromContextExcept(
-	ctx context.Context,
-	ds *goqu.SelectDataset,
-	collector *grammar.ResolvedFieldPathCollector,
-	excluded []grammar.FragmentStringPattern,
-) (*goqu.SelectDataset, error) {
-	queryFilter := GetQueryFilter(ctx)
-	if queryFilter == nil || len(queryFilter.Filters) == 0 {
-		return ds, nil
-	}
-
-	fragments := make([]grammar.FragmentStringPattern, 0, len(queryFilter.Filters))
-	for fragment := range queryFilter.Filters {
-		if matchesAnyFragmentPattern(fragment, excluded) {
-			continue
-		}
-		fragments = append(fragments, fragment)
-	}
-	sort.Slice(fragments, func(i, j int) bool {
-		return fragments[i] < fragments[j]
-	})
-
-	return AddFilterQueriesFromContext(ctx, ds, fragments, collector)
-}
-
 // FilterColumnSpec describes a selectable expression and its optional fragment
 // mask.
 //
@@ -529,15 +483,6 @@ func evaluateFragmentFilterChildren(
 		return goqu.And(expressions...), nil
 	}
 	return goqu.Or(expressions...), nil
-}
-
-func matchesAnyFragmentPattern(fragment grammar.FragmentStringPattern, patterns []grammar.FragmentStringPattern) bool {
-	for _, pattern := range patterns {
-		if fragmentPathMatches(fragment, pattern) {
-			return true
-		}
-	}
-	return false
 }
 
 func fragmentPathMatches(fragment grammar.FragmentStringPattern, pattern grammar.FragmentStringPattern) bool {
