@@ -311,7 +311,7 @@ func TestDownloadLegacyFileAttachment(t *testing.T) {
 	err = db.QueryRowContext(t.Context(), query, args...).Scan(&oid)
 	require.NoError(t, err)
 	query, args, err = goqu.Update("file_element").Set(goqu.Record{
-		"value": fmt.Sprint(oid), "file_name": "legacy.bin",
+		"value": fmt.Sprint(oid), "file_name": "legacy.bin", "content_type": "application/vnd.basyx.legacy",
 	}).Where(goqu.C("id").Eq(fileElementIDQuery(submodelID, "Document"))).ToSQL()
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), query, args...)
@@ -321,7 +321,7 @@ func TestDownloadLegacyFileAttachment(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, bodyStatus)
 	require.Equal(t, payload, content)
-	require.Equal(t, "application/octet-stream", headers.Get("Content-Type"))
+	require.Equal(t, "application/vnd.basyx.legacy", headers.Get("Content-Type"))
 	require.Contains(t, headers.Get("Content-Disposition"), "legacy.bin")
 }
 
