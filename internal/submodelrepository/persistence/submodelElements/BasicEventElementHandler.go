@@ -59,13 +59,8 @@ type PostgreSQLBasicEventElementHandler struct {
 //
 // Returns:
 //   - *PostgreSQLBasicEventElementHandler: Configured handler instance
-//   - error: Error if handler initialization fails
-func NewPostgreSQLBasicEventElementHandler(db *sql.DB) (*PostgreSQLBasicEventElementHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLBasicEventElementHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLBasicEventElementHandler(db *sql.DB) *PostgreSQLBasicEventElementHandler {
+	return &PostgreSQLBasicEventElementHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing BasicEventElement identified by its idShort or path.
@@ -212,19 +207,6 @@ func (p PostgreSQLBasicEventElementHandler) UpdateValueOnly(ctx context.Context,
 		return err
 	}
 	return execValueOnlyUpdate(ctx, tx, "basic_event_element", record, update.ElementID, "SMREPO-UPDBEEVALONLY")
-}
-
-// Delete removes a BasicEventElement identified by its idShort or path from the database.
-// This method delegates the deletion operation to the decorated CRUD handler which handles
-// the cascading deletion of all related data and child elements.
-//
-// Parameters:
-//   - idShortOrPath: idShort or hierarchical path to the element to delete
-//
-// Returns:
-//   - error: Error if deletion fails
-func (p PostgreSQLBasicEventElementHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of BasicEventElement elements.

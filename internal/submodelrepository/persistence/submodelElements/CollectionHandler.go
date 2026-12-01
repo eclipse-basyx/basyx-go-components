@@ -54,13 +54,8 @@ type PostgreSQLSubmodelElementCollectionHandler struct {
 //
 // Returns:
 //   - *PostgreSQLSubmodelElementCollectionHandler: Configured handler instance
-//   - error: Error if handler initialization fails
-func NewPostgreSQLSubmodelElementCollectionHandler(db *sql.DB) (*PostgreSQLSubmodelElementCollectionHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLSubmodelElementCollectionHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLSubmodelElementCollectionHandler(db *sql.DB) *PostgreSQLSubmodelElementCollectionHandler {
+	return &PostgreSQLSubmodelElementCollectionHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing SubmodelElementCollection element identified by its idShort or path.
@@ -81,19 +76,6 @@ func (p PostgreSQLSubmodelElementCollectionHandler) Update(submodelID string, id
 		return common.NewErrBadRequest("submodelElement is not of type SubmodelElementCollection")
 	}
 	return p.decorated.Update(submodelID, idShortOrPath, submodelElement, tx, isPut)
-}
-
-// Delete removes a SubmodelElementCollection identified by its idShort or path from the database.
-// This method delegates the deletion operation to the decorated CRUD handler which handles
-// the cascading deletion of all related data and child elements within the collection.
-//
-// Parameters:
-//   - idShortOrPath: idShort or hierarchical path to the collection to delete
-//
-// Returns:
-//   - error: Error if deletion fails
-func (p PostgreSQLSubmodelElementCollectionHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of SubmodelElementCollection elements.

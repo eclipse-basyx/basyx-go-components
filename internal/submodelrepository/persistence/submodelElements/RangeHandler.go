@@ -59,13 +59,8 @@ type PostgreSQLRangeHandler struct {
 //
 // Returns:
 //   - *PostgreSQLRangeHandler: A new handler instance
-//   - error: An error if the decorated handler initialization fails
-func NewPostgreSQLRangeHandler(db *sql.DB) (*PostgreSQLRangeHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLRangeHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLRangeHandler(db *sql.DB) *PostgreSQLRangeHandler {
+	return &PostgreSQLRangeHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing Range submodel element identified by its idShort or path.
@@ -160,19 +155,6 @@ func (p PostgreSQLRangeHandler) UpdateValueOnly(ctx context.Context, tx *sql.Tx,
 		setRangeBound(record, "max", typedValue.MaxText, typedValue.MaxNumeric)
 	}
 	return execValueOnlyUpdate(ctx, tx, "range_element", record, update.ElementID, "SMREPO-UPDRANGEVALONLY")
-}
-
-// Delete removes a Range submodel element from the database.
-// Currently delegates all delete operations to the decorated handler. Range-specific data
-// is typically removed via database cascade constraints.
-//
-// Parameters:
-//   - idShortOrPath: The idShort or path identifying the element to delete
-//
-// Returns:
-//   - error: An error if the delete operation fails
-func (p PostgreSQLRangeHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of Range elements.

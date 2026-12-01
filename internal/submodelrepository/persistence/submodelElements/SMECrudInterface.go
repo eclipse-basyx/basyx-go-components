@@ -41,10 +41,9 @@ type InsertQueryPart struct {
 	Record    goqu.Record // The record containing column-value pairs for the insert
 }
 
-// PostgreSQLSMECrudInterface defines the CRUD operations for Submodel Elements in a PostgreSQL database.
+// PostgreSQLSMECrudInterface defines the write operations for Submodel Elements in a PostgreSQL database.
 type PostgreSQLSMECrudInterface interface {
 	Update(string, string, types.ISubmodelElement, *sql.Tx, bool) error
-	Delete(string) error
 	// GetInsertQueryPart returns the type-specific insert query part for batch insertion.
 	// Parameters:
 	//   - tx: Active database transaction (needed for creating references)

@@ -59,13 +59,8 @@ type PostgreSQLMultiLanguagePropertyHandler struct {
 //
 // Returns:
 //   - *PostgreSQLMultiLanguagePropertyHandler: A new handler instance
-//   - error: An error if the decorated handler initialization fails
-func NewPostgreSQLMultiLanguagePropertyHandler(db *sql.DB) (*PostgreSQLMultiLanguagePropertyHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLMultiLanguagePropertyHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLMultiLanguagePropertyHandler(db *sql.DB) *PostgreSQLMultiLanguagePropertyHandler {
+	return &PostgreSQLMultiLanguagePropertyHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing MultiLanguageProperty submodel element in the database.
@@ -235,19 +230,6 @@ func insertValueOnlyLanguageStrings(ctx context.Context, tx *sql.Tx, dialect goq
 		return common.NewInternalServerError("SMREPO-UPDMLPVALONLY-EXECINSERT " + err.Error())
 	}
 	return nil
-}
-
-// Delete removes a MultiLanguageProperty submodel element from the database.
-// Currently delegates all delete operations to the decorated handler. MultiLanguageProperty-specific data
-// (including all language values) is typically removed via database cascade constraints.
-//
-// Parameters:
-//   - idShortOrPath: The idShort or path identifying the element to delete
-//
-// Returns:
-//   - error: An error if the delete operation fails
-func (p PostgreSQLMultiLanguagePropertyHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns nil because MultiLanguageProperty persistence is handled

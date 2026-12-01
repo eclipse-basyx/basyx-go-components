@@ -59,13 +59,8 @@ type PostgreSQLPropertyHandler struct {
 //
 // Returns:
 //   - *PostgreSQLPropertyHandler: A new handler instance
-//   - error: An error if the decorated handler initialization fails
-func NewPostgreSQLPropertyHandler(db *sql.DB) (*PostgreSQLPropertyHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLPropertyHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLPropertyHandler(db *sql.DB) *PostgreSQLPropertyHandler {
+	return &PostgreSQLPropertyHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing Property submodel element in the database.
@@ -173,19 +168,6 @@ func (p PostgreSQLPropertyHandler) UpdateValueOnly(ctx context.Context, tx *sql.
 		return err
 	}
 	return execValueOnlyUpdate(ctx, tx, "property_element", propertyValueRecord(typedValue), update.ElementID, "SMREPO-UPDPROPVALONLY")
-}
-
-// Delete removes a Property submodel element from the database.
-// Currently delegates all delete operations to the decorated handler. Property-specific data
-// is typically removed via database cascade constraints.
-//
-// Parameters:
-//   - idShortOrPath: The idShort or path identifying the element to delete
-//
-// Returns:
-//   - error: An error if the delete operation fails
-func (p PostgreSQLPropertyHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of Property elements.

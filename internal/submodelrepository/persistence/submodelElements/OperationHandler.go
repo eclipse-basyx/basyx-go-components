@@ -58,13 +58,8 @@ type PostgreSQLOperationHandler struct {
 //
 // Returns:
 //   - *PostgreSQLOperationHandler: A new handler instance
-//   - error: An error if the decorated handler initialization fails
-func NewPostgreSQLOperationHandler(db *sql.DB) (*PostgreSQLOperationHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLOperationHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLOperationHandler(db *sql.DB) *PostgreSQLOperationHandler {
+	return &PostgreSQLOperationHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing Operation submodel element in the database.
@@ -126,19 +121,6 @@ func (p PostgreSQLOperationHandler) Update(submodelID string, idShortOrPath stri
 	}
 
 	return common.CommitTransactionIfNeeded(tx, localTx)
-}
-
-// Delete removes an Operation submodel element from the database.
-// Currently delegates all delete operations to the decorated handler. Operation-specific data
-// (including variables and their values) is typically removed via database cascade constraints.
-//
-// Parameters:
-//   - idShortOrPath: The idShort or path identifying the element to delete
-//
-// Returns:
-//   - error: An error if the delete operation fails
-func (p PostgreSQLOperationHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of Operation elements.

@@ -110,22 +110,6 @@ func serializeIClassSliceToJSON(items []types.IClass, errCode string) (string, e
 	return string(resBytes), nil
 }
 
-// NewPostgreSQLSMECrudHandler creates a new PostgreSQL submodel element CRUD handler.
-//
-// This constructor initializes a handler with a database connection that will be used
-// for all database operations. The handler can then perform CRUD operations on submodel
-// elements within transaction contexts.
-//
-// Parameters:
-//   - db: PostgreSQL database connection
-//
-// Returns:
-//   - *PostgreSQLSMECrudHandler: Initialized handler ready for CRUD operations
-//   - error: Always nil in current implementation, kept for interface consistency
-func NewPostgreSQLSMECrudHandler(db *sql.DB) (*PostgreSQLSMECrudHandler, error) {
-	return &PostgreSQLSMECrudHandler{Db: db}, nil
-}
-
 // UpdateElement updates an existing SubmodelElement identified by its idShort or path
 // and returns its database ID, which a PUT that renames the element leaves unchanged.
 //
@@ -375,48 +359,7 @@ func (p *PostgreSQLSMECrudHandler) Update(submodelID string, idShortOrPath strin
 	return err
 }
 
-// Delete removes a SubmodelElement identified by its idShort or path.
-//
-// This method is currently a placeholder for future implementation of element deletion.
-// When implemented, it should handle cascading deletion of child elements and cleanup
-// of related data such as semantic IDs and type-specific data.
-//
-// Parameters:
-//   - idShortOrPath: The idShort or full path of the element to delete
-//
-// Returns:
-//   - error: Currently always returns nil (not yet implemented)
-//
-// nolint:revive
-func (p *PostgreSQLSMECrudHandler) Delete(idShortOrPath string) error {
-	return nil
-}
-
-// GetDatabaseID retrieves the database primary key ID for an element by its path.
-//
-// This method looks up the internal database ID for a submodel element using its
-// idShort path. The database ID is needed for operations that create child elements
-// or establish relationships between elements.
-//
-// Parameters:
-//   - idShortPath: The full idShort path of the element (e.g., "collection.property")
-//
-// Returns:
-//   - int: The database primary key ID of the element
-//   - error: An error if the query fails or element is not found
-//
-// Example:
-//
-//	dbID, err := handler.GetDatabaseID("sensors.temperature")
-func (p *PostgreSQLSMECrudHandler) GetDatabaseID(submodelID int, idShortPath string) (int, error) {
-	return p.GetDatabaseIDWithTx(nil, submodelID, idShortPath)
-}
-
-// GetDatabaseIDWithTx retrieves the database primary key ID for an element by its path,
-// optionally using the provided transaction for consistent reads within a larger operation.
-//
-// If tx is nil, the handler's default database connection is used.
-func (p *PostgreSQLSMECrudHandler) GetDatabaseIDWithTx(tx *sql.Tx, submodelID int, idShortPath string) (int, error) {
+func getElementDatabaseID(tx *sql.Tx, submodelID int, idShortPath string) (int, error) {
 	dialect := goqu.Dialect("postgres")
 	selectQuery, selectArgs, err := dialect.From("submodel_element").
 		Select("id").
@@ -430,11 +373,7 @@ func (p *PostgreSQLSMECrudHandler) GetDatabaseIDWithTx(tx *sql.Tx, submodelID in
 	}
 
 	var id int
-	if tx != nil {
-		err = tx.QueryRow(selectQuery, selectArgs...).Scan(&id)
-	} else {
-		err = p.Db.QueryRow(selectQuery, selectArgs...).Scan(&id)
-	}
+	err = tx.QueryRow(selectQuery, selectArgs...).Scan(&id)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return 0, common.NewErrNotFound("SubmodelElement with path '" + idShortPath + "' not found in submodel '" + strconv.Itoa(submodelID) + "'")
@@ -442,109 +381,6 @@ func (p *PostgreSQLSMECrudHandler) GetDatabaseIDWithTx(tx *sql.Tx, submodelID in
 		return 0, err
 	}
 	return id, nil
-}
-
-// GetRootSmeIDByElementID resolves the top-level root element ID for a submodel element.
-// If root_sme_id is NULL, the element is itself a root and its own ID is returned.
-func (p *PostgreSQLSMECrudHandler) GetRootSmeIDByElementID(elementID int) (int, error) {
-	dialect := goqu.Dialect("postgres")
-	selectQuery, selectArgs, err := dialect.From("submodel_element").
-		Select(goqu.COALESCE(goqu.C("root_sme_id"), goqu.C("id"))).
-		Where(goqu.C("id").Eq(elementID)).
-		ToSQL()
-	if err != nil {
-		return 0, err
-	}
-
-	var rootID int
-	err = p.Db.QueryRow(selectQuery, selectArgs...).Scan(&rootID)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return 0, common.NewErrNotFound("SubmodelElement with ID '" + strconv.Itoa(elementID) + "' not found")
-		}
-		return 0, err
-	}
-
-	return rootID, nil
-}
-
-// GetNextPosition determines the next available position index for a child element.
-//
-// This method calculates the next position value to use when adding a new child
-// element to a parent (SubmodelElementCollection or SubmodelElementList). It finds
-// the maximum current position among existing children and returns the next value.
-//
-// The position is used for:
-//   - Maintaining order in SubmodelElementList elements
-//   - Providing consistent ordering for SubmodelElementCollection children
-//   - Supporting index-based access (e.g., "list[2]")
-//
-// Parameters:
-//   - parentID: Database ID of the parent element
-//
-// Returns:
-//   - int: The next position value (0 if no children exist, max+1 otherwise)
-//   - error: An error if the query fails
-//
-// Example:
-//
-//	nextPos, err := handler.GetNextPosition(parentDbID)
-//	// Use nextPos when creating the next child element
-func (p *PostgreSQLSMECrudHandler) GetNextPosition(parentID int) (int, error) {
-	dialect := goqu.Dialect("postgres")
-	selectQuery, selectArgs, err := dialect.From("submodel_element").
-		Select(goqu.MAX("position")).
-		Where(goqu.C("parent_sme_id").Eq(parentID)).
-		ToSQL()
-	if err != nil {
-		return 0, err
-	}
-
-	var position sql.NullInt64
-	err = p.Db.QueryRow(selectQuery, selectArgs...).Scan(&position)
-	if err != nil {
-		return 0, err
-	}
-	if position.Valid {
-		return int(position.Int64) + 1, nil
-	}
-	return 0, nil // If no children exist, start at position 0
-}
-
-// GetSubmodelElementType retrieves the model type of an element by its path.
-//
-// This method looks up the model type (e.g., "Property", "SubmodelElementCollection",
-// "Blob") for a submodel element using its idShort path. The model type is used to
-// determine which type-specific handler to use for operations on the element.
-//
-// Parameters:
-//   - idShortPath: The full idShort path of the element
-//
-// Returns:
-//   - string: The model type string (e.g., "Property", "File", "Range")
-//   - error: An error if the query fails or element is not found
-//
-// Example:
-//
-//	modelType, err := handler.GetSubmodelElementType("sensors.temperature")
-//	// Use modelType to get the appropriate handler via GetSMEHandlerByModelType
-func (p *PostgreSQLSMECrudHandler) GetSubmodelElementType(idShortPath string) (*types.ModelType, error) {
-	dialect := goqu.Dialect("postgres")
-	selectQuery, selectArgs, err := dialect.From("submodel_element").
-		Select("model_type").
-		Where(goqu.C("idshort_path").Eq(idShortPath)).
-		ToSQL()
-	if err != nil {
-		return nil, err
-	}
-
-	var modelType int64
-	err = p.Db.QueryRow(selectQuery, selectArgs...).Scan(&modelType)
-	if err != nil {
-		return nil, err
-	}
-	modelTypeInstance := types.ModelType(modelType)
-	return &modelTypeInstance, nil
 }
 
 // UpdateIdShortPaths updates the idShort and idShortPath of a submodel element and all its descendants
