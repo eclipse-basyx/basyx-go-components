@@ -3218,7 +3218,7 @@ func buildComparisonExpression(operands binarySQLOperands, operation string) (ex
 	case kind == KindNumber:
 		return numberComparisonSQL(operands, operation, operator), nil
 	case kind == KindString && ordering:
-		return goqu.L(`(?)::text COLLATE "C" `+operator+` ?`, left, right), nil
+		return goqu.L(`(?)::text COLLATE "C" `+operator+` (?)::text`, left, right), nil
 	case kind == KindHex && ordering:
 		return goqu.L(`(length(?), (?)::text COLLATE "C") `+operator+` (length(?), (?)::text COLLATE "C")`, left, left, right, right), nil
 	default:

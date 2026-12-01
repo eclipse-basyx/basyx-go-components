@@ -315,3 +315,12 @@ func TestLogicalExpression_SM_SupplementalSemanticIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestStringOrderingComparesBothOperandsAsText(t *testing.T) {
+	expr := LogicalExpression{Gt: ComparisonItems{strVal("1"), field("$sm#semanticId.type")}}
+	sql, _ := buildSMSQL(t, expr)
+	want := `('1')::text COLLATE "C" > ("semantic_id_reference"."type")::text`
+	if !strings.Contains(sql, want) {
+		t.Fatalf("string ordering must compare both operands as text, want %q in:\n%s", want, sql)
+	}
+}
