@@ -158,7 +158,7 @@ func TestTemporalFoldingMatchesPostgreSQLSemantics(t *testing.T) {
 		{"times with an offset compare as instants", LogicalExpression{Eq: ComparisonItems{timeCast(strVal("10:00:00+02:00")), timeVal("08:00:00Z")}}, SimplifyTrue},
 		{"time literals may omit seconds", LogicalExpression{Lt: ComparisonItems{timeVal("23:00-02:00"), timeVal("23:30")}}, SimplifyFalse},
 		{"years are taken in the value's own timezone", LogicalExpression{Eq: ComparisonItems{{Year: new(dateTimeCast("0001-01-01T00:00:00+01:00"))}, {NumVal: &one}}}, SimplifyTrue},
-		{"comma fractions are left to PostgreSQL", LogicalExpression{Eq: ComparisonItems{dateTimeCast("2024-01-01T08:00:00,5Z"), {DateTimeVal: &halfSecond}}}, SimplifyUndecided},
+		{"comma fractions are no xs:dateTime", LogicalExpression{Eq: ComparisonItems{dateTimeCast("2024-01-01T08:00:00,5Z"), {DateTimeVal: &halfSecond}}}, SimplifyIndeterminate},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

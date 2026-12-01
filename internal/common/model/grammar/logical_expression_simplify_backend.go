@@ -470,8 +470,7 @@ func reduceMatchCmp(me MatchExpression, resolve AttributeResolver, items []Value
 
 	out, leOut := buildMatchComparisonExpressions(op, left, right)
 
-	if isLiteral(left) && isLiteral(right) ||
-		(!valueContainsField(left) && !valueContainsField(right) && (valueContainsAttribute(left) || valueContainsAttribute(right))) {
+	if comparisonIsFieldFree(left, right) {
 		b, valid := evalComparisonOnly(leOut, resolve)
 		if !valid {
 			invalid, decision := invalidMatchExpression()
@@ -540,8 +539,7 @@ func reduceCmp(le LogicalExpression, resolve AttributeResolver, items []Value, o
 
 	out := comparisonExpression(op, left, right)
 
-	if isLiteral(left) && isLiteral(right) ||
-		(!valueContainsField(left) && !valueContainsField(right) && (valueContainsAttribute(left) || valueContainsAttribute(right))) {
+	if comparisonIsFieldFree(left, right) {
 		b, valid := evalComparisonOnly(out, resolve)
 		if !valid {
 			invalid, decision := invalidLogicalExpression()
@@ -820,6 +818,13 @@ func isStructuredValue(value any) bool {
 	}
 }
 
+// comparisonIsFieldFree reports whether both operands are decided without database values,
+// so the comparison is evaluated in Go. This includes casts that stay unfolded, such as the
+// $numCast of "INF" or "NaN", which have no number literal.
+func comparisonIsFieldFree(left, right Value) bool {
+	return !valueContainsField(left) && !valueContainsField(right)
+}
+
 func valueContainsField(v Value) bool {
 	if v.Field != nil {
 		return true
@@ -857,10 +862,6 @@ func valueChildren(v Value) []*Value {
 		v.TimeCast,
 		v.Year,
 	}
-}
-
-func isLiteral(v Value) bool {
-	return v.IsValue() && !valueContainsField(v) && v.Attribute == nil
 }
 
 func literalValueFromAny(x any) (Value, bool) {

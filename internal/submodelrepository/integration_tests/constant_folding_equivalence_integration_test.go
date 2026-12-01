@@ -127,6 +127,22 @@ func TestConstantFoldingMatchesPostgreSQL(t *testing.T) {
 		{"failed cast against NaN has no value", `{"$gt":[{"$numCast":{"$strVal":"x"}},{"$numCast":{"$strVal":"NaN"}}]}`, nil},
 		{"NaN against a failed cast has no value", `{"$ge":[{"$numCast":{"$strVal":"NaN"}},{"$numCast":{"$strVal":"x"}}]}`, nil},
 		{"failed cast unequal to NaN has no value", `{"$ne":[{"$numCast":{"$strVal":"x"}},{"$numCast":{"$strVal":"NaN"}}]}`, nil},
+		{"NaN equal to a failed cast has no value", `{"$eq":[{"$numCast":{"$strVal":"NaN"}},{"$numCast":{"$strVal":"x"}}]}`, nil},
+		{"failed cast equal to NaN has no value", `{"$eq":[{"$numCast":{"$strVal":"x"}},{"$numCast":{"$strVal":"NaN"}}]}`, nil},
+		{"negated NaN equal to a failed cast has no value", `{"$not":{"$eq":[{"$numCast":{"$strVal":"NaN"}},{"$numCast":{"$strVal":"x"}}]}}`, nil},
+		{"negated failed cast equal to NaN has no value", `{"$not":{"$eq":[{"$numCast":{"$strVal":"x"}},{"$numCast":{"$strVal":"NaN"}}]}}`, nil},
+		{"negated NaN unequal to a failed cast has no value", `{"$not":{"$ne":[{"$numCast":{"$strVal":"NaN"}},{"$numCast":{"$strVal":"x"}}]}}`, nil},
+		{"INF is greater than zero", `{"$gt":[{"$numCast":{"$strVal":"INF"}},{"$numVal":0}]}`, xpathTrue},
+		{"-INF is less than every number", `{"$lt":[{"$numCast":{"$strVal":"-INF"}},{"$numVal":-1e308}]}`, xpathTrue},
+		{"INF equals +INF", `{"$eq":[{"$numCast":{"$strVal":"INF"}},{"$numCast":{"$strVal":"+INF"}}]}`, xpathTrue},
+		{"INF is greater than zero in a match", `{"$match":[{"$gt":[{"$numCast":{"$strVal":"INF"}},{"$numVal":0}]}]}`, xpathTrue},
+		{"NaN is not greater or equal to itself in a match", `{"$match":[{"$ge":[{"$numCast":{"$strVal":"NaN"}},{"$numCast":{"$strVal":"NaN"}}]}]}`, xpathFalse},
+		{"exponent beyond bigint overflows", `{"$eq":[{"$strCast":{"$numCast":{"$strVal":"1e999999999999999999999"}}},{"$strVal":"INF"}]}`, xpathTrue},
+		{"exponent beyond numeric overflows", `{"$eq":[{"$strCast":{"$numCast":{"$strVal":"-0.001e+` + strings.Repeat("9", 140000) + `"}}},{"$strVal":"-INF"}]}`, xpathTrue},
+		{"exponent beyond numeric underflows", `{"$eq":[{"$strCast":{"$numCast":{"$strVal":"-1000e-` + strings.Repeat("9", 140000) + `"}}},{"$strVal":"-0"}]}`, xpathTrue},
+		{"exponent with leading zeros stays exact", `{"$eq":[{"$numCast":{"$strVal":"15e-` + strings.Repeat("0", 140000) + `1"}},{"$numVal":1.5}]}`, xpathTrue},
+		{"comma fraction is no xs:dateTime", `{"$eq":[{"$dateTimeCast":{"$strVal":"2024-01-01T08:00:00,5Z"}},{"$dateTimeVal":"2024-01-01T08:00:00.5Z"}]}`, nil},
+		{"mantissa digits offset the exponent", `{"$eq":[{"$numCast":{"$strVal":"1` + strings.Repeat("0", 400) + `e-400"}},{"$numVal":1}]}`, xpathTrue},
 		{"code point order of case", `{"$lt":[{"$strVal":"a"},{"$strVal":"M"}]}`, xpathFalse},
 		{"code point order of case, reversed", `{"$gt":[{"$strVal":"a"},{"$strVal":"M"}]}`, xpathTrue},
 		{"code point order beyond ASCII", `{"$gt":[{"$strVal":"é"},{"$strVal":"f"}]}`, xpathTrue},
@@ -142,9 +158,8 @@ func TestConstantFoldingMatchesPostgreSQL(t *testing.T) {
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			goResult, sqlResults := evaluateConstantCondition(t, db, testCase.condition)
-			if goResult.decided {
-				require.Equal(t, testCase.want, goResult.value, "Go folding")
-			}
+			require.True(t, goResult.decided, "Go folding decides a condition without fields")
+			require.Equal(t, testCase.want, goResult.value, "Go folding")
 			for mode, sqlResult := range sqlResults {
 				require.Equal(t, testCase.want, sqlResult, "PostgreSQL, %s", mode)
 			}

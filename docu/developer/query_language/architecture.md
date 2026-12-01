@@ -160,7 +160,12 @@ target type `xs:integer`.
 - Numbers compare as XPath compares `xs:double` values: `NaN` equals no number,
   not even itself, and is neither less nor greater than any number, so only
   `$ne` holds. PostgreSQL treats `NaN` as equal to itself and greater than every
-  number; the generated SQL excludes it where that differs.
+  number; the generated SQL excludes it where that differs. A comparison with
+  an operand that has no value, such as a failed cast, has no value either, in
+  both operand orders and under `$not`.
+- Comparisons without fields are decided in constant folding, including those
+  of `INF`, `-INF`, and `NaN`, which stay `$numCast` expressions because they
+  have no number literal.
 - `$gt`, `$ge`, `$lt`, and `$le` order strings by Unicode code point, the XPath
   default collation, with `COLLATE "C"` in SQL, never by the database collation.
   Such range comparisons cannot use indexes built with another collation.
@@ -173,7 +178,9 @@ target type `xs:integer`.
 The `xs:double` cast decides values beyond the range of a double from the
 decimal exponent of the first significant digit and converts the rest through
 `numeric`, keeping the first 800 significant digits and whether a non-zero digit
-follows, which rounds like the complete decimal.
+follows, which rounds like the complete decimal. An exponent of more than 18
+significant digits decides overflow or underflow by its sign alone, so the
+cast never fails on exponents too long for `numeric`.
 
 ## Quick mental model (no background required)
 

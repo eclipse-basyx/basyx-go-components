@@ -114,6 +114,14 @@ var xsdDoubleLexical = regexp.MustCompile(xsdDoubleLexicalSQLPattern)
 // digits and whether any non-zero digit follows round like the complete decimal.
 const xsdDoubleSignificantDigits = 800
 
+// xsdDoubleExponentSQL reads the decimal exponent of xs:double text as a numeric no larger in
+// magnitude than 10^18. PostgreSQL cannot convert an exponent of more than 131,072 digits to
+// numeric. An exponent of more than 18 significant digits is at least 10^18 in magnitude,
+// beyond any shift by the digits of a text value, so it decides overflow or underflow by its
+// sign alone and is replaced by 10^18 with that sign.
+const xsdDoubleExponentSQL = "CASE WHEN length(ltrim(ltrim(exponent_text, '+-'), '0')) > 18" +
+	" THEN CASE WHEN exponent_text LIKE '-%' THEN -1e18 ELSE 1e18 END ELSE exponent_text::numeric END"
+
 // parseXSDDouble casts text to xs:double as XPath does: the xs:double lexical space after
 // trimming XSD whitespace, rounded to the nearest double, so that "1e-400" is 0 and "1e400" INF.
 func parseXSDDouble(text string) (float64, bool) {
@@ -172,7 +180,8 @@ var xsdDoubleSQL = strings.Join([]string{
 	"FROM (SELECT ? AS trimmed) AS xsd_double_input OFFSET 0) AS xsd_double_lexical,",
 	"LATERAL (SELECT replace(substring(lexical from '^[+-]?([0-9.]*)'), '.', '') AS digits,",
 	"length(substring(lexical from '^[+-]?([0-9]*)')) AS integer_digits,",
-	"COALESCE(substring(lexical from '[eE]([+-]?[0-9]+)$'), '0')::numeric AS exponent) AS xsd_double_mantissa,",
+	xsdDoubleExponentSQL + " AS exponent",
+	"FROM (SELECT COALESCE(substring(lexical from '[eE]([+-]?[0-9]+)$'), '0') AS exponent_text) AS xsd_double_exponent) AS xsd_double_mantissa,",
 	"LATERAL (SELECT rtrim(ltrim(digits, '0'), '0') AS significant,",
 	"exponent + integer_digits - (length(digits) - length(ltrim(digits, '0'))) - 1 AS exponent10) AS xsd_double_parts)",
 }, " ")

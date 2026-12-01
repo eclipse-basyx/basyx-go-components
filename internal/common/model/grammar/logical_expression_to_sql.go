@@ -3236,7 +3236,7 @@ func numberComparisonSQL(operands binarySQLOperands, operation, operator string)
 	leftNaN, rightNaN := mayBeNaN(*operands.leftValue), mayBeNaN(*operands.rightValue)
 	switch {
 	case operation == "$eq" && leftNaN && rightNaN:
-		return goqu.L("(? AND ? <> 'NaN'::double precision)", comparison, left)
+		return goqu.L("(? AND ?)", comparison, notNaNSQL(left, *operands.rightValue, right))
 	case operation == "$ne" && leftNaN && rightNaN:
 		return goqu.L("(? OR (? = 'NaN'::double precision AND ? = 'NaN'::double precision))", comparison, left, right)
 	case (operation == "$gt" || operation == "$ge") && leftNaN:
