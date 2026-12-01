@@ -2242,10 +2242,10 @@ func smeIDShortPathRegex(path string) string {
 	return "^" + strings.ReplaceAll(escapedPath, escapedWildcard, `\[[0-9]+\]`) + "$"
 }
 
-// literalLikePattern escapes the LIKE wildcards and the escape character of a SQL string operand
-// for ESCAPE '!', so the operand matches only itself.
+// literalLikePattern escapes the LIKE wildcards and the escape character of a SQL operand
+// for ESCAPE '!', so the operand matches only its own text.
 func literalLikePattern(operand interface{}) exp.Expression {
-	return goqu.L("replace(replace(replace(?, '!', '!!'), '%', '!%'), '_', '!_')", operand)
+	return goqu.L("replace(replace(replace((?)::text, '!', '!!'), '%', '!%'), '_', '!_')", operand)
 }
 
 // wrapBindingsAsResolvedPath wraps bare array bindings into a minimal ResolvedFieldPath

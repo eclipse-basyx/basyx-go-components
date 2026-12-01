@@ -158,12 +158,12 @@ func TestPositiveRelatedViewFormulaKeepsSubmodelColumnsOnCallerRow(t *testing.T)
 	if err != nil {
 		t.Fatalf("create collector: %v", err)
 	}
-	formulaCollector, err := viewFormulaCollector(SemanticResourceSM, SemanticResourceAAS, collector)
+	scope, err := newViewFormulaScope(SemanticResourceSM, SemanticResourceAAS, collector)
 	if err != nil {
-		t.Fatalf("create view formula collector: %v", err)
+		t.Fatalf("create view formula scope: %v", err)
 	}
 	formula := parseViewFormulaTestExpression(t, `{"$eq":[{"$field":"$sm#idShort"},{"$strVal":"allowed"}]}`)
-	expression, resolved, err := evaluateViewFormula(&formula, formulaCollector)
+	expression, resolved, err := evaluateViewFormula(&formula, scope)
 	if err != nil {
 		t.Fatalf("evaluate view formula: %v", err)
 	}
@@ -184,12 +184,12 @@ func TestSubmodelScalarViewFormulaJoinsSubmodelOfElementRow(t *testing.T) {
 		t.Fatalf("create collector: %v", err)
 	}
 	collector.SetRootJoinKey("sme", "submodel_id")
-	formulaCollector, err := viewFormulaCollector(SemanticResourceSME, SemanticResourceSM, collector)
+	scope, err := newViewFormulaScope(SemanticResourceSME, SemanticResourceSM, collector)
 	if err != nil {
-		t.Fatalf("create view formula collector: %v", err)
+		t.Fatalf("create view formula scope: %v", err)
 	}
 	formula := parseViewFormulaTestExpression(t, `{"$not":{"$eq":[{"$field":"$sm#idShort"},{"$strVal":"S"}]}}`)
-	expression, _, err := evaluateViewFormula(&formula, formulaCollector)
+	expression, _, err := evaluateViewFormula(&formula, scope)
 	if err != nil {
 		t.Fatalf("evaluate view formula: %v", err)
 	}
@@ -201,26 +201,58 @@ func TestSubmodelScalarViewFormulaJoinsSubmodelOfElementRow(t *testing.T) {
 	}
 }
 
-func TestUncorrelatedViewFormulaFailsClosedOnNegation(t *testing.T) {
+func TestUncorrelatedViewFormulaFailsClosedOnRowDependentNegation(t *testing.T) {
 	t.Parallel()
 
-	negated := parseViewFormulaTestExpression(t, `{"$or":[`+restrictedElementFormula+`,{"$boolean":false}]}`)
-	expression, _, err := evaluateViewFormula(&negated, nil)
-	if err != nil {
-		t.Fatalf("evaluate negated formula: %v", err)
-	}
-	if sql := renderViewFormulaTestExpression(t, expression); !strings.Contains(sql, "WHERE FALSE") {
-		t.Fatalf("negated formula without resource correlation must deny:\n%s", sql)
+	scope := viewFormulaScope{resource: SemanticResourceAASDesc}
+	for _, formula := range []string{
+		`{"$or":[{"$not":{"$eq":[{"$field":"$sme#idShort"},{"$strVal":"Restricted"}]}},{"$boolean":false}]}`,
+		`{"$not":{"$eq":[{"$field":"$aasdesc#specificAssetIds[].name"},{"$strVal":"secret"}]}}`,
+	} {
+		negated := parseViewFormulaTestExpression(t, formula)
+		expression, _, err := evaluateViewFormula(&negated, scope)
+		if err != nil {
+			t.Fatalf("evaluate negated formula: %v", err)
+		}
+		if sql := renderViewFormulaTestExpression(t, expression); !strings.Contains(sql, "WHERE FALSE") {
+			t.Fatalf("negation over a row-dependent field without resource correlation must deny:\n%s", sql)
+		}
 	}
 
-	positive := parseViewFormulaTestExpression(t, `{"$eq":[{"$field":"$sme#idShort"},{"$strVal":"Public"}]}`)
-	expression, resolved, err := evaluateViewFormula(&positive, nil)
-	if err != nil {
-		t.Fatalf("evaluate positive formula: %v", err)
+	for formula, want := range map[string]string{
+		`{"$eq":[{"$field":"$sme#idShort"},{"$strVal":"Public"}]}`:              `"submodel_element"."id_short" = 'Public'`,
+		`{"$not":{"$eq":[{"$field":"$aasdesc#idShort"},{"$strVal":"hidden"}]}}`: `NOT ("aas_descriptor"."id_short" = 'hidden')`,
+	} {
+		rowLocal := parseViewFormulaTestExpression(t, formula)
+		expression, _, err := evaluateViewFormula(&rowLocal, scope)
+		if err != nil {
+			t.Fatalf("evaluate row-local formula: %v", err)
+		}
+		if sql := renderViewFormulaTestExpression(t, expression); !strings.Contains(sql, want) {
+			t.Fatalf("formula must stay a row-local witness:\n%s", sql)
+		}
 	}
-	if sql := renderViewFormulaTestExpression(t, expression); !strings.Contains(sql, `"submodel_element"."id_short" = 'Public'`) ||
-		len(resolved) == 0 {
-		t.Fatalf("positive formula must stay a row-local witness:\n%s", sql)
+}
+
+func TestSubmodelViewFormulaOnAASFieldIsRenderedRowLocally(t *testing.T) {
+	t.Parallel()
+
+	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootAAS)
+	if err != nil {
+		t.Fatalf("create collector: %v", err)
+	}
+	scope, err := newViewFormulaScope(SemanticResourceSM, SemanticResourceAAS, collector)
+	if err != nil {
+		t.Fatalf("create view formula scope: %v", err)
+	}
+	formula := parseViewFormulaTestExpression(t,
+		`{"$eq":[{"$field":"$aas#assetInformation.specificAssetIds[].name"},{"$strVal":"x"}]}`)
+	expression, _, err := evaluateViewFormula(&formula, scope)
+	if err != nil {
+		t.Fatalf("evaluate view formula: %v", err)
+	}
+	if sql := renderViewFormulaTestExpression(t, expression); !strings.Contains(sql, `"specific_asset_id"."name" = 'x'`) {
+		t.Fatalf("Submodel formula on an AAS field must stay a row-local witness:\n%s", sql)
 	}
 }
 

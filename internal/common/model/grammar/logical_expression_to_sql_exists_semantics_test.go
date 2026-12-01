@@ -105,22 +105,27 @@ func TestStringOperationsMatchPatternCharactersLiterally(t *testing.T) {
 		{
 			name:    "contains",
 			raw:     `{"$contains":[{"$field":"$sm#idShort"},{"$strVal":"100%"}]}`,
-			pattern: `LIKE '%' || replace(replace(replace('100%', '!', '!!'), '%', '!%'), '_', '!_') || '%' ESCAPE '!'`,
+			pattern: `LIKE '%' || replace(replace(replace(('100%')::text, '!', '!!'), '%', '!%'), '_', '!_') || '%' ESCAPE '!'`,
 		},
 		{
 			name:    "starts with",
 			raw:     `{"$starts-with":[{"$field":"$sm#id"},{"$strVal":"urn:t_a:"}]}`,
-			pattern: `LIKE replace(replace(replace('urn:t_a:', '!', '!!'), '%', '!%'), '_', '!_') || '%' ESCAPE '!'`,
+			pattern: `LIKE replace(replace(replace(('urn:t_a:')::text, '!', '!!'), '%', '!%'), '_', '!_') || '%' ESCAPE '!'`,
 		},
 		{
 			name:    "ends with",
 			raw:     `{"$ends-with":[{"$field":"$sm#id"},{"$strVal":"!_"}]}`,
-			pattern: `LIKE '%' || replace(replace(replace('!_', '!', '!!'), '%', '!%'), '_', '!_') ESCAPE '!'`,
+			pattern: `LIKE '%' || replace(replace(replace(('!_')::text, '!', '!!'), '%', '!%'), '_', '!_') ESCAPE '!'`,
 		},
 		{
 			name:    "field operand as pattern",
 			raw:     `{"$contains":[{"$strVal":"abc"},{"$field":"$sm#idShort"}]}`,
-			pattern: `'abc' LIKE '%' || replace(replace(replace("submodel"."id_short", '!', '!!'), '%', '!%'), '_', '!_') || '%' ESCAPE '!'`,
+			pattern: `'abc' LIKE '%' || replace(replace(replace(("submodel"."id_short")::text, '!', '!!'), '%', '!%'), '_', '!_') || '%' ESCAPE '!'`,
+		},
+		{
+			name:    "integer field operand as pattern",
+			raw:     `{"$contains":[{"$strVal":"1"},{"$field":"$sm#semanticId.type"}]}`,
+			pattern: `'1' LIKE '%' || replace(replace(replace(("semantic_id_reference"."type")::text, '!', '!!'), '%', '!%'), '_', '!_') || '%' ESCAPE '!'`,
 		},
 	}
 
@@ -141,7 +146,7 @@ func TestMatchStringOperationsMatchPatternCharactersLiterally(t *testing.T) {
 
 	raw := `{"$match":[{"$starts-with":[{"$field":"$sme#value"},{"$strVal":"a_b"}]},{"$eq":[{"$field":"$sme#idShort"},{"$strVal":"x"}]}]}`
 	sql, _ := buildSMSQL(t, parseLogicalExpression(t, raw))
-	want := `LIKE replace(replace(replace('a_b', '!', '!!'), '%', '!%'), '_', '!_') || '%' ESCAPE '!'`
+	want := `LIKE replace(replace(replace(('a_b')::text, '!', '!!'), '%', '!%'), '_', '!_') || '%' ESCAPE '!'`
 	if !strings.Contains(sql, want) {
 		t.Fatalf("match string operation must escape LIKE pattern characters, want %q in:\n%s", want, sql)
 	}
