@@ -68,6 +68,25 @@ jobs:
       - name: Get dependencies
         run: go mod download
 
+      - &restore-docker-go-cache
+        name: Restore Docker Go compiler cache
+        id: docker-go-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/basyx-docker-go-build
+          key: docker-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: docker-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+
+      - &docker-go-cache-mount
+        name: Load Docker Go compiler cache mount
+        uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
+        continue-on-error: true
+        with:
+          cache-map: '{"${{ runner.temp }}/basyx-docker-go-build": "/root/.cache/go-build"}'
+          scratch-dir: ${{ runner.temp }}/basyx-docker-go-cache-scratch
+          utility-image: docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+          skip-extraction: ${{ steps.docker-go-cache.outputs.cache-hit == 'true' }}
+
       - name: Run submodel repository integration tests
         run: |
           cd internal/submodelrepository/integration_tests
@@ -277,6 +296,10 @@ jobs:
       - name: Get dependencies
         run: go mod download
 
+      - *restore-docker-go-cache
+
+      - *docker-go-cache-mount
+
       - name: Run aas registry security operator tests
         run: |
           cd internal/aasregistry/security_operator_tests
@@ -461,6 +484,10 @@ jobs:
 
       - name: Get dependencies
         run: go mod download
+
+      - *restore-docker-go-cache
+
+      - *docker-go-cache-mount
 
       - name: Run aas environment integration tests
         run: |
@@ -857,6 +884,10 @@ jobs:
       - name: Get dependencies
         run: go mod download
 
+      - *restore-docker-go-cache
+
+      - *docker-go-cache-mount
+
       - name: Run ReBAC security tests
         run: |
           cd internal/common/security/rebac/integration_tests
@@ -919,8 +950,12 @@ jobs:
       - name: Get dependencies
         run: go mod download
 
+      - *restore-docker-go-cache
+
+      - *docker-go-cache-mount
+
       - name: Build BaSyx configuration image for DPP compose tests
-        run: docker build --no-cache -t eclipsebasyx/basyxconfigurationservice-go:SNAPSHOT -f ./cmd/basyxconfigurationservice/Dockerfile .
+        run: docker build -t eclipsebasyx/basyxconfigurationservice-go:SNAPSHOT -f ./cmd/basyxconfigurationservice/Dockerfile .
 
       - name: Run dpp api integration tests
         run: |
