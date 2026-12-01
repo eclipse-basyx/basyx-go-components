@@ -31,7 +31,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"os"
 	"regexp"
 	"testing"
 	"time"
@@ -1181,84 +1180,6 @@ func TestFileAttachmentExistsReturnsMethodNotAllowedWhenElementIsNotFile(t *test
 	require.False(t, exists)
 	require.True(t, common.IsErrMethodNotAllowed(err))
 	require.Contains(t, err.Error(), "SMREPO-FILEATTEXISTS-NOTFILE")
-	require.NoError(t, mock.ExpectationsWereMet())
-}
-
-func TestUploadFileAttachmentSubmodelLookupFails(t *testing.T) {
-	t.Parallel()
-
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	defer func() {
-		_ = db.Close()
-	}()
-
-	tmp, err := os.CreateTemp(t.TempDir(), "upload-*.txt")
-	require.NoError(t, err)
-	_, err = tmp.WriteString("payload")
-	require.NoError(t, err)
-	require.NoError(t, tmp.Close())
-	//nolint:gosec // test file creation
-	uploadFile, err := os.Open(tmp.Name())
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, uploadFile.Close())
-	}()
-
-	sut := &SubmodelDatabase{db: db}
-
-	mock.ExpectBegin()
-	mock.ExpectQuery(`SELECT .*FROM .*submodel`).WillReturnError(errors.New("lookup failed"))
-	mock.ExpectRollback()
-
-	err = sut.UploadFileAttachment("sm", "file", uploadFile, "file.txt")
-	require.Error(t, err)
-	//nolint:gosec // test file creation
-	_, statErr := os.Stat(tmp.Name())
-	require.NoError(t, statErr)
-	require.NoError(t, mock.ExpectationsWereMet())
-}
-
-func TestDownloadFileAttachmentSubmodelLookupFails(t *testing.T) {
-	t.Parallel()
-
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	defer func() {
-		_ = db.Close()
-	}()
-
-	sut := &SubmodelDatabase{db: db}
-
-	mock.ExpectBegin()
-	mock.ExpectQuery(`SELECT .*FROM .*submodel`).WillReturnError(errors.New("lookup failed"))
-	mock.ExpectRollback()
-
-	content, contentType, fileName, err := sut.DownloadFileAttachment("sm", "file")
-	require.Error(t, err)
-	require.Nil(t, content)
-	require.Empty(t, contentType)
-	require.Empty(t, fileName)
-	require.NoError(t, mock.ExpectationsWereMet())
-}
-
-func TestDeleteFileAttachmentSubmodelLookupFails(t *testing.T) {
-	t.Parallel()
-
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	defer func() {
-		_ = db.Close()
-	}()
-
-	sut := &SubmodelDatabase{db: db}
-
-	mock.ExpectBegin()
-	mock.ExpectQuery(`SELECT .*FROM .*submodel`).WillReturnError(errors.New("lookup failed"))
-	mock.ExpectRollback()
-
-	err = sut.DeleteFileAttachment("sm", "file")
-	require.Error(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

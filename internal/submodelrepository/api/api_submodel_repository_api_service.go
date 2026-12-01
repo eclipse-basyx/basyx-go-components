@@ -465,13 +465,9 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodels(
 	if extentErr != nil {
 		return newAPIErrorResponse(extentErr, http.StatusBadRequest, operation, "InvalidExtentParameter"), nil
 	}
-	decodedSemanticID, decodeErr := decodeOptionalSemanticID(semanticID)
-	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	sms, nextCursor, err := s.submodelBackend.GetSubmodelsWithElementsByListFilters(
@@ -486,13 +482,7 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodels(
 		normalizedExtent == extentWithBlobValue,
 	)
 	if err != nil {
-		if persistencepostgresql.IsSubmodelPageElementsError(err) {
-			if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
-				return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-			}
-			return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodelElements"), nil
-		}
-		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodels"), nil
+		return submodelPageErrorResponse(err, operation), nil
 	}
 
 	converted := make([]map[string]any, 0, len(sms))
@@ -583,13 +573,9 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsRecentChanges(
 	if decodeErr != nil {
 		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadCursor"), nil
 	}
-	decodedSemanticID, decodeErr := decodeOptionalSemanticID(semanticID)
-	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	normalizedLimit, err := common.NormalizeRecentChangesLimit(limit)
@@ -860,13 +846,9 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsMetadata(
 
 	const operation = "GetAllSubmodelsMetadata"
 
-	decodedSemanticID, decodeErr := decodeOptionalSemanticID(semanticID)
-	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	submodels, nextCursor, err := s.submodelBackend.GetSubmodelsByListFilters(ctx, limit, decodedCursor, "", "", time.Time{}, time.Time{})
@@ -915,13 +897,9 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsValueOnly(ctx context.C
 		return newAPIErrorResponse(extentErr, http.StatusBadRequest, operation, "InvalidExtentParameter"), nil
 	}
 
-	decodedSemanticID, decodeErr := decodeOptionalSemanticID(semanticID)
-	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	sms, nextCursor, err := s.submodelBackend.GetSubmodelsWithElementsByListFilters(
@@ -936,13 +914,7 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsValueOnly(ctx context.C
 		normalizedExtent == extentWithBlobValue,
 	)
 	if err != nil {
-		if persistencepostgresql.IsSubmodelPageElementsError(err) {
-			if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
-				return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-			}
-			return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodelElements"), nil
-		}
-		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodels"), nil
+		return submodelPageErrorResponse(err, operation), nil
 	}
 
 	valueOnlyResults := make([]map[string]any, len(sms))
@@ -974,13 +946,9 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsReference(ctx context.C
 	_ = level
 	const operation = "GetAllSubmodelsReference"
 
-	decodedSemanticID, decodeErr := decodeOptionalSemanticID(semanticID)
-	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	references, nextCursor, err := s.submodelBackend.GetSubmodelReferences(ctx, limit, decodedCursor, "", "")
@@ -1025,22 +993,14 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsPath(
 	}
 
 	const operation = "GetAllSubmodelsPath"
-	if limit < 0 {
-		limitErr := common.NewErrBadRequest("SMREPO-GETALLSMPATH-BADLIMIT limit must be >= 0")
-		return newAPIErrorResponse(limitErr, http.StatusBadRequest, operation, "BadRequest"), nil
-	}
 
 	if !isLevelValid(level) {
 		return newAPIErrorResponse(errors.New("invalid level parameter"), http.StatusBadRequest, operation, "InvalidLevelParameter"), nil
 	}
 
-	decodedSemanticID, decodeErr := decodeOptionalSemanticID(semanticID)
-	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	cursorState, cursorErr := decodeAllSubmodelsPathCursorState(decodedCursor)
@@ -2791,4 +2751,28 @@ func withAuthorizedSubmodelListSelectors(ctx context.Context, idShort string, se
 		return ctx, err
 	}
 	return auth.WithAuthorizedReferenceSelectors(ctx, auth.SemanticResourceSM, auth.ReferenceSelector{Field: "$sm#semanticId", Reference: semanticID})
+}
+
+func prepareSubmodelListSelectors(ctx context.Context, idShort, semanticID, operation string) (context.Context, *gen.ImplResponse, error) {
+	decodedSemanticID, decodeErr := decodeOptionalSemanticID(semanticID)
+	if decodeErr != nil {
+		response := newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID")
+		return ctx, &response, nil
+	}
+	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
+	if selectorErr != nil {
+		response := newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors")
+		return ctx, &response, selectorErr
+	}
+	return ctx, nil, nil
+}
+
+func submodelPageErrorResponse(err error, operation string) gen.ImplResponse {
+	if persistencepostgresql.IsSubmodelPageElementsError(err) {
+		if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
+			return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound")
+		}
+		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodelElements")
+	}
+	return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodels")
 }

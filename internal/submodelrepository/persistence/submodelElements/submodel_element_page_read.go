@@ -403,31 +403,12 @@ func buildSubmodelElementPageQuery(
 		Where(goqu.I("root_rank").Lte(getAllSubmodelRootLimit))
 	selectedElements := buildSelectedSubmodelElements(dialect, level)
 
-	collector, err := grammar.NewResolvedFieldPathCollectorForSMERow("sme")
-	if err != nil {
-		return "", nil, common.NewInternalServerError("SMREPO-GETSMEPAGE-BADCOLLECTOR " + err.Error())
-	}
-	maskRuntime, maskGroups, err := buildSMEMaskRuntime(ctx, collector)
-	if err != nil {
-		return "", nil, common.NewInternalServerError("SMREPO-GETSMEPAGE-MASKRUNTIME " + err.Error())
-	}
-
 	const dataAlias = "submodel_element_page_data"
-	idShortVisible, err := buildSharedMaskVisibilityExpr(dataAlias, maskRuntime, maskGroups.idShort)
+	masks, err := buildSMEReadMasks(ctx, dialect, dataAlias, "SMREPO-GETSMEPAGE", "-SEMANTICMASK")
 	if err != nil {
-		return "", nil, common.NewInternalServerError("SMREPO-GETSMEPAGE-IDSHORTMASK " + err.Error())
+		return "", nil, err
 	}
-	idShortVisible = listMemberIDShortVisibility(dialect, dataAlias, idShortVisible)
-	semanticVisible, err := buildSharedMaskVisibilityExpr(dataAlias, maskRuntime, maskGroups.semantic)
-	if err != nil {
-		return "", nil, common.NewInternalServerError("SMREPO-GETSMEPAGE-SEMANTICMASK " + err.Error())
-	}
-	valueVisible, err := buildSharedMaskVisibilityExpr(dataAlias, maskRuntime, maskGroups.value)
-	if err != nil {
-		return "", nil, common.NewInternalServerError("SMREPO-GETSMEPAGE-VALUEMASK " + err.Error())
-	}
-
-	inner := buildSubmodelElementPageInnerQuery(dialect, submodelDatabaseIDs, maskRuntime)
+	inner := buildSubmodelElementPageInnerQuery(dialect, submodelDatabaseIDs, masks.runtime)
 	inner, err = addSMERowFilterQueries(ctx, inner)
 	if err != nil {
 		return "", nil, common.NewInternalServerError("SMREPO-GETSMEPAGE-ROWFILTER " + err.Error())
@@ -437,7 +418,8 @@ func buildSubmodelElementPageQuery(
 		With("visible_submodel_roots", visibleRoots).
 		With("selected_submodel_roots", selectedRoots).
 		With("selected_submodel_elements", selectedElements).
-		Select(buildSubmodelElementPageOuterProjections(dataAlias, idShortVisible, semanticVisible, valueVisible)...).
+		Select(goqu.I(dataAlias+".page_submodel_id")).
+		SelectAppend(masks.projections(dataAlias)...).
 		Order(
 			goqu.I(dataAlias+".sort_submodel_order").Asc(),
 			goqu.I(dataAlias+".sort_root_rank").Asc(),
@@ -529,77 +511,17 @@ func buildSubmodelElementPageInnerQuery(
 	submodelDatabaseIDs []int64,
 	maskRuntime *auth.SharedFragmentMaskRuntime,
 ) *goqu.SelectDataset {
-	projections := []interface{}{
-		goqu.I("selected_element.submodel_id").As("page_submodel_id"),
-		common.PostgreSQLBigIntArrayPosition(submodelDatabaseIDs, goqu.I("selected_element.submodel_id")).As("sort_submodel_order"),
-		goqu.I("selected_element.root_rank").As("sort_root_rank"),
-		goqu.I("sme.id").As("c_id"),
-		goqu.I("sme.parent_sme_id").As("c_parent_sme_id"),
-		goqu.I("sme.root_sme_id").As("c_root_sme_id"),
-		goqu.I("sme.id_short").As("c_id_short"),
-		goqu.I("sme.idshort_path").As("c_idshort_path"),
-		goqu.I("sme.category").As("c_category"),
-		goqu.I("sme.model_type").As("c_model_type"),
-		goqu.COALESCE(goqu.I("sme.position"), 0).As("c_position"),
-		goqu.L("COALESCE(sme_p.embedded_data_specification_payload, '[]'::jsonb)").As("raw_embedded_data_specification_payload"),
-		goqu.L("COALESCE(sme_p.supplemental_semantic_ids_payload, '[]'::jsonb)").As("raw_supplemental_semantic_ids_payload"),
-		goqu.L("COALESCE(sme_p.extensions_payload, '[]'::jsonb)").As("raw_extensions_payload"),
-		goqu.L("COALESCE(sme_p.displayname_payload, '[]'::jsonb)").As("raw_displayname_payload"),
-		goqu.L("COALESCE(sme_p.description_payload, '[]'::jsonb)").As("raw_description_payload"),
-		goqu.L("NULL::jsonb").As("raw_value_payload"),
-		goqu.L("'[]'::jsonb").As("raw_semantic_id_referred_payload"),
-		goqu.L("'[]'::jsonb").As("raw_supplemental_semantic_ids_referred_payload"),
-		goqu.L("COALESCE(sme_p.qualifiers_payload, '[]'::jsonb)").As("raw_qualifiers_payload"),
-		goqu.L("COALESCE(sme_sem_payload.parent_reference_payload, '{}'::jsonb)").As("raw_semantic_payload"),
-		goqu.I("sme.id").As("sort_id"),
-	}
-	projections = append(projections, maskRuntime.Projections()...)
-
-	return dialect.From(goqu.T("submodel_element").As("sme")).
+	return buildSMERowQuery(dialect, goqu.L("NULL::jsonb"), maskRuntime).
 		Join(
 			goqu.T("selected_submodel_elements").As("selected_element"),
 			goqu.On(goqu.I("sme.id").Eq(goqu.I("selected_element.element_id"))),
 		).
-		LeftJoin(
-			goqu.T("submodel_element_payload").As("sme_p"),
-			goqu.On(goqu.I("sme.id").Eq(goqu.I("sme_p.submodel_element_id"))),
-		).
-		LeftJoin(
-			goqu.T("submodel_element_semantic_id_reference_payload").As("sme_sem_payload"),
-			goqu.On(goqu.I("sme_sem_payload.reference_id").Eq(goqu.I("sme.id"))),
-		).
-		Select(projections...)
-}
-
-func buildSubmodelElementPageOuterProjections(
-	dataAlias string,
-	idShortVisible goqu.Expression,
-	semanticVisible goqu.Expression,
-	valueVisible goqu.Expression,
-) []interface{} {
-	return []interface{}{
-		goqu.I(dataAlias + ".page_submodel_id"),
-		goqu.I(dataAlias + ".c_id"),
-		goqu.I(dataAlias + ".c_parent_sme_id"),
-		goqu.I(dataAlias + ".c_root_sme_id"),
-		goqu.Case().When(idShortVisible, goqu.I(dataAlias+".c_id_short")).Else(nil),
-		goqu.I(dataAlias + ".c_idshort_path"),
-		goqu.I(dataAlias + ".c_category"),
-		goqu.I(dataAlias + ".c_model_type"),
-		goqu.I(dataAlias + ".c_position"),
-		goqu.I(dataAlias + ".raw_embedded_data_specification_payload"),
-		goqu.I(dataAlias + ".raw_supplemental_semantic_ids_payload"),
-		goqu.I(dataAlias + ".raw_extensions_payload"),
-		goqu.I(dataAlias + ".raw_displayname_payload"),
-		goqu.I(dataAlias + ".raw_description_payload"),
-		goqu.Case().When(valueVisible, goqu.I(dataAlias+".raw_value_payload")).Else(buildMaskedSMEValuePayloadExpr(goqu.I(dataAlias + ".raw_value_payload"))),
-		goqu.I(dataAlias + ".raw_semantic_id_referred_payload"),
-		goqu.I(dataAlias + ".raw_supplemental_semantic_ids_referred_payload"),
-		goqu.I(dataAlias + ".raw_qualifiers_payload"),
-		goqu.Case().When(semanticVisible, goqu.I(dataAlias+".raw_semantic_payload")).Else(nil),
-		goqu.Case().When(semanticVisible, goqu.L("TRUE")).Else(goqu.L("FALSE")),
-		goqu.Case().When(valueVisible, goqu.L("TRUE")).Else(goqu.L("FALSE")),
-	}
+		SelectAppend(
+			goqu.I("selected_element.submodel_id").As("page_submodel_id"),
+			common.PostgreSQLBigIntArrayPosition(submodelDatabaseIDs, goqu.I("selected_element.submodel_id")).As("sort_submodel_order"),
+			goqu.I("selected_element.root_rank").As("sort_root_rank"),
+			goqu.I("sme.id").As("sort_id"),
+		)
 }
 
 func readSubmodelElementPageRows(

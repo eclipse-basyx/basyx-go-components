@@ -31,7 +31,6 @@ import (
 	"database/sql"
 	"errors"
 	"io"
-	"os"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/binarycontent"
@@ -111,30 +110,6 @@ func (s *SubmodelDatabase) ManagedFileAttachmentPathsBySubmodelIDs(
 		return nil, common.NewInternalServerError("SMREPO-MANAGEDFILEPATHS-ITERATE " + err.Error())
 	}
 	return pathsBySubmodel, nil
-}
-
-// UploadFileAttachment uploads attachment content for a File submodel element.
-func (s *SubmodelDatabase) UploadFileAttachment(submodelID string, idShortPath string, file *os.File, fileName string) error {
-	fileHandler := submodelelements.NewPostgreSQLFileHandler(s.db)
-
-	return fileHandler.UploadFileAttachment(submodelID, idShortPath, file, fileName)
-}
-
-// UploadFileAttachmentReader streams attachment content from a reader into a
-// File submodel element.
-//
-// Parameters:
-//   - submodelID: Identifier of the attachment's parent submodel.
-//   - idShortPath: Path of the target File submodel element.
-//   - file: Attachment source consumed before the method returns.
-//   - fileName: Original attachment filename.
-//
-// Returns:
-//   - error: Validation, transaction, or persistence error.
-func (s *SubmodelDatabase) UploadFileAttachmentReader(submodelID string, idShortPath string, file io.Reader, fileName string) error {
-	fileHandler := submodelelements.NewPostgreSQLFileHandler(s.db)
-
-	return fileHandler.UploadFileAttachmentReader(submodelID, idShortPath, file, fileName)
 }
 
 // UploadFileAttachmentReaderWithHistory streams attachment content and appends
@@ -247,17 +222,6 @@ func (s *SubmodelDatabase) recordFileUploadMutationTx(ctx context.Context, tx *s
 	)
 }
 
-// DownloadFileAttachment downloads attachment content for a File submodel element.
-func (s *SubmodelDatabase) DownloadFileAttachment(submodelID string, idShortPath string) ([]byte, string, string, error) {
-	readDB := s.readerDB
-	if readDB == nil {
-		readDB = s.db
-	}
-	fileHandler := submodelelements.NewPostgreSQLFileHandler(readDB)
-
-	return fileHandler.DownloadFileAttachment(submodelID, idShortPath)
-}
-
 // DownloadFileAttachmentWithContext resolves canonical content through the owning File SME.
 func (s *SubmodelDatabase) DownloadFileAttachmentWithContext(ctx context.Context, submodelID string, idShortPath string) ([]byte, string, string, error) {
 	fileHandler := submodelelements.NewPostgreSQLFileHandler(s.readDB(ctx))
@@ -309,13 +273,6 @@ func (s *SubmodelDatabase) ensureFileAttachmentReadVisible(ctx context.Context, 
 		return common.NewErrNotFound("SMREPO-STREAMATTACHMENT-NOTVISIBLE File SME not found")
 	}
 	return nil
-}
-
-// DeleteFileAttachment deletes attachment content of a File submodel element.
-func (s *SubmodelDatabase) DeleteFileAttachment(submodelID string, idShortPath string) error {
-	fileHandler := submodelelements.NewPostgreSQLFileHandler(s.db)
-
-	return fileHandler.DeleteFileAttachment(submodelID, idShortPath)
 }
 
 // DeleteFileAttachmentWithHistory deletes attachment content and appends the current Submodel snapshot atomically.
