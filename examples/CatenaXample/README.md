@@ -129,7 +129,10 @@ Anonymous DTR descriptor discovery returns the descriptor because it has a
 public asset marker. Public submodel descriptors remain visible, while
 restricted submodel descriptors and restricted `specificAssetIds` are removed.
 Lookup and `assetIds` queries require an authenticated non-provider token and
-then apply the same marker checks.
+then apply the same marker checks. Every requested asset identifier except
+`globalAssetId` must be visible to the caller. A hidden identifier yields an
+empty result, even when its value is correct, so callers cannot probe hidden
+values.
 
 An unknown BPN sees public asset identifiers and the public submodel descriptor.
 

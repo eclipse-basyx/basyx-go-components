@@ -1150,10 +1150,7 @@
                   "    pm.response.to.have.status(200);",
                   "    const body = pm.response.json();",
                   "    const result = body.result || [];",
-                  "    pm.expect(result).to.have.length(1);",
-                  "    const shell = result[0];",
-                  "    pm.expect(shell.id).to.eql('urn:example:aas:product-001');",
-                  "    pm.expect(shell.specificAssetIds.map((item) => item.name)).to.eql(['manufacturerPartId']);",
+                  "    pm.expect(result).to.have.length(0);",
                   "});"
                 ]
               }

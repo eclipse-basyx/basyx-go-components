@@ -70,10 +70,7 @@ runtime:
             expect(res.status).to.equal(200);
             const body = res.body;
             const result = body.result || [];
-            expect(result).to.have.length(1);
-            const shell = result[0];
-            expect(shell.id).to.eql('urn:example:aas:product-001');
-            expect(shell.specificAssetIds.map((item) => item.name)).to.eql(['manufacturerPartId']);
+            expect(result).to.have.length(0);
         });
 
 settings:
