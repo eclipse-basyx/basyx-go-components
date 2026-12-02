@@ -1,7 +1,0 @@
-kind: fixed
-body: 'Query conditions and ABAC formulas evaluate a $not inside an $or as the negation of the whole operand. Previously, when all operands of an $or read fields of the same related table, such as $sme#idShort, a $not operand matched if any related row did not match it; for example, a Submodel with the elements "Restricted" and "Other" matched {"$or":[{"$not":{"$eq":[{"$field":"$sme#idShort"},{"$strVal":"Restricted"}]}}, ...]}.'
-time: 2026-12-01T10:00:00.000000+01:00
-custom:
-    Impact: High
-    PullRequest: 945
-    SecurityImpact: ABAC rules whose formula contains a $not inside an $or over fields of related tables no longer allow resources that the formula rejects. Review access granted by such rules in earlier versions.

@@ -1,7 +1,0 @@
-kind: fixed
-body: Updating a BasicEventElement with PUT or PATCH accepts "state" "on" and "direction" "input" instead of rejecting them with HTTP 400 "Missing Field". Requests that omit "state" or "direction" are still rejected with HTTP 400.
-time: 2026-11-30T12:00:00.000000+01:00
-custom:
-    Impact: Low
-    PullRequest: 932
-    SecurityImpact: None.

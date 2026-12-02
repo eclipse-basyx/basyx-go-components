@@ -1,7 +1,0 @@
-kind: fixed
-body: $numCast of a Boolean yields 1 or 0, and $boolCast of a number yields false for zero and NaN and true otherwise, as XPath fn:number and fn:boolean define. Previously both casts yielded no value, so conditions such as $numCast of true equal to 1 never matched.
-time: 2026-11-30T15:00:00.000000+01:00
-custom:
-    Impact: Low
-    PullRequest: 920
-    SecurityImpact: Access rules that cast a Boolean to a number or a number to a Boolean can now match and grant access where they previously matched nothing.

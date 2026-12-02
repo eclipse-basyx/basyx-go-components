@@ -1,7 +1,0 @@
-kind: fixed
-body: $gt, $ge, $lt, and $le order strings by Unicode code point, the XPath default collation, instead of the database collation. Hex values are non-negative integers in base 16 in Go and SQL; 16#0A equals 16#A, and ordering compares the numbers.
-time: 2026-12-01T10:04:00.000000+01:00
-custom:
-    Impact: Medium
-    PullRequest: 947
-    SecurityImpact: Access rules with ordering comparisons matched stored values that the query language orders differently, for example "a" before "M" under an en_US collation or "16#9" after "16#10" as text. Such rules now match the same values in the database as when they are evaluated in Go.

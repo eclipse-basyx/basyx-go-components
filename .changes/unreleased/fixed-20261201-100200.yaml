@@ -1,7 +1,0 @@
-kind: fixed
-body: '$contains, $starts-with, and $ends-with compare their operands literally in query conditions and ABAC formulas. Previously, % and _ in the second operand matched any string or any single character, so {"$starts-with":[{"$field":"$sm#id"},{"$strVal":"urn:example:tenant_a:"}]} also matched "urn:example:tenantXa:...".'
-time: 2026-12-01T10:02:00.000000+01:00
-custom:
-    Impact: High
-    PullRequest: 945
-    SecurityImpact: ABAC rules that use these operators with a literal, claim, or attribute value containing % or _ no longer allow resources that do not contain, start with, or end with that value. Review access granted by such rules in earlier versions.
