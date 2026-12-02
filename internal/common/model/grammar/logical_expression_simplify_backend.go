@@ -470,8 +470,7 @@ func reduceMatchCmp(me MatchExpression, resolve AttributeResolver, items []Value
 
 	out, leOut := buildMatchComparisonExpressions(op, left, right)
 
-	if isLiteral(left) && isLiteral(right) ||
-		(!valueContainsField(left) && !valueContainsField(right) && (valueContainsAttribute(left) || valueContainsAttribute(right))) {
+	if comparisonIsFieldFree(left, right) {
 		b, valid := evalComparisonOnly(leOut, resolve)
 		if !valid {
 			invalid, decision := invalidMatchExpression()
@@ -540,8 +539,7 @@ func reduceCmp(le LogicalExpression, resolve AttributeResolver, items []Value, o
 
 	out := comparisonExpression(op, left, right)
 
-	if isLiteral(left) && isLiteral(right) ||
-		(!valueContainsField(left) && !valueContainsField(right) && (valueContainsAttribute(left) || valueContainsAttribute(right))) {
+	if comparisonIsFieldFree(left, right) {
 		b, valid := evalComparisonOnly(out, resolve)
 		if !valid {
 			invalid, decision := invalidLogicalExpression()
@@ -820,6 +818,13 @@ func isStructuredValue(value any) bool {
 	}
 }
 
+// comparisonIsFieldFree reports whether both operands are decided without database values,
+// so the comparison is evaluated in Go. This includes casts that stay unfolded, such as the
+// $numCast of "INF" or "NaN", which have no number literal.
+func comparisonIsFieldFree(left, right Value) bool {
+	return !valueContainsField(left) && !valueContainsField(right)
+}
+
 func valueContainsField(v Value) bool {
 	if v.Field != nil {
 		return true
@@ -859,10 +864,6 @@ func valueChildren(v Value) []*Value {
 	}
 }
 
-func isLiteral(v Value) bool {
-	return v.IsValue() && !valueContainsField(v) && v.Attribute == nil
-}
-
 func literalValueFromAny(x any) (Value, bool) {
 	switch t := x.(type) {
 	case nil:
@@ -871,11 +872,9 @@ func literalValueFromAny(x any) (Value, bool) {
 		b := t
 		return Value{Boolean: &b}, true
 	case float64:
-		f := t
-		return Value{NumVal: &f}, true
+		return numberLiteral(t), true
 	case float32:
-		f := float64(t)
-		return Value{NumVal: &f}, true
+		return numberLiteral(float64(t)), true
 	case int:
 		f := float64(t)
 		return Value{NumVal: &f}, true
@@ -932,22 +931,11 @@ func literalValueFromAnyWithHint(x any, hint ComparisonKind) (Value, bool) {
 		}
 	case KindNumber:
 		if f, ok := toFloat(x); ok {
-			return Value{NumVal: &f}, true
+			return numberLiteral(f), true
 		}
 	case KindBool:
-		switch v := x.(type) {
-		case bool:
-			b := v
+		if b, ok := boolOperandValue(x); ok {
 			return Value{Boolean: &b}, true
-		case string:
-			switch strings.ToLower(strings.TrimSpace(v)) {
-			case "true", "1", "yes", "y", "on":
-				b := true
-				return Value{Boolean: &b}, true
-			case "false", "0", "no", "n", "off":
-				b := false
-				return Value{Boolean: &b}, true
-			}
 		}
 	}
 	return literalValueFromAny(x)
@@ -1176,20 +1164,13 @@ func resolveStrCast(operand Value, raw any) any {
 	return valueOrNil(canonicalDateTimeString(instant))
 }
 
-// resolveNumCast casts a resolved operand to a number as fn:number does: a Boolean is 1 or 0. A
-// date-time or time, and any other value that is not a number, yields nil, like the PostgreSQL cast
-// in SQL generation.
+// resolveNumCast casts a resolved operand to xs:double as fn:number does, or returns nil when the
+// cast fails. A Boolean is 1 or 0; a date-time, time, or hex value cannot be cast to a number.
 func resolveNumCast(raw any) any {
-	if isTemporalValue(raw) {
-		return nil
-	}
 	if boolean, ok := raw.(bool); ok {
 		return boolToNumber(boolean)
 	}
-	if f, ok := toFloat(raw); ok {
-		return f
-	}
-	return nil
+	return valueOrNil(toFloat(raw))
 }
 
 // boolToNumber casts an xs:boolean to xs:double: true is 1 and false is 0.
@@ -1222,17 +1203,6 @@ func resolveTimeCastOperand(v Value, raw any) any {
 		return TimeLiteralPattern(text)
 	}
 	return nil
-}
-
-// isTemporalValue reports whether a resolved operand is an xs:dateTime or xs:time value, which
-// XPath cannot cast to a number.
-func isTemporalValue(value any) bool {
-	switch value.(type) {
-	case time.Time, DateTimeLiteralPattern, *DateTimeLiteralPattern, TimeLiteralPattern:
-		return true
-	default:
-		return false
-	}
 }
 
 func castOperand(value Value) (ComparisonKind, *Value, bool) {
@@ -1350,25 +1320,18 @@ func claimStringArrayItems(value any) ([]any, bool) {
 	return items, true
 }
 
+// boolOperandValue casts a resolved operand to xs:boolean as XPath does.
 func boolOperandValue(value any) (bool, bool) {
 	switch operand := value.(type) {
 	case bool:
 		return operand, true
-	case float64:
-		return numberToBoolean(operand), true
+	case string:
+		return parseXSDBoolean(operand)
 	}
-	text, ok := value.(string)
-	if !ok {
-		return false, false
+	if number, ok := numberValue(value); ok {
+		return numberToBoolean(number), true
 	}
-	switch strings.ToLower(strings.TrimSpace(text)) {
-	case "true", "1", "yes", "y", "on":
-		return true, true
-	case "false", "0", "no", "n", "off":
-		return false, true
-	default:
-		return false, false
-	}
+	return false, false
 }
 
 func orderedCmp(left, right Value, resolve AttributeResolver, op string) (bool, bool) {
@@ -1406,6 +1369,13 @@ func orderedCmp(left, right Value, resolve AttributeResolver, op string) (bool, 
 			return false, false
 		}
 		return compareHex(lv, rv, op), true
+	case KindString:
+		lv, lok := resolveStringValue(left, resolve)
+		rv, rok := resolveStringValue(right, resolve)
+		if !lok || !rok {
+			return false, false
+		}
+		return compareOrdering(strings.Compare(lv, rv), op), true
 	default:
 		return false, false
 	}
@@ -1473,16 +1443,8 @@ func resolveNumberValue(v Value, resolve AttributeResolver) (float64, bool) {
 	case isDatePart(v):
 		return resolveDatePart(v, resolve)
 	case v.NumCast != nil:
-		raw := resolveValue(*v.NumCast, resolve)
-		if f, ok := toFloat(raw); ok {
-			return f, true
-		}
-		if s, ok := raw.(string); ok {
-			if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
-				return f, true
-			}
-		}
-		return 0, false
+		number, ok := resolveCastValue(v, resolve).(float64)
+		return number, ok
 	default:
 		raw := resolveValue(v, resolve)
 		if f, ok := toFloat(raw); ok {
@@ -1647,7 +1609,11 @@ func compareHex(a, b, op string) bool {
 		return false
 	}
 
-	cmp := ai.Cmp(bi)
+	return compareOrdering(ai.Cmp(bi), op)
+}
+
+// compareOrdering applies an ordering operator to the result of a three-way comparison.
+func compareOrdering(cmp int, op string) bool {
 	switch op {
 	case "gt":
 		return cmp > 0
@@ -1667,13 +1633,21 @@ var hexLiteralRegex = regexp.MustCompile(`(?i)^16#[0-9a-f]+$`)
 // hexWhitespace lists the characters trimmed around a value cast to hex, in Go and in SQL.
 const hexWhitespace = " \t\n\v\f\r"
 
+// normalizeHexString returns the canonical form of a hex value, a non-negative integer in base
+// 16: upper case without leading zeros, such as "16#A" for " 16#00a ".
 func normalizeHexString(raw string) (string, bool) {
 	s := strings.ToUpper(strings.Trim(raw, hexWhitespace))
 	if s == "" || !hexLiteralRegex.MatchString(s) {
 		return "", false
 	}
-	return s, true
+	digits := strings.TrimLeft(strings.TrimPrefix(s, hexPrefix), "0")
+	if digits == "" {
+		digits = "0"
+	}
+	return hexPrefix + digits, true
 }
+
+const hexPrefix = "16#"
 
 func normalizeHexAny(v any) (string, bool) {
 	switch h := v.(type) {
@@ -1717,7 +1691,16 @@ func stringValueFromDate(v Value) string {
 	return ""
 }
 
+// toFloat returns a number, or text cast to xs:double.
 func toFloat(value interface{}) (float64, bool) {
+	if text, ok := value.(string); ok {
+		return parseXSDDouble(text)
+	}
+	return numberValue(value)
+}
+
+// numberValue returns a value of a Go number type as float64.
+func numberValue(value interface{}) (float64, bool) {
 	switch v := value.(type) {
 	case float64:
 		return v, true
@@ -1729,9 +1712,6 @@ func toFloat(value interface{}) (float64, bool) {
 		return float64(v), true
 	case int64:
 		return float64(v), true
-	case string:
-		f, err := strconv.ParseFloat(v, 64)
-		return f, err == nil
 	default:
 		return 0, false
 	}
