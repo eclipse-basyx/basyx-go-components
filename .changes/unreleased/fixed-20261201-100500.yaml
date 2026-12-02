@@ -1,0 +1,7 @@
+kind: fixed
+body: Simplifying query conditions and ABAC formulas with nested casts, such as $strCast of $numCast of $strCast, takes time linear in the nesting depth. Previously each cast resolved its operand twice, so the time doubled with every nesting level.
+time: 2026-12-01T10:05:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: 946
+    SecurityImpact: Query requests and ABAC formulas with deeply nested casts no longer consume CPU time that doubles with every nesting level.

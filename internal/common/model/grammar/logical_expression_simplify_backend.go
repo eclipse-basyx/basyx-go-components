@@ -1119,51 +1119,53 @@ func datePartOperand(v Value) (*Value, string, bool) {
 	}
 }
 
+// resolveCastValue casts an operand. The operand is resolved once, so nested casts take time
+// linear in their depth.
 func resolveCastValue(v Value, resolve AttributeResolver) any {
-	if literal, isClaim := resolveClaimCast(v, resolve); isClaim {
-		return literal
+	kind, operand, ok := castOperand(v)
+	if !ok {
+		return nil
 	}
-	switch {
-	case v.StrCast != nil:
-		return resolveStrCast(*v.StrCast, resolve)
-	case v.NumCast != nil:
-		return resolveNumCast(resolveValue(*v.NumCast, resolve))
-	case v.BoolCast != nil:
-		return valueOrNil(boolOperandValue(resolveValue(*v.BoolCast, resolve)))
-	case v.TimeCast != nil:
-		return resolveTimeCastOperand(*v.TimeCast, resolve)
-	case v.DateTimeCast != nil:
-		return valueOrNil(toDateTime(resolveValue(*v.DateTimeCast, resolve)))
-	case v.HexCast != nil:
-		hex, ok := normalizeHexAny(resolveValue(*v.HexCast, resolve))
+	raw := resolveValue(*operand, resolve)
+	if claim, isClaim := raw.(ClaimValue); isClaim {
+		return resolveClaimCast(claim, kind, resolve)
+	}
+	return castResolvedOperand(kind, *operand, raw)
+}
+
+// resolveClaimCast casts a claim operand with the strict claim typing.
+func resolveClaimCast(claim ClaimValue, kind ComparisonKind, resolve AttributeResolver) any {
+	value, valid := literalClaimValueWithHint(claim.Value, kind)
+	if !valid {
+		return nil
+	}
+	return resolveValue(value, resolve)
+}
+
+// castResolvedOperand casts an operand whose value raw is already resolved to the given kind.
+func castResolvedOperand(kind ComparisonKind, operand Value, raw any) any {
+	switch kind {
+	case KindString:
+		return resolveStrCast(operand, raw)
+	case KindNumber:
+		return resolveNumCast(raw)
+	case KindBool:
+		return valueOrNil(boolOperandValue(raw))
+	case KindTime:
+		return resolveTimeCastOperand(operand, raw)
+	case KindDateTime:
+		return valueOrNil(toDateTime(raw))
+	case KindHex:
+		hex, ok := normalizeHexAny(raw)
 		return valueOrNil(HexLiteralPattern(hex), ok)
 	default:
 		return nil
 	}
 }
 
-// resolveClaimCast casts a claim operand with the strict claim typing; isClaim reports whether
-// the operand was a claim.
-func resolveClaimCast(v Value, resolve AttributeResolver) (literal any, isClaim bool) {
-	kind, operand, ok := castOperand(v)
-	if !ok {
-		return nil, false
-	}
-	claim, isClaim := resolveValue(*operand, resolve).(ClaimValue)
-	if !isClaim {
-		return nil, false
-	}
-	value, valid := literalClaimValueWithHint(claim.Value, kind)
-	if !valid {
-		return nil, true
-	}
-	return resolveValue(value, resolve), true
-}
-
-// resolveStrCast casts an operand to xs:string. Time globals such as LOCALNOW are xs:dateTime
-// values and take their XPath canonical form.
-func resolveStrCast(operand Value, resolve AttributeResolver) any {
-	raw := resolveValue(operand, resolve)
+// resolveStrCast casts an operand with the resolved value raw to xs:string. Time globals such as
+// LOCALNOW are xs:dateTime values and take their XPath canonical form.
+func resolveStrCast(operand Value, raw any) any {
 	if !isDateTimeAttributeOperand(operand) {
 		return valueOrNil(stringOperandValue(raw))
 	}
@@ -1208,8 +1210,7 @@ func valueOrNil[T any](value T, ok bool) any {
 
 // resolveTimeCastOperand casts an operand to xs:time: a date-time keeps its clock time and
 // timezone, and a string must be in the xs:time lexical space.
-func resolveTimeCastOperand(v Value, resolve AttributeResolver) any {
-	raw := resolveValue(v, resolve)
+func resolveTimeCastOperand(v Value, raw any) any {
 	if isDateTimeOperand(v) {
 		if t, ok := toDateTime(raw); ok {
 			return TimeLiteralPattern(canonicalTimeString(timeOfDateTime(t)))

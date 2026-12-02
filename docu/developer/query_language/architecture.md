@@ -45,7 +45,8 @@ requests exceeding these limits return HTTP 400.
 Temporal cast validation uses `basyx_validated_cast_input`, installed by schema
 patch `v1.1.19`.
 The helper validates each textual cast input once; nested casts generate SQL
-whose size grows linearly with nesting depth. Its PostgreSQL function-call cost
+whose size grows linearly with nesting depth. Expression simplification resolves
+the operand of each cast once, so its time also grows linearly with nesting depth. Its PostgreSQL function-call cost
 still needs representative workload measurement.
 
 Temporal operators follow XSD and XPath and do not depend on the PostgreSQL
