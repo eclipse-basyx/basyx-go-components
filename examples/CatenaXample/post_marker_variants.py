@@ -169,6 +169,10 @@ def reference_keys_json(markers):
     return "[" + ",".join(f'{{"type":"GlobalReference","value":{json.dumps(marker)}}}' for marker in markers[:2]) + "]"
 
 
+def supplemental_semantic_ids_json(markers):
+    return f'"supplementalSemanticIds":[{{"type":"ExternalReference","keys":{reference_keys_json(markers)}}}]'
+
+
 def variant_payloads(index, run_id, dtr_base_url, smrepo_base_url):
     suffix = variant_hash(run_id, index, "variant", 12)
     shell_id_part = variant_hash(run_id, index, "aas")
@@ -179,6 +183,8 @@ def variant_payloads(index, run_id, dtr_base_url, smrepo_base_url):
     restricted_markers = marker_values(index, 1)
     public_keys = reference_keys_json(public_markers)
     restricted_keys = reference_keys_json(restricted_markers)
+    public_element_marker = supplemental_semantic_ids_json(["PUBLIC_READABLE"])
+    partner_element_marker = supplemental_semantic_ids_json(restricted_markers[:1])
 
     shell_id = f"urn:example:aas:{shell_id_part}"
     asset_id = f"urn:example:asset:{asset_id_part}"
@@ -208,14 +214,14 @@ def variant_payloads(index, run_id, dtr_base_url, smrepo_base_url):
         f'{{"id":{json.dumps(public_submodel_id)},"idShort":"PublicNameplate{suffix}",'
         f'"modelType":"Submodel","supplementalSemanticIds":[{{"type":"ExternalReference","keys":{public_keys}}}],'
         f'"submodelElements":[{{"idShort":"ManufacturerName","modelType":"Property","valueType":"xs:string",'
-        f'"value":"Example Corp {suffix}"}}]}}'
+        f'"value":"Example Corp {suffix}",{public_element_marker}}}]}}'
     )
     restricted_submodel_json = (
         f'{{"id":{json.dumps(restricted_submodel_id)},"idShort":"RestrictedSerialPartTypization{suffix}",'
         f'"modelType":"Submodel","supplementalSemanticIds":[{{"type":"ExternalReference","keys":{restricted_keys}}}],'
         f'"submodelElements":[{{"idShort":"PublicPartType","modelType":"Property","valueType":"xs:string",'
-        f'"value":"PUBLIC-TYPE-{suffix}"}},{{"idShort":"PartnerSerialNumber","modelType":"Property",'
-        f'"valueType":"xs:string","value":"SECRET-{suffix}"}}]}}'
+        f'"value":"PUBLIC-TYPE-{suffix}",{public_element_marker}}},{{"idShort":"PartnerSerialNumber","modelType":"Property",'
+        f'"valueType":"xs:string","value":"SECRET-{suffix}",{partner_element_marker}}}]}}'
     )
 
     return {

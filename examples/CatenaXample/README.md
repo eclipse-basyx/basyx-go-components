@@ -112,7 +112,9 @@ the JSON files in `data/`. It creates unique shell and submodel IDs, cycles
 marker values through `BPN_COMPANY_001` to `BPN_COMPANY_020` plus
 `PUBLIC_READABLE`, and keeps each marker reference capped at two keys. Marker
 lists may contain two BPN markers. `PUBLIC_READABLE` is selected like the BPN
-markers, with about 20 percent of generated marker slots using it. The script
+markers, with about 20 percent of generated marker slots using it.
+`ManufacturerName` and `PublicPartType` are marked `PUBLIC_READABLE`;
+`PartnerSerialNumber` gets the first marker of its restricted submodel. The script
 uses hash-based IDs seeded by a generated run id, so repeated runs do not
 collide unless the same `--run-id` is passed intentionally. It fetches one admin
 token, refreshes it before expiry during long runs, uses persistent per-worker
@@ -183,6 +185,19 @@ $sme
 $sme#supplementalSemanticIds[]
 $sme#supplementalSemanticIds[].keys[]
 ```
+
+The `$sme` filters use `element_bpn_or_public_filter`, which matches the
+requester's BPN or `PUBLIC_READABLE` against
+`$sme#supplementalSemanticIds[].keys[].value`. In the example data,
+`ManufacturerName` and `PublicPartType` are marked `PUBLIC_READABLE`, and
+`PartnerSerialNumber` is marked `BPN_COMPANY_001`. BPN1 therefore reads both
+elements of the restricted submodel, while BPN2 reads only `PublicPartType`.
+
+Element markers are not inherited. Every element, including each nested
+collection or list entry, needs its own marker to be visible, even when its
+parent is visible. Unmarked elements are hidden from non-provider tokens.
+`SubmodelElementList` entries keep their stored indexes, so a gap in the
+returned indexes reveals that hidden entries exist.
 
 ## Security note
 

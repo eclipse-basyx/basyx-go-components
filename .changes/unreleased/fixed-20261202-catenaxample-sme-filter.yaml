@@ -1,0 +1,7 @@
+kind: fixed
+body: 'The CatenaXample Submodel Repository rules now filter submodel elements by their `supplementalSemanticIds` markers, as the example README describes. Before, every partner that could read a submodel received all of its elements, including element marker values belonging to other partners. The example data marks each element, and the Postman and Bruno collections check element-level visibility.'
+time: 2026-12-02T12:00:00.000000+01:00
+custom:
+    Impact: Low
+    PullRequest: 951
+    SecurityImpact: 'Deployments that copied the CatenaXample Submodel Repository access rules did not filter submodel elements. Add the `$sme` filters and mark every element that partners should read.'
