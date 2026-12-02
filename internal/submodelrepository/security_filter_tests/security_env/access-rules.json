@@ -151,6 +151,34 @@
             { "$strVal": "0112/2///61360_7#AAS011#001" }
           ]
         }
+      },
+      {
+        "name": "viewer_without_restricted_or_with_public",
+        "formula": {
+          "$and": [
+            { "$eq": [ { "$attribute": { "CLAIM": "role" } }, { "$strVal": "viewer" } ] },
+            {
+              "$or": [
+                { "$not": { "$eq": [ { "$field": "$sme#idShort" }, { "$strVal": "Restricted" } ] } },
+                { "$eq": [ { "$field": "$sme#idShort" }, { "$strVal": "Public" } ] }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "viewer_with_literal_string_patterns",
+        "formula": {
+          "$and": [
+            { "$eq": [ { "$attribute": { "CLAIM": "role" } }, { "$strVal": "viewer" } ] },
+            {
+              "$or": [
+                { "$starts-with": [ { "$field": "$sm#id" }, { "$strVal": "urn:example:tenant_a:" } ] },
+                { "$contains": [ { "$field": "$sm#idShort" }, { "$strVal": "100%" } ] }
+              ]
+            }
+          ]
+        }
       }
     ],
     "rules": [
@@ -188,6 +216,16 @@
         "USEACL": "admin_all",
         "USEOBJECTS": [ "all_routes" ],
         "USEFORMULA": "is_admin"
+      },
+      {
+        "USEACL": "formula_reader",
+        "USEOBJECTS": [ "nameplate_routes" ],
+        "USEFORMULA": "viewer_without_restricted_or_with_public"
+      },
+      {
+        "USEACL": "formula_reader",
+        "USEOBJECTS": [ "nameplate_routes" ],
+        "USEFORMULA": "viewer_with_literal_string_patterns"
       }
     ]
   }

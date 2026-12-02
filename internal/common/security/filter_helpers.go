@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -763,7 +764,7 @@ func decorateConditionVisibleCollector(
 			Resource: semanticResourceFromField(access.Field),
 			Field:    access.Field,
 		}
-		decoration, err := abacConditionDecoration(authorized, target, access)
+		decoration, err := abacConditionDecoration(authorized, target, access, collector)
 		if err != nil || !hasGrant || !withinOuterRow(authorized.outer.resource, target.Resource) {
 			return decoration, err
 		}
@@ -777,6 +778,7 @@ func abacConditionDecoration(
 	authorized *AuthorizedQuery,
 	target SemanticAccessTarget,
 	access grammar.SemanticFieldAccess,
+	collector *grammar.ResolvedFieldPathCollector,
 ) (grammar.FieldValueDecoration, error) {
 	view, found := authorized.accessView(target.Resource)
 	if !found || view.decision == AccessViewDenied {
@@ -792,7 +794,11 @@ func abacConditionDecoration(
 		return visible, nil
 	}
 
-	guard, resolved, guarded, err := compileConditionVisibilityGuard(view, target)
+	formulaScope, err := newViewFormulaScope(view.resource, authorized.outer.resource, collector)
+	if err != nil {
+		return grammar.FieldValueDecoration{}, err
+	}
+	guard, resolved, guarded, err := compileConditionVisibilityGuard(view, target, formulaScope)
 	if err != nil {
 		return grammar.FieldValueDecoration{}, err
 	}
@@ -881,6 +887,7 @@ func semanticResourceFromField(field grammar.ModelStringPattern) SemanticResourc
 func compileConditionVisibilityGuard(
 	view SemanticAccessView,
 	target SemanticAccessTarget,
+	formulaScope viewFormulaScope,
 ) (exp.Expression, []grammar.ResolvedFieldPath, bool, error) {
 	if view.decision == AccessViewDenied {
 		return goqu.L("FALSE"), nil, true, nil
@@ -890,7 +897,7 @@ func compileConditionVisibilityGuard(
 		return nil, nil, false, nil
 	}
 	if len(view.alternatives) > 0 {
-		return compileAlternativeVisibilityGuard(view.alternatives, target)
+		return compileAlternativeVisibilityGuard(view.alternatives, target, formulaScope)
 	}
 
 	fragment := grammar.FragmentStringPattern(target.Field)
@@ -912,7 +919,7 @@ func compileConditionVisibilityGuard(
 	if view.queryFilter.Formula == nil {
 		return nil, nil, false, nil
 	}
-	guard, resolved, err := view.queryFilter.Formula.EvaluateToExpression(nil)
+	guard, resolved, err := evaluateViewFormula(view.queryFilter.Formula, formulaScope)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -922,11 +929,12 @@ func compileConditionVisibilityGuard(
 func compileAlternativeVisibilityGuard(
 	alternatives []CompiledGrantAlternative,
 	target SemanticAccessTarget,
+	formulaScope viewFormulaScope,
 ) (exp.Expression, []grammar.ResolvedFieldPath, bool, error) {
 	expressions := make([]exp.Expression, 0, len(alternatives))
 	var resolved []grammar.ResolvedFieldPath
 	for _, alternative := range alternatives {
-		expression, paths, applicable, err := compileGrantAlternativeVisibility(alternative, target)
+		expression, paths, applicable, err := compileGrantAlternativeVisibility(alternative, target, formulaScope)
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -945,8 +953,9 @@ func compileAlternativeVisibilityGuard(
 func compileGrantAlternativeVisibility(
 	alternative CompiledGrantAlternative,
 	target SemanticAccessTarget,
+	formulaScope viewFormulaScope,
 ) (exp.Expression, []grammar.ResolvedFieldPath, bool, error) {
-	formula, resolved, err := alternative.formula.EvaluateToExpression(nil)
+	formula, resolved, err := evaluateViewFormula(&alternative.formula, formulaScope)
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("SECURITY-CONDITIONVIEW-GRANTFORMULA: %w", err)
 	}
@@ -972,6 +981,157 @@ func compileGrantAlternativeVisibility(
 		resolved = append(resolved, paths...)
 	}
 	return goqu.And(expressions...), resolved, true, nil
+}
+
+// viewFormulaScope evaluates the formulas of the access view of resource for
+// a caller operand. A formula decides about a whole resource; evaluated on the
+// joined rows of a caller operand, a negated formula would hold for one row of
+// a resource the formula rejects. collector evaluates a formula once per
+// resource row of the caller's dataset and reaches the fields with a root in
+// roots, or every field when roots is nil. A nil collector means that no
+// correlation to the resource is known.
+type viewFormulaScope struct {
+	resource  SemanticResourceKind
+	collector *grammar.ResolvedFieldPathCollector
+	roots     []string
+}
+
+var submodelFormulaRoots = []string{"$sm", "$sme"}
+
+func newViewFormulaScope(
+	resource SemanticResourceKind,
+	outer SemanticResourceKind,
+	collector *grammar.ResolvedFieldPathCollector,
+) (viewFormulaScope, error) {
+	scope := viewFormulaScope{resource: resource}
+	if resource == SemanticResourceSM || resource == SemanticResourceSME {
+		formulaCollector, err := submodelRowFormulaCollector(collector)
+		scope.collector, scope.roots = formulaCollector, submodelFormulaRoots
+		return scope, err
+	}
+	if resource == outer && collector != nil {
+		scope.collector = collector.WithoutFieldValueDecorator().WithoutInlineAliases()
+	}
+	return scope, nil
+}
+
+// correlates reports whether the per-resource collector reaches every field of
+// formula.
+func (s viewFormulaScope) correlates(formula *grammar.LogicalExpression) bool {
+	if s.collector == nil {
+		return false
+	}
+	if s.roots == nil {
+		return true
+	}
+	_, foreign := grammar.FindLogicalExpressionField(*formula, func(field grammar.ModelStringPattern) bool {
+		return !slices.Contains(s.roots, grammar.ModelFieldRoot(field))
+	})
+	return !foreign
+}
+
+// negatesRowDependentField reports a negation over a field whose value may
+// differ between the joined rows of one resource: a list field, a field of
+// another resource, or any field of a SubmodelElement view, whose formula
+// decides about the whole Submodel. A negation over the scalar fields of the
+// resource holds for every row of the resource or for none.
+func (s viewFormulaScope) negatesRowDependentField(formula *grammar.LogicalExpression) bool {
+	if formula == nil {
+		return false
+	}
+	if formula.Not != nil {
+		_, found := grammar.FindLogicalExpressionField(*formula.Not, s.rowDependent)
+		return found
+	}
+	for _, operands := range [][]grammar.LogicalExpression{formula.And, formula.Or} {
+		for index := range operands {
+			if s.negatesRowDependentField(&operands[index]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// listFieldPattern matches field paths that read every item of a list:
+// an unindexed list segment or the supplementalSemanticIds shorthand.
+var listFieldPattern = regexp.MustCompile(`\[\]|supplementalSemanticIds(?:\.|$)`)
+
+func (s viewFormulaScope) rowDependent(field grammar.ModelStringPattern) bool {
+	return s.resource == SemanticResourceSME ||
+		grammar.ModelFieldRoot(field) != "$"+string(s.resource) ||
+		listFieldPattern.MatchString(string(field))
+}
+
+// submodelRowFormulaCollector correlates Submodel and SubmodelElement formulas
+// with the Submodel of the caller's row, like the formula filter of a
+// Submodel or SubmodelElement read.
+func submodelRowFormulaCollector(
+	caller *grammar.ResolvedFieldPathCollector,
+) (*grammar.ResolvedFieldPathCollector, error) {
+	key, found := submodelRowKey(caller)
+	if !found {
+		return nil, nil
+	}
+	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(key.root)
+	if err != nil {
+		return nil, fmt.Errorf("SECURITY-CONDITIONVIEW-SMCOLLECTOR: %w", err)
+	}
+	collector.SetRootJoinKey(key.alias, key.column)
+	if key.inline {
+		collector.AllowInlineAliases(key.alias)
+	}
+	return collector, nil
+}
+
+// submodelRowJoinKey names the column of the caller's dataset that identifies
+// the Submodel of a caller operand and the collector root whose join plan
+// reaches the Submodel from that column. inline reports a Submodel row whose
+// own columns may be read directly.
+type submodelRowJoinKey struct {
+	root   grammar.CollectorRoot
+	alias  string
+	column string
+	inline bool
+}
+
+func submodelRowKey(caller *grammar.ResolvedFieldPathCollector) (submodelRowJoinKey, bool) {
+	root, _, rootAlias, ok := caller.AuthorizationRoot()
+	if !ok {
+		return submodelRowJoinKey{}, false
+	}
+	switch root {
+	case grammar.CollectorRootSME:
+		return submodelRowJoinKey{root: grammar.CollectorRootSME, alias: rootAlias, column: "submodel_id"}, true
+	case grammar.CollectorRootSM, grammar.CollectorRootAAS:
+		return submodelRowJoinKey{root: grammar.CollectorRootSM, alias: "submodel", column: "id", inline: true}, true
+	default:
+		return submodelRowJoinKey{}, false
+	}
+}
+
+// evaluateViewFormula renders a view formula as a witness for a caller
+// operand. The formula is a trusted policy condition, so an indeterminate
+// comparison fails closed as it does for a direct read. A formula the scope
+// cannot correlate is rendered row-locally, which is exact for negations over
+// scalar fields of the resource and stricter than the policy without
+// negation. Any other negation could hold for a single row of a rejected
+// resource, so it denies.
+func evaluateViewFormula(
+	formula *grammar.LogicalExpression,
+	scope viewFormulaScope,
+) (exp.Expression, []grammar.ResolvedFieldPath, error) {
+	if !scope.correlates(formula) {
+		if scope.negatesRowDependentField(formula) {
+			return goqu.L("FALSE"), nil, nil
+		}
+		return formula.EvaluateToExpression(nil)
+	}
+	expression, _, err := formula.EvaluateToExpression(scope.collector.ForAuthorizationPolicy())
+	if err != nil {
+		return nil, nil, fmt.Errorf("SECURITY-CONDITIONVIEW-VIEWFORMULA: %w", err)
+	}
+	return expression, nil, nil
 }
 
 func compileSemanticCoverageGuard(

@@ -36,6 +36,20 @@ and representative data; correctness tests do not establish throughput or latenc
 equivalence. Measure item reads, filtered queries, large hierarchies, and restricted
 value updates with ABAC enabled and disabled before setting deployment capacity.
 
+An `$or` whose operands read fields of the same related table shares one
+correlated `EXISTS` only when every operand is a comparison of a single row.
+Operands containing `$not` or `$and` are evaluated on their own, so a negated
+operand holds only when no related row matches it. A query condition on a field
+of a Submodel or SubmodelElement that the caller reads through another resource,
+such as `$sme#idShort` in `/query/submodels`, applies the access view formula of
+that Submodel once per Submodel rather than per joined row. The formula is
+evaluated like a direct read, so an indeterminate comparison inside `$not`
+hides the operand. A formula that reads fields outside the Submodel and its
+elements, or a formula of another related resource, is evaluated on the joined
+row. There, `$not` is allowed only over scalar fields of that resource, which
+have one value per resource; a `$not` over a list field, a field of another
+resource, or any field of a SubmodelElement formula hides the operand.
+
 Queries and policy expressions are limited to 64 nested JSON container levels
 and 8,192 JSON tokens (including keys and delimiters), checked before recursive
 expression decoding. Query limits include all response filters together. Split
@@ -89,8 +103,10 @@ session TimeZone:
   text in UTC with `Z`, for example `2024-01-01T08:00:00Z`. String comparisons,
   `$contains`, `$starts-with`, `$ends-with`, `$regex`, `$strCast`, and `$hexCast`
   use that text, so they neither fail nor depend on the session TimeZone when
-  implicit casts are disabled. `$contains`, `$starts-with`, and `$ends-with`
-  compare that text literally, so `%` and `_` match only themselves.
+  implicit casts are disabled.
+- `$contains`, `$starts-with`, and `$ends-with` compare their operands literally,
+  in constant folding and in SQL alike: `%`, `_`, and `!` in the second operand
+  match only themselves.
 - A field compared with a date-time, time, number, boolean, or hex operand is always
   cast to that type, as the query language requires, even when the simplifier's
   implicit casts are disabled.

@@ -2242,6 +2242,12 @@ func smeIDShortPathRegex(path string) string {
 	return "^" + strings.ReplaceAll(escapedPath, escapedWildcard, `\[[0-9]+\]`) + "$"
 }
 
+// literalLikePattern escapes the LIKE wildcards and the escape character of a SQL operand
+// for ESCAPE '!', so the operand matches only its own text.
+func literalLikePattern(operand interface{}) exp.Expression {
+	return goqu.L("replace(replace(replace((?)::text, '!', '!!'), '%', '!%'), '_', '!_')", operand)
+}
+
 // wrapBindingsAsResolvedPath wraps bare array bindings into a minimal ResolvedFieldPath
 // with an empty column. This is useful for fragment-only resolutions that produce only
 // array index constraints without resolving a concrete SQL column.
@@ -2697,39 +2703,8 @@ func (le *LogicalExpression) EvaluateToExpression(collector *ResolvedFieldPathCo
 	}
 
 	if len(le.Or) > 0 {
-		if collector != nil && collector.fieldValueDecorator == nil && !collector.preserveUnknownConditions {
-			var combined []exp.Expression
-			var sharedResolved []ResolvedFieldPath
-			canGroup := true
-			for _, nestedExpr := range le.Or {
-				expr, resolved, err := nestedExpr.EvaluateToExpression(nil)
-				if err != nil {
-					canGroup = false
-					break
-				}
-				if len(resolved) == 0 || !resolvedNeedsCTE(resolved) || anyResolvedHasBindings(resolved) {
-					canGroup = false
-					break
-				}
-				if collector.canEvaluateInline(resolved) {
-					canGroup = false
-					break
-				}
-				if sharedResolved == nil {
-					sharedResolved = resolved
-				} else if !resolvedSlicesEqual(sharedResolved, resolved) {
-					canGroup = false
-					break
-				}
-				combined = append(combined, expr)
-			}
-			if canGroup && len(combined) > 0 {
-				orExpr := goqu.Or(combined...)
-				existsExpr, err := buildInlineExistsExpression(sharedResolved, orExpr, collector)
-				if err == nil {
-					return existsExpr, sharedResolved, nil
-				}
-			}
+		if existsExpr, sharedResolved, grouped := le.evaluateDisjunctionInSharedExists(collector); grouped {
+			return existsExpr, sharedResolved, nil
 		}
 		var expressions []exp.Expression
 		var resolved []ResolvedFieldPath
@@ -2773,6 +2748,61 @@ func (le *LogicalExpression) EvaluateToExpression(collector *ResolvedFieldPathCo
 	}
 
 	return nil, nil, fmt.Errorf("logical expression has no valid operation")
+}
+
+// evaluateDisjunctionInSharedExists renders an $or whose operands read the same
+// correlated rows as one EXISTS. This is only equivalent to one EXISTS per
+// operand when every operand is a per-row predicate: EXISTS(a OR b) equals
+// EXISTS(a) OR EXISTS(b), but EXISTS(NOT a) is not NOT EXISTS(a) and
+// EXISTS(a AND b) is not EXISTS(a) AND EXISTS(b).
+func (le *LogicalExpression) evaluateDisjunctionInSharedExists(
+	collector *ResolvedFieldPathCollector,
+) (exp.Expression, []ResolvedFieldPath, bool) {
+	if collector == nil || collector.fieldValueDecorator != nil || collector.preserveUnknownConditions || !le.isExistsDistributiveDisjunction() {
+		return nil, nil, false
+	}
+	combined := make([]exp.Expression, 0, len(le.Or))
+	var sharedResolved []ResolvedFieldPath
+	for _, nestedExpr := range le.Or {
+		expr, resolved, err := nestedExpr.EvaluateToExpression(nil)
+		if err != nil || !canShareExists(resolved, sharedResolved, collector) {
+			return nil, nil, false
+		}
+		if sharedResolved == nil {
+			sharedResolved = resolved
+		}
+		combined = append(combined, expr)
+	}
+	existsExpr, err := buildInlineExistsExpression(sharedResolved, goqu.Or(combined...), collector)
+	if err != nil {
+		return nil, nil, false
+	}
+	return existsExpr, sharedResolved, true
+}
+
+func canShareExists(resolved []ResolvedFieldPath, sharedResolved []ResolvedFieldPath, collector *ResolvedFieldPathCollector) bool {
+	if len(resolved) == 0 || !resolvedNeedsCTE(resolved) || anyResolvedHasBindings(resolved) {
+		return false
+	}
+	if collector.canEvaluateInline(resolved) {
+		return false
+	}
+	return sharedResolved == nil || resolvedSlicesEqual(sharedResolved, resolved)
+}
+
+// isExistsDistributiveDisjunction reports whether every operand of the $or,
+// including operands of nested $or expressions, is a per-row predicate.
+func (le *LogicalExpression) isExistsDistributiveDisjunction() bool {
+	for i := range le.Or {
+		operand := &le.Or[i]
+		if operand.Not != nil || len(operand.And) > 0 {
+			return false
+		}
+		if len(operand.Or) > 0 && !operand.isExistsDistributiveDisjunction() {
+			return false
+		}
+	}
+	return true
 }
 
 // EvaluateToExpressionWithNegatedFragments evaluates the logical expression and then ORs it
@@ -3031,36 +3061,17 @@ func stringValueToValue(item StringValue) Value {
 // buildStringOperationExpression maps string operations to SQL expressions.
 func buildStringOperationExpression(operands binarySQLOperands, operation string) (exp.Expression, error) {
 	left, right := operands.left, operands.right
-	if operation != "$regex" && isTimestampField(*operands.leftValue) {
-		return buildLiteralSubstringExpression(left, right, operation)
-	}
 	switch operation {
 	case "$contains":
-		return goqu.L("? LIKE '%' || ? || '%'", left, right), nil
+		return goqu.L("? LIKE '%' || ? || '%' ESCAPE '!'", left, literalLikePattern(right)), nil
 	case "$starts-with":
-		return goqu.L("? LIKE ? || '%'", left, right), nil
+		return goqu.L("? LIKE ? || '%' ESCAPE '!'", left, literalLikePattern(right)), nil
 	case "$ends-with":
-		return goqu.L("? LIKE '%' || ?", left, right), nil
+		return goqu.L("? LIKE '%' || ? ESCAPE '!'", left, literalLikePattern(right)), nil
 	case "$regex":
 		return goqu.L("? ~ basyx_safe_regex_pattern(?)", left, right), nil
 	default:
 		return nil, fmt.Errorf("unsupported string operation: %s", operation)
-	}
-}
-
-// buildLiteralSubstringExpression maps $contains, $starts-with, and $ends-with to operations
-// without pattern characters, so "%" and "_" in the second operand match only themselves. It is
-// used for TIMESTAMPTZ fields, whose text has no index that LIKE could use.
-func buildLiteralSubstringExpression(left interface{}, right interface{}, operation string) (exp.Expression, error) {
-	switch operation {
-	case "$contains":
-		return goqu.L("strpos(?, ?) > 0", left, right), nil
-	case "$starts-with":
-		return goqu.L("starts_with(?, ?)", left, right), nil
-	case "$ends-with":
-		return goqu.L("right(?, length(?)) = ?", left, right, right), nil
-	default:
-		return nil, fmt.Errorf("GRAMMAR-SQLSUBSTRING-OPERATION: unsupported string operation: %s", operation)
 	}
 }
 

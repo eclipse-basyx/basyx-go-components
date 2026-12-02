@@ -1,0 +1,7 @@
+kind: fixed
+body: 'Query conditions on fields of a Submodel or SubmodelElement that the caller reads through another resource, such as $sm#... and $sme#... in /query/shells or $sme#... in /query/submodels, apply the ABAC formula of that Submodel once per Submodel. Previously the formula was checked against each joined row, so a formula with $not, such as {"$not":{"$eq":[{"$field":"$sme#idShort"},{"$strVal":"Restricted"}]}}, let a condition match a Submodel that the formula hides when another element of that Submodel did not match. Formulas of grant alternatives of the queried resource are evaluated per resource in the same way. Formulas of other related resources, such as AAS descriptors, are still checked against the joined row; a $not in such a formula over a list field or a field of another resource now hides the operand.'
+time: 2026-12-01T10:01:00.000000+01:00
+custom:
+    Impact: High
+    PullRequest: 945
+    SecurityImpact: Query conditions can no longer test values of Submodels, SubmodelElements, and other related resources that an ABAC formula with $not hides from the caller. Formulas without $not were already applied at least as strictly as the policy.
