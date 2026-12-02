@@ -173,7 +173,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"id\": \"urn:example:submodel:nameplate\",\n  \"idShort\": \"PublicNameplate\",\n  \"modelType\": \"Submodel\",\n  \"supplementalSemanticIds\": [\n    {\n      \"type\": \"ExternalReference\",\n      \"keys\": [\n        {\n          \"type\": \"GlobalReference\",\n          \"value\": \"PUBLIC_READABLE\"\n        }\n      ]\n    }\n  ],\n  \"submodelElements\": [\n    {\n      \"idShort\": \"ManufacturerName\",\n      \"modelType\": \"Property\",\n      \"valueType\": \"xs:string\",\n      \"value\": \"Example Corp\"\n    }\n  ]\n}"
+              "raw": "{\n  \"id\": \"urn:example:submodel:nameplate\",\n  \"idShort\": \"PublicNameplate\",\n  \"modelType\": \"Submodel\",\n  \"supplementalSemanticIds\": [\n    {\n      \"type\": \"ExternalReference\",\n      \"keys\": [\n        {\n          \"type\": \"GlobalReference\",\n          \"value\": \"PUBLIC_READABLE\"\n        }\n      ]\n    }\n  ],\n  \"submodelElements\": [\n    {\n      \"idShort\": \"ManufacturerName\",\n      \"modelType\": \"Property\",\n      \"valueType\": \"xs:string\",\n      \"value\": \"Example Corp\",\n      \"supplementalSemanticIds\": [\n        {\n          \"type\": \"ExternalReference\",\n          \"keys\": [\n            {\n              \"type\": \"GlobalReference\",\n              \"value\": \"PUBLIC_READABLE\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
             },
             "url": {
               "raw": "{{smRepoBaseUrl}}/submodels",
@@ -216,7 +216,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"id\": \"urn:example:submodel:serial-part-typization\",\n  \"idShort\": \"RestrictedSerialPartTypization\",\n  \"modelType\": \"Submodel\",\n  \"supplementalSemanticIds\": [\n    {\n      \"type\": \"ExternalReference\",\n      \"keys\": [\n        {\n          \"type\": \"GlobalReference\",\n          \"value\": \"BPN_COMPANY_001\"\n        },\n        {\n          \"type\": \"GlobalReference\",\n          \"value\": \"BPN_COMPANY_002\"\n        }\n      ]\n    }\n  ],\n  \"submodelElements\": [\n    {\n      \"idShort\": \"PublicPartType\",\n      \"modelType\": \"Property\",\n      \"valueType\": \"xs:string\",\n      \"value\": \"PUBLIC-TYPE\"\n    },\n    {\n      \"idShort\": \"PartnerSerialNumber\",\n      \"modelType\": \"Property\",\n      \"valueType\": \"xs:string\",\n      \"value\": \"SECRET-001\"\n    }\n  ]\n}"
+              "raw": "{\n  \"id\": \"urn:example:submodel:serial-part-typization\",\n  \"idShort\": \"RestrictedSerialPartTypization\",\n  \"modelType\": \"Submodel\",\n  \"supplementalSemanticIds\": [\n    {\n      \"type\": \"ExternalReference\",\n      \"keys\": [\n        {\n          \"type\": \"GlobalReference\",\n          \"value\": \"BPN_COMPANY_001\"\n        },\n        {\n          \"type\": \"GlobalReference\",\n          \"value\": \"BPN_COMPANY_002\"\n        }\n      ]\n    }\n  ],\n  \"submodelElements\": [\n    {\n      \"idShort\": \"PublicPartType\",\n      \"modelType\": \"Property\",\n      \"valueType\": \"xs:string\",\n      \"value\": \"PUBLIC-TYPE\",\n      \"supplementalSemanticIds\": [\n        {\n          \"type\": \"ExternalReference\",\n          \"keys\": [\n            {\n              \"type\": \"GlobalReference\",\n              \"value\": \"PUBLIC_READABLE\"\n            }\n          ]\n        }\n      ]\n    },\n    {\n      \"idShort\": \"PartnerSerialNumber\",\n      \"modelType\": \"Property\",\n      \"valueType\": \"xs:string\",\n      \"value\": \"SECRET-001\",\n      \"supplementalSemanticIds\": [\n        {\n          \"type\": \"ExternalReference\",\n          \"keys\": [\n            {\n              \"type\": \"GlobalReference\",\n              \"value\": \"BPN_COMPANY_001\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
             },
             "url": {
               "raw": "{{smRepoBaseUrl}}/submodels",
@@ -1150,10 +1150,7 @@
                   "    pm.response.to.have.status(200);",
                   "    const body = pm.response.json();",
                   "    const result = body.result || [];",
-                  "    pm.expect(result).to.have.length(1);",
-                  "    const shell = result[0];",
-                  "    pm.expect(shell.id).to.eql('urn:example:aas:product-001');",
-                  "    pm.expect(shell.specificAssetIds.map((item) => item.name)).to.eql(['manufacturerPartId']);",
+                  "    pm.expect(result).to.have.length(0);",
                   "});"
                 ]
               }
@@ -1360,6 +1357,7 @@
                   "    pm.expect(submodels).to.have.length(1);",
                   "    pm.expect(submodels[0].idShort).to.eql('PublicNameplate');",
                   "    pm.expect(submodels[0].supplementalSemanticIds[0].keys.map((key) => key.value)).to.eql(['PUBLIC_READABLE']);",
+                  "    pm.expect(submodels[0].submodelElements.map((element) => element.idShort)).to.eql(['ManufacturerName']);",
                   "});"
                 ]
               }
@@ -1399,6 +1397,8 @@
                   "    pm.expect(submodels).to.have.length(2);",
                   "    const restricted = submodels.find((item) => item.idShort === 'RestrictedSerialPartTypization');",
                   "    pm.expect(restricted.supplementalSemanticIds[0].keys.map((key) => key.value)).to.eql(['BPN_COMPANY_001']);",
+                  "    const elementIds = (submodel) => submodel.submodelElements.map((element) => element.idShort).sort();",
+                  "    pm.expect(elementIds(restricted)).to.eql(['PartnerSerialNumber', 'PublicPartType']);",
                   "});"
                 ]
               }
@@ -1481,6 +1481,8 @@
                   "    pm.response.to.have.status(200);",
                   "    const restricted = pm.response.json().result.find((item) => item.idShort === 'RestrictedSerialPartTypization');",
                   "    pm.expect(restricted.supplementalSemanticIds[0].keys.map((key) => key.value)).to.eql(['BPN_COMPANY_002']);",
+                  "    const elementIds = (submodel) => submodel.submodelElements.map((element) => element.idShort).sort();",
+                  "    pm.expect(elementIds(restricted)).to.eql(['PublicPartType']);",
                   "});"
                 ]
               }
@@ -1578,6 +1580,93 @@
               ],
               "path": [
                 "submodels"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "BPN Company 1 Reads BPN1 Submodel Element",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('BPN1 reads the element marked for BPN1', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const element = pm.response.json();",
+                  "    pm.expect(element.value).to.eql('SECRET-001');",
+                  "    pm.expect(element.supplementalSemanticIds[0].keys.map((key) => key.value)).to.eql(['BPN_COMPANY_001']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              },
+              {
+                "key": "Edc-Bpn",
+                "value": "{{bpnCompany1}}"
+              }
+            ],
+            "url": {
+              "raw": "{{smRepoBaseUrl}}/submodels/dXJuOmV4YW1wbGU6c3VibW9kZWw6c2VyaWFsLXBhcnQtdHlwaXphdGlvbg/submodel-elements/PartnerSerialNumber",
+              "host": [
+                "{{smRepoBaseUrl}}"
+              ],
+              "path": [
+                "submodels",
+                "dXJuOmV4YW1wbGU6c3VibW9kZWw6c2VyaWFsLXBhcnQtdHlwaXphdGlvbg",
+                "submodel-elements",
+                "PartnerSerialNumber"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "BPN Company 2 Cannot Read BPN1 Submodel Element",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('BPN2 cannot read the element marked for BPN1', function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{userAccessToken}}"
+              },
+              {
+                "key": "Edc-Bpn",
+                "value": "{{bpnCompany2}}"
+              }
+            ],
+            "url": {
+              "raw": "{{smRepoBaseUrl}}/submodels/dXJuOmV4YW1wbGU6c3VibW9kZWw6c2VyaWFsLXBhcnQtdHlwaXphdGlvbg/submodel-elements/PartnerSerialNumber",
+              "host": [
+                "{{smRepoBaseUrl}}"
+              ],
+              "path": [
+                "submodels",
+                "dXJuOmV4YW1wbGU6c3VibW9kZWw6c2VyaWFsLXBhcnQtdHlwaXphdGlvbg",
+                "submodel-elements",
+                "PartnerSerialNumber"
               ]
             }
           },

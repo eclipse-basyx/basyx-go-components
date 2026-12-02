@@ -70,6 +70,8 @@ runtime:
             expect(res.status).to.equal(200);
             const restricted = res.body.result.find((item) => item.idShort === 'RestrictedSerialPartTypization');
             expect(restricted.supplementalSemanticIds[0].keys.map((key) => key.value)).to.eql(['BPN_COMPANY_002']);
+            const elementIds = (submodel) => submodel.submodelElements.map((element) => element.idShort).sort();
+            expect(elementIds(restricted)).to.eql(['PublicPartType']);
         });
 
 settings:
