@@ -9,6 +9,17 @@
         {
           "idShort": "ManufacturerName",
           "modelType": "Property",
+          "supplementalSemanticIds": [
+            {
+              "keys": [
+                {
+                  "type": "GlobalReference",
+                  "value": "PUBLIC_READABLE"
+                }
+              ],
+              "type": "ExternalReference"
+            }
+          ],
           "value": "Example Corp",
           "valueType": "xs:string"
         }
