@@ -41,14 +41,14 @@ const (
 	rc01CompatibilitySchemaFileName = "rc1_compatibility.sql"
 )
 
-func (su *SchemaUpload) applyRc01Compatibility(schemaToLoad string) error {
+func (su *SchemaUpload) applyRc01Compatibility(session schemaSession, schemaToLoad string) error {
 	compatibilitySchemaPath := filepath.Join(filepath.Dir(schemaToLoad), rc01CompatibilitySchemaFileName)
 	//nolint:gosec // only set by config service, not set via user input/config files
 	compatibilitySQL, err := os.ReadFile(compatibilitySchemaPath)
 	if err != nil {
 		return fmt.Errorf("BASYXCFG-SCHEMA-RC01READFILE: %w", err)
 	}
-	if _, err = su.ctx.DB.Exec(string(compatibilitySQL)); err != nil {
+	if _, err = session.ExecContext(su.ctx.Context, string(compatibilitySQL)); err != nil {
 		return fmt.Errorf("BASYXCFG-SCHEMA-RC01EXECUTE: %w", err)
 	}
 	return nil

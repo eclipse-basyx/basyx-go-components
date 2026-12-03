@@ -68,7 +68,7 @@ func TestSchemaUploadExecuteReturnsReadFileError(t *testing.T) {
 		_ = db.Close()
 	}()
 
-	ctx := &ExecutionContext{DB: db}
+	ctx := &ExecutionContext{Context: t.Context(), DB: db}
 	step := NewSchemaUpload(ctx, "/not/found/schema.sql")
 
 	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_lock($1)")).
@@ -76,9 +76,9 @@ func TestSchemaUploadExecuteReturnsReadFileError(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	expectCurrentSchemaVersion(mock, initialSchemaVersion)
 
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
 	statusCode, execErr := step.Execute(1)
 	if execErr == nil {
@@ -115,11 +115,11 @@ func TestSchemaUploadExecuteSuccess(t *testing.T) {
 	mock.ExpectExec(regexp.QuoteMeta(schema)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
-	ctx := &ExecutionContext{DB: db}
+	ctx := &ExecutionContext{Context: t.Context(), DB: db}
 	step := NewSchemaUpload(ctx, schemaPath)
 
 	statusCode, execErr := step.Execute(1)
@@ -158,11 +158,11 @@ func TestSchemaUploadExecuteLoadsBaseSchemaFromDirectory(t *testing.T) {
 	mock.ExpectExec(regexp.QuoteMeta(schemaSQL)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
-	ctx := &ExecutionContext{DB: db}
+	ctx := &ExecutionContext{Context: t.Context(), DB: db}
 	step := NewSchemaUpload(ctx, schemaDir)
 
 	statusCode, execErr := step.Execute(1)
@@ -192,7 +192,7 @@ func TestSchemaUploadExecuteReturnsLockError(t *testing.T) {
 		WithArgs(schemaAdvisoryLockID).
 		WillReturnError(os.ErrPermission)
 
-	ctx := &ExecutionContext{DB: db}
+	ctx := &ExecutionContext{Context: t.Context(), DB: db}
 	step := NewSchemaUpload(ctx, schemaPath)
 
 	statusCode, execErr := step.Execute(1)
@@ -411,7 +411,7 @@ func newSchemaUploadTestStep(t *testing.T, schemaPath string) (*SchemaUpload, sq
 	t.Cleanup(func() {
 		_ = db.Close()
 	})
-	return NewSchemaUpload(&ExecutionContext{DB: db}, schemaPath), mock
+	return NewSchemaUpload(&ExecutionContext{Context: t.Context(), DB: db}, schemaPath), mock
 }
 
 func expectSchemaAdvisoryLock(mock sqlmock.Sqlmock) {
@@ -428,7 +428,7 @@ func expectCurrentSchemaVersion(mock sqlmock.Sqlmock, version string) {
 }
 
 func expectSchemaAdvisoryUnlock(mock sqlmock.Sqlmock) {
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 }

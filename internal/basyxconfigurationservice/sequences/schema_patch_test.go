@@ -57,11 +57,11 @@ func TestSchemaPatchExecuteAppliesPatchAndUpdatesVersion(t *testing.T) {
 		WithArgs("v1.0.1", schemaStateClean).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
-	step := NewSchemaPatch(&ExecutionContext{DB: db}, patchPath, "v1.0.1")
+	step := NewSchemaPatch(&ExecutionContext{Context: t.Context(), DB: db}, patchPath, "v1.0.1")
 	statusCode, execErr := step.Execute(3)
 	if execErr != nil {
 		t.Fatalf("unexpected error: %v", execErr)
@@ -103,11 +103,11 @@ func TestSchemaPatchSeedsVersionRowWhenMissing(t *testing.T) {
 		WithArgs("v1.0.1", schemaStateClean).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
-	step := NewSchemaPatch(&ExecutionContext{DB: db}, patchPath, "v1.0.1")
+	step := NewSchemaPatch(&ExecutionContext{Context: t.Context(), DB: db}, patchPath, "v1.0.1")
 	statusCode, execErr := step.Execute(3)
 	if execErr != nil {
 		t.Fatalf("unexpected error: %v", execErr)
@@ -144,11 +144,11 @@ func TestSchemaPatchMarksDatabaseDirtyWhenPatchExecutionFails(t *testing.T) {
 	mock.ExpectExec(regexp.QuoteMeta(`UPDATE "basyxsystem" SET "state"=$1`)).
 		WithArgs(schemaStateDirty).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
-	step := NewSchemaPatch(&ExecutionContext{DB: db}, patchPath, "v1.0.1")
+	step := NewSchemaPatch(&ExecutionContext{Context: t.Context(), DB: db}, patchPath, "v1.0.1")
 	statusCode, execErr := step.Execute(3)
 	if execErr == nil {
 		t.Fatal("expected error, got nil")
