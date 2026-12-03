@@ -26,6 +26,7 @@
 package sequences
 
 import (
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"os"
@@ -91,31 +92,11 @@ func (sp *SchemaPatch) Execute(stepIndex int) (int, error) {
 		return 1, fmt.Errorf("BASYXCFG-PATCH-READFILE: %w", err)
 	}
 
-	tx, err := session.BeginTx(sp.ctx.Context, nil)
-	if err != nil {
-		return 1, fmt.Errorf("BASYXCFG-PATCH-BEGIN: %w", err)
+	if err = sp.updateSchemaState(session, schemaStateDirty); err != nil {
+		return 1, fmt.Errorf("BASYXCFG-PATCH-MARKDIRTY: %w", err)
 	}
-
-	if _, err = tx.ExecContext(sp.ctx.Context, string(patchSQL)); err != nil {
-		_ = tx.Rollback()
-		return sp.failPatchDirty(session, "BASYXCFG-PATCH-EXECUTE", err)
-	}
-
-	updateSQL, args, err := buildSystemTableUpdate(goqu.Record{
-		"schema_version": sp.targetVersion,
-		"state":          schemaStateClean,
-	})
-	if err != nil {
-		_ = tx.Rollback()
-		return sp.failPatchDirty(session, "BASYXCFG-PATCH-BUILDUPDATE", err)
-	}
-	if _, err = tx.ExecContext(sp.ctx.Context, updateSQL, args...); err != nil {
-		_ = tx.Rollback()
-		return sp.failPatchDirty(session, "BASYXCFG-PATCH-UPDATEVERSION", err)
-	}
-
-	if err = tx.Commit(); err != nil {
-		return sp.failPatchDirty(session, "BASYXCFG-PATCH-COMMIT", err)
+	if err = sp.applyPatch(session, string(patchSQL)); err != nil {
+		return 1, err
 	}
 
 	slog.Info("schema patch applied", "step", stepIndex, "patch.version", sp.targetVersion)
@@ -135,11 +116,38 @@ func (sp *SchemaPatch) getCurrentSchemaVersion(session schemaSession) (string, e
 	return version, nil
 }
 
-func (sp *SchemaPatch) failPatchDirty(session schemaSession, errorCode string, cause error) (int, error) {
-	if dirtyErr := sp.updateSchemaState(session, schemaStateDirty); dirtyErr != nil {
-		return 1, fmt.Errorf("%s: %w; BASYXCFG-PATCH-MARKDIRTY: %v", errorCode, cause, dirtyErr)
+// applyPatch runs the patch and records the target version as clean in one transaction.
+// The dirty state persisted before it stays in place when the patch fails or the session is lost.
+func (sp *SchemaPatch) applyPatch(session *sql.Conn, patchSQL string) error {
+	tx, err := session.BeginTx(sp.ctx.Context, nil)
+	if err != nil {
+		return fmt.Errorf("BASYXCFG-PATCH-BEGIN: %w", err)
 	}
-	return 1, fmt.Errorf("%s: %w", errorCode, cause)
+	if err = sp.execPatchStatements(tx, patchSQL); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("BASYXCFG-PATCH-COMMIT: %w", err)
+	}
+	return nil
+}
+
+func (sp *SchemaPatch) execPatchStatements(tx *sql.Tx, patchSQL string) error {
+	if _, err := tx.ExecContext(sp.ctx.Context, patchSQL); err != nil {
+		return fmt.Errorf("BASYXCFG-PATCH-EXECUTE: %w", err)
+	}
+	updateSQL, args, err := buildSystemTableUpdate(goqu.Record{
+		"schema_version": sp.targetVersion,
+		"state":          schemaStateClean,
+	})
+	if err != nil {
+		return fmt.Errorf("BASYXCFG-PATCH-BUILDUPDATE: %w", err)
+	}
+	if _, err = tx.ExecContext(sp.ctx.Context, updateSQL, args...); err != nil {
+		return fmt.Errorf("BASYXCFG-PATCH-UPDATEVERSION: %w", err)
+	}
+	return nil
 }
 
 func (sp *SchemaPatch) updateSchemaState(session schemaSession, state string) error {
