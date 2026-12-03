@@ -1,0 +1,7 @@
+kind: fixed
+body: 'The configuration service now takes the schema advisory lock, runs the schema upload and patches, and releases the lock on one dedicated database connection. Before, the unlock could run on a pooled connection that did not hold the lock, so the lock stayed held by an idle connection, and closing that connection during a migration let a second instance start migrating at the same time. A failed unlock now closes the connection, and an unlock that finds no lock is logged as a warning. Each schema patch now marks the schema `dirty` before it starts, so a patch interrupted by a lost database connection or a stopped configuration service leaves the old version marked `dirty` instead of `clean`, and services refuse to start on it.'
+time: 2026-12-03T10:30:00.000000+01:00
+custom:
+    Impact: Low
+    PullRequest: 960
+    SecurityImpact: 'None.'

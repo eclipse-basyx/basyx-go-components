@@ -162,7 +162,28 @@ jobs:
 
       - name: Run basyx configuration service unit tests
         run: |
-          go test -v ./internal/basyxconfigurationservice/...
+          go test -v ./internal/basyxconfigurationservice ./internal/basyxconfigurationservice/sequences
+
+  basyx-configuration-service-integration-tests:
+    name: BaSyx Configuration Service Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Get dependencies
+        run: go mod download
+
+      - name: Run basyx configuration service integration tests
+        run: |
+          cd internal/basyxconfigurationservice/integration_tests
+          go test -v
 
   discovery-service-integration-tests:
     name: Discovery Service Integration Tests

@@ -26,8 +26,10 @@
 package sequences
 
 import (
+	"database/sql/driver"
 	"errors"
 	"regexp"
+	"strings"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
@@ -50,6 +52,7 @@ func TestSchemaPatchExecuteAppliesPatchAndUpdatesVersion(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT "schema_version" FROM "basyxsystem" ORDER BY "identifier" ASC LIMIT 1`)).
 		WillReturnRows(sqlmock.NewRows([]string{"schema_version"}).AddRow("v1.0.0"))
+	expectSchemaMarkedDirty(mock)
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(patchSQL)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -57,11 +60,11 @@ func TestSchemaPatchExecuteAppliesPatchAndUpdatesVersion(t *testing.T) {
 		WithArgs("v1.0.1", schemaStateClean).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
-	step := NewSchemaPatch(&ExecutionContext{DB: db}, patchPath, "v1.0.1")
+	step := NewSchemaPatch(&ExecutionContext{Context: t.Context(), DB: db}, patchPath, "v1.0.1")
 	statusCode, execErr := step.Execute(3)
 	if execErr != nil {
 		t.Fatalf("unexpected error: %v", execErr)
@@ -96,6 +99,7 @@ func TestSchemaPatchSeedsVersionRowWhenMissing(t *testing.T) {
 	mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO "basyxsystem" ("schema_version", "state") VALUES ($1, $2)`)).
 		WithArgs(initialSchemaVersion, schemaStateClean).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	expectSchemaMarkedDirty(mock)
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(patchSQL)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -103,11 +107,11 @@ func TestSchemaPatchSeedsVersionRowWhenMissing(t *testing.T) {
 		WithArgs("v1.0.1", schemaStateClean).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
-	step := NewSchemaPatch(&ExecutionContext{DB: db}, patchPath, "v1.0.1")
+	step := NewSchemaPatch(&ExecutionContext{Context: t.Context(), DB: db}, patchPath, "v1.0.1")
 	statusCode, execErr := step.Execute(3)
 	if execErr != nil {
 		t.Fatalf("unexpected error: %v", execErr)
@@ -137,18 +141,16 @@ func TestSchemaPatchMarksDatabaseDirtyWhenPatchExecutionFails(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT "schema_version" FROM "basyxsystem" ORDER BY "identifier" ASC LIMIT 1`)).
 		WillReturnRows(sqlmock.NewRows([]string{"schema_version"}).AddRow("v1.0.0"))
+	expectSchemaMarkedDirty(mock)
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(patchSQL)).
 		WillReturnError(errors.New("patch failed"))
 	mock.ExpectRollback()
-	mock.ExpectExec(regexp.QuoteMeta(`UPDATE "basyxsystem" SET "state"=$1`)).
-		WithArgs(schemaStateDirty).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
-	step := NewSchemaPatch(&ExecutionContext{DB: db}, patchPath, "v1.0.1")
+	step := NewSchemaPatch(&ExecutionContext{Context: t.Context(), DB: db}, patchPath, "v1.0.1")
 	statusCode, execErr := step.Execute(3)
 	if execErr == nil {
 		t.Fatal("expected error, got nil")
@@ -159,6 +161,66 @@ func TestSchemaPatchMarksDatabaseDirtyWhenPatchExecutionFails(t *testing.T) {
 	if err = mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet SQL expectations: %v", err)
 	}
+}
+
+func TestSchemaPatchKeepsDirtyMarkerWhenSessionIsLost(t *testing.T) {
+	step, mock := newSchemaPatchTestStep(t)
+	expectSchemaAdvisoryLock(mock)
+	expectCurrentSchemaVersion(mock, "v1.0.0")
+	expectSchemaMarkedDirty(mock)
+	mock.ExpectBegin().WillReturnError(driver.ErrBadConn)
+	mock.ExpectClose()
+
+	statusCode, execErr := step.Execute(3)
+	if execErr == nil || !strings.Contains(execErr.Error(), "BASYXCFG-PATCH-BEGIN") {
+		t.Fatalf("expected BASYXCFG-PATCH-BEGIN error, got %v", execErr)
+	}
+	if statusCode != 1 {
+		t.Fatalf("expected status code 1, got %d", statusCode)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet SQL expectations: %v", err)
+	}
+}
+
+func TestSchemaPatchDoesNotStartPatchWhenDirtyMarkerFails(t *testing.T) {
+	step, mock := newSchemaPatchTestStep(t)
+	expectSchemaAdvisoryLock(mock)
+	expectCurrentSchemaVersion(mock, "v1.0.0")
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE "basyxsystem" SET "state"=$1`)).
+		WithArgs(schemaStateDirty).
+		WillReturnError(errors.New("permission denied"))
+	expectSchemaAdvisoryUnlock(mock)
+
+	statusCode, execErr := step.Execute(3)
+	if execErr == nil || !strings.Contains(execErr.Error(), "BASYXCFG-PATCH-MARKDIRTY") {
+		t.Fatalf("expected BASYXCFG-PATCH-MARKDIRTY error, got %v", execErr)
+	}
+	if statusCode != 1 {
+		t.Fatalf("expected status code 1, got %d", statusCode)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet SQL expectations: %v", err)
+	}
+}
+
+func newSchemaPatchTestStep(t *testing.T) (*SchemaPatch, sqlmock.Sqlmock) {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New() failed: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+	patchPath := writeTempSchema(t, "ALTER TABLE IF EXISTS aas_identifier ADD COLUMN test_column TEXT;")
+	return NewSchemaPatch(&ExecutionContext{Context: t.Context(), DB: db}, patchPath, "v1.0.1"), mock
+}
+
+func expectSchemaMarkedDirty(mock sqlmock.Sqlmock) {
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE "basyxsystem" SET "state"=$1`)).
+		WithArgs(schemaStateDirty).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 }
 
 func TestCompareSemanticVersions(t *testing.T) {

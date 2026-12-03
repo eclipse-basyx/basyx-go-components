@@ -78,11 +78,11 @@ func TestSystemTableExecuteSuccess(t *testing.T) {
 	mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO "basyxsystem" ("schema_version", "state") VALUES ($1, $2)`)).
 		WithArgs(initialSchemaVersion, schemaStateClean).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
-	step := NewSystemTable(&ExecutionContext{DB: db})
+	step := NewSystemTable(&ExecutionContext{Context: t.Context(), DB: db})
 	statusCode, execErr := step.Execute(1)
 	if execErr != nil {
 		t.Fatalf("unexpected error: %v", execErr)
@@ -109,11 +109,11 @@ func TestSystemTableExecuteReturnsCreateTableError(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(createSystemTableQuery)).
 		WillReturnError(os.ErrPermission)
-	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).
 		WithArgs(schemaAdvisoryLockID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"pg_advisory_unlock"}).AddRow(true))
 
-	step := NewSystemTable(&ExecutionContext{DB: db})
+	step := NewSystemTable(&ExecutionContext{Context: t.Context(), DB: db})
 	statusCode, execErr := step.Execute(1)
 	if execErr == nil {
 		t.Fatal("expected error, got nil")

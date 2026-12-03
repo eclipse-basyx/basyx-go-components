@@ -26,7 +26,10 @@
 package sequences
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -42,21 +45,69 @@ const (
 	baselineUploadCutoffVersion = "v1.0.2"
 )
 
-// lockSchema serializes schema changes across instances and returns the matching unlock.
-func lockSchema(db *sql.DB) (func(), error) {
-	if err := execSchemaAdvisoryLockFunction(db, "pg_advisory_lock"); err != nil {
-		return nil, err
-	}
-	return func() { _ = execSchemaAdvisoryLockFunction(db, "pg_advisory_unlock") }, nil
+// schemaSession runs statements on the database session that holds the schema advisory lock.
+type schemaSession interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func execSchemaAdvisoryLockFunction(db *sql.DB, function string) error {
-	query, args, err := goqu.Dialect("postgres").Select(goqu.Func(function, schemaAdvisoryLockID)).Prepared(true).ToSQL()
+// lockSchema serializes schema changes across instances. Advisory locks belong to a PostgreSQL
+// session, so the lock is taken on a dedicated connection that the caller must use for every
+// schema statement until it calls the returned release function.
+func lockSchema(ctx context.Context, db *sql.DB) (*sql.Conn, func(), error) {
+	if ctx == nil {
+		return nil, nil, errors.New("execution context has no context")
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = acquireSchemaAdvisoryLock(ctx, conn); err != nil {
+		discardConnection(conn)
+		return nil, nil, err
+	}
+	return conn, func() { unlockSchema(context.WithoutCancel(ctx), conn) }, nil
+}
+
+func unlockSchema(ctx context.Context, conn *sql.Conn) {
+	released, err := releaseSchemaAdvisoryLock(ctx, conn)
+	if err != nil {
+		slog.Error("BASYXCFG-UNLOCK-EXECUTE: schema advisory lock release failed; discarding connection", "error", err)
+		discardConnection(conn)
+		return
+	}
+	if !released {
+		slog.Warn("BASYXCFG-UNLOCK-NOTHELD: schema advisory lock was not held by the releasing session")
+	}
+	_ = conn.Close()
+}
+
+// discardConnection closes the session instead of returning it to the pool, which ends any lock it still holds.
+func discardConnection(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+}
+
+func acquireSchemaAdvisoryLock(ctx context.Context, conn *sql.Conn) error {
+	query, args, err := buildSchemaAdvisoryLockQuery("pg_advisory_lock")
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(query, args...)
+	_, err = conn.ExecContext(ctx, query, args...)
 	return err
+}
+
+func releaseSchemaAdvisoryLock(ctx context.Context, conn *sql.Conn) (bool, error) {
+	query, args, err := buildSchemaAdvisoryLockQuery("pg_advisory_unlock")
+	if err != nil {
+		return false, err
+	}
+	var released bool
+	err = conn.QueryRowContext(ctx, query, args...).Scan(&released)
+	return released, err
+}
+
+func buildSchemaAdvisoryLockQuery(function string) (string, []any, error) {
+	return goqu.Dialect("postgres").Select(goqu.Func(function, schemaAdvisoryLockID)).Prepared(true).ToSQL()
 }
 
 // SchemaUpload uploads the SQL schema to the configured PostgreSQL database.
@@ -76,13 +127,13 @@ func (su *SchemaUpload) Execute(stepIndex int) (int, error) {
 		return 1, fmt.Errorf("BASYXCFG-SCHEMA-NODB: database connection is not initialized")
 	}
 
-	unlock, err := lockSchema(su.ctx.DB)
+	session, unlock, err := lockSchema(su.ctx.Context, su.ctx.DB)
 	if err != nil {
 		return 1, fmt.Errorf("BASYXCFG-SCHEMA-LOCK: %w", err)
 	}
 	defer unlock()
 
-	currentVersion, err := readCurrentSchemaVersion(su.ctx.DB)
+	currentVersion, err := readCurrentSchemaVersion(su.ctx.Context, session)
 	if err != nil {
 		return 1, fmt.Errorf("BASYXCFG-SCHEMA-READVERSION: %w", err)
 	}
@@ -112,7 +163,7 @@ func (su *SchemaUpload) Execute(stepIndex int) (int, error) {
 		return 1, fmt.Errorf("BASYXCFG-SCHEMA-READFILE: %w", err)
 	}
 
-	if err = su.executeSchemaWithRc01Compatibility(schemaToLoad, string(schemaSQL)); err != nil {
+	if err = su.executeSchemaWithRc01Compatibility(session, schemaToLoad, string(schemaSQL)); err != nil {
 		return 1, err
 	}
 
@@ -120,21 +171,21 @@ func (su *SchemaUpload) Execute(stepIndex int) (int, error) {
 	return 0, nil
 }
 
-func (su *SchemaUpload) executeSchemaWithRc01Compatibility(schemaPath string, schemaSQL string) error {
-	err := su.executeSchema(schemaSQL)
+func (su *SchemaUpload) executeSchemaWithRc01Compatibility(session schemaSession, schemaPath string, schemaSQL string) error {
+	err := su.executeSchema(session, schemaSQL)
 	if err == nil || !isRc01UpgradeError(err) {
 		return err
 	}
 
-	if err = su.applyRc01Compatibility(schemaPath); err != nil {
+	if err = su.applyRc01Compatibility(session, schemaPath); err != nil {
 		return err
 	}
 
-	return su.executeSchema(schemaSQL)
+	return su.executeSchema(session, schemaSQL)
 }
 
-func (su *SchemaUpload) executeSchema(schemaSQL string) error {
-	if _, err := su.ctx.DB.Exec(schemaSQL); err != nil {
+func (su *SchemaUpload) executeSchema(session schemaSession, schemaSQL string) error {
+	if _, err := session.ExecContext(su.ctx.Context, schemaSQL); err != nil {
 		return fmt.Errorf("BASYXCFG-SCHEMA-EXECUTE: %w", err)
 	}
 	return nil
