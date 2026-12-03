@@ -1,3 +1,5 @@
+//go:build ruleguard
+
 /*******************************************************************************
 * Copyright (C) 2026 the Eclipse BaSyx Authors and Fraunhofer IESE
 *
@@ -22,8 +24,6 @@
 *
 * SPDX-License-Identifier: MIT
 ******************************************************************************/
-
-//go:build ruleguard
 
 // Package gorules holds custom gocritic ruleguard checks for golangci-lint.
 package gorules
