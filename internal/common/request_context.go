@@ -33,7 +33,7 @@ type acceptHeaderContextKey struct{}
 // WithAuthorizationHeader stores the inbound Authorization header in context.
 func WithAuthorizationHeader(ctx context.Context, authorizationHeader string) context.Context {
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = context.Background() //nolint:forbidigo // fallback when the caller passes a nil context
 	}
 
 	return context.WithValue(ctx, authorizationHeaderContextKey{}, authorizationHeader)

@@ -26,10 +26,14 @@
 package sequences
 
 import (
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"github.com/doug-martin/goqu/v9"
+	_ "github.com/doug-martin/goqu/v9/dialect/postgres"
 )
 
 const (
@@ -37,6 +41,23 @@ const (
 	schemaAdvisoryLockID        = int64(860424611912345001)
 	baselineUploadCutoffVersion = "v1.0.2"
 )
+
+// lockSchema serializes schema changes across instances and returns the matching unlock.
+func lockSchema(db *sql.DB) (func(), error) {
+	if err := execSchemaAdvisoryLockFunction(db, "pg_advisory_lock"); err != nil {
+		return nil, err
+	}
+	return func() { _ = execSchemaAdvisoryLockFunction(db, "pg_advisory_unlock") }, nil
+}
+
+func execSchemaAdvisoryLockFunction(db *sql.DB, function string) error {
+	query, args, err := goqu.Dialect("postgres").Select(goqu.Func(function, schemaAdvisoryLockID)).Prepared(true).ToSQL()
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(query, args...)
+	return err
+}
 
 // SchemaUpload uploads the SQL schema to the configured PostgreSQL database.
 type SchemaUpload struct {
@@ -55,12 +76,11 @@ func (su *SchemaUpload) Execute(stepIndex int) (int, error) {
 		return 1, fmt.Errorf("BASYXCFG-SCHEMA-NODB: database connection is not initialized")
 	}
 
-	if _, err := su.ctx.DB.Exec("SELECT pg_advisory_lock($1)", schemaAdvisoryLockID); err != nil {
+	unlock, err := lockSchema(su.ctx.DB)
+	if err != nil {
 		return 1, fmt.Errorf("BASYXCFG-SCHEMA-LOCK: %w", err)
 	}
-	defer func() {
-		_, _ = su.ctx.DB.Exec("SELECT pg_advisory_unlock($1)", schemaAdvisoryLockID)
-	}()
+	defer unlock()
 
 	currentVersion, err := readCurrentSchemaVersion(su.ctx.DB)
 	if err != nil {

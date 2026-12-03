@@ -36,7 +36,7 @@ import (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.TODO(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.TODO(), os.Interrupt, syscall.SIGTERM) //nolint:forbidigo // process root context
 	exitCode := historyevidenceverifier.Run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(exitCode)

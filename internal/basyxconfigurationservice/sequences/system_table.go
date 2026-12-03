@@ -73,18 +73,17 @@ func (st *SystemTable) Execute(stepIndex int) (int, error) {
 		return 1, fmt.Errorf("BASYXCFG-SYSTEM-NODB: database connection is not initialized")
 	}
 
-	if _, err := st.ctx.DB.Exec("SELECT pg_advisory_lock($1)", schemaAdvisoryLockID); err != nil {
+	unlock, err := lockSchema(st.ctx.DB)
+	if err != nil {
 		return 1, fmt.Errorf("BASYXCFG-SYSTEM-LOCK: %w", err)
 	}
-	defer func() {
-		_, _ = st.ctx.DB.Exec("SELECT pg_advisory_unlock($1)", schemaAdvisoryLockID)
-	}()
+	defer unlock()
 
-	if _, err := st.ctx.DB.Exec(createSystemTableQuery); err != nil {
+	if _, err := st.ctx.DB.Exec(createSystemTableQuery); err != nil { //nolint:gocritic // goqu cannot express DDL
 		return 1, fmt.Errorf("BASYXCFG-SYSTEM-CREATETABLE: %w", err)
 	}
 
-	if _, err := st.ctx.DB.Exec(ensureSystemTableStateColumnQuery); err != nil {
+	if _, err := st.ctx.DB.Exec(ensureSystemTableStateColumnQuery); err != nil { //nolint:gocritic // goqu cannot express DDL
 		return 1, fmt.Errorf("BASYXCFG-SYSTEM-ENSURESTATE: %w", err)
 	}
 

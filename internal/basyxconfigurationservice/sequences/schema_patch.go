@@ -60,12 +60,11 @@ func (sp *SchemaPatch) Execute(stepIndex int) (int, error) {
 		return 1, fmt.Errorf("BASYXCFG-PATCH-NOVERSION: patch target version is empty")
 	}
 
-	if _, err := sp.ctx.DB.Exec("SELECT pg_advisory_lock($1)", schemaAdvisoryLockID); err != nil {
+	unlock, err := lockSchema(sp.ctx.DB)
+	if err != nil {
 		return 1, fmt.Errorf("BASYXCFG-PATCH-LOCK: %w", err)
 	}
-	defer func() {
-		_, _ = sp.ctx.DB.Exec("SELECT pg_advisory_unlock($1)", schemaAdvisoryLockID)
-	}()
+	defer unlock()
 
 	currentVersion, err := sp.getCurrentSchemaVersion()
 	if err != nil {

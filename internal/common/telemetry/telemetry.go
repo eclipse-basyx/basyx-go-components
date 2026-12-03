@@ -308,7 +308,7 @@ func (runtime *Runtime) shutdown(ctx context.Context, timeout time.Duration) {
 	runtime.shutdownOnce.Do(func() {
 		traceActive := runtime.tracingEnabled || runtime.provider != nil
 		metricsActive := runtime.metricsEnabled || runtime.metricProvider != nil
-		shutdownParent := context.TODO()
+		shutdownParent := context.TODO() //nolint:forbidigo // fallback when the caller passes a nil context
 		if ctx != nil {
 			shutdownParent = context.WithoutCancel(ctx)
 		}

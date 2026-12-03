@@ -137,7 +137,7 @@ type ExecutionSlotLease struct {
 
 // NewManager creates an in-memory manager intended for isolated tests.
 func NewManager(prefix string, ttl time.Duration) *Manager {
-	return newManager(context.TODO(), newMemoryStore(), prefix, ttl)
+	return newManager(context.TODO(), newMemoryStore(), prefix, ttl) //nolint:forbidigo // in-memory test manager has no caller context
 }
 
 // NewManagerWithClock creates an in-memory manager whose lease and expiry
@@ -156,7 +156,7 @@ func NewManagerWithExecutionCapacity(prefix string, ttl time.Duration, maximumCo
 	if maximumConcurrentExecutions <= 0 {
 		return nil, errors.New("ASYNCJOB-NEWMANAGER-INVALIDCAPACITY maximum concurrent executions must be greater than zero")
 	}
-	return newManagerWithExecutionCapacity(context.TODO(), newMemoryStore(), prefix, ttl, maximumConcurrentExecutions), nil
+	return newManagerWithExecutionCapacity(context.TODO(), newMemoryStore(), prefix, ttl, maximumConcurrentExecutions), nil //nolint:forbidigo // in-memory test manager has no caller context
 }
 
 // NewPostgresManager creates a shared PostgreSQL-backed manager and starts maintenance.
