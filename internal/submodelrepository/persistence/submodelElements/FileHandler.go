@@ -643,8 +643,11 @@ func (p PostgreSQLFileHandler) DeleteManagedFileAttachmentTx(ctx context.Context
 }
 
 func removeLOFile(tx *sql.Tx, oldOID sql.NullInt64, dialect goqu.DialectWrapper, elementID int64) error {
-	_, err := tx.Exec(`SELECT lo_unlink($1)`, oldOID.Int64)
+	unlinkQuery, unlinkArgs, err := dialect.Select(goqu.Func("lo_unlink", oldOID.Int64)).Prepared(true).ToSQL()
 	if err != nil {
+		return fmt.Errorf("failed to build large object delete query: %w", err)
+	}
+	if _, err = tx.Exec(unlinkQuery, unlinkArgs...); err != nil {
 		return fmt.Errorf("failed to delete large object: %w", err)
 	}
 

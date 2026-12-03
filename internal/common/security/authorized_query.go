@@ -1074,34 +1074,13 @@ func cloneGrammarValue(value *grammar.Value) *grammar.Value {
 	}
 	clone := *value
 	clone.Attribute = cloneImmutableValue(value.Attribute)
-	if value.Field != nil {
-		field := *value.Field
-		clone.Field = &field
-	}
-	if value.Boolean != nil {
-		boolean := *value.Boolean
-		clone.Boolean = &boolean
-	}
-	if value.DateTimeVal != nil {
-		dateTime := *value.DateTimeVal
-		clone.DateTimeVal = &dateTime
-	}
-	if value.HexVal != nil {
-		hex := *value.HexVal
-		clone.HexVal = &hex
-	}
-	if value.NumVal != nil {
-		number := *value.NumVal
-		clone.NumVal = &number
-	}
-	if value.StrVal != nil {
-		str := *value.StrVal
-		clone.StrVal = &str
-	}
-	if value.TimeVal != nil {
-		timeValue := *value.TimeVal
-		clone.TimeVal = &timeValue
-	}
+	clone.Field = clonePointer(value.Field)
+	clone.Boolean = clonePointer(value.Boolean)
+	clone.DateTimeVal = clonePointer(value.DateTimeVal)
+	clone.HexVal = clonePointer(value.HexVal)
+	clone.NumVal = clonePointer(value.NumVal)
+	clone.StrVal = clonePointer(value.StrVal)
+	clone.TimeVal = clonePointer(value.TimeVal)
 	clone.BoolCast = cloneGrammarValue(value.BoolCast)
 	clone.DateTimeCast = cloneGrammarValue(value.DateTimeCast)
 	clone.DayOfMonth = cloneGrammarValue(value.DayOfMonth)
@@ -1113,6 +1092,14 @@ func cloneGrammarValue(value *grammar.Value) *grammar.Value {
 	clone.TimeCast = cloneGrammarValue(value.TimeCast)
 	clone.Year = cloneGrammarValue(value.Year)
 	return &clone
+}
+
+func clonePointer[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
 }
 
 func cloneClaims(claims Claims) Claims {

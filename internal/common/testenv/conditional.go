@@ -100,7 +100,7 @@ func doRequest(t *testing.T, method string, endpoint string, body io.Reader, con
 // known order.
 func LockResourceRevision(t *testing.T, db *sql.DB, kind string, identifier string) func() {
 	t.Helper()
-	tx, err := db.BeginTx(context.Background(), nil)
+	tx, err := db.BeginTx(context.Background(), nil) //nolint:forbidigo // test helper; the lock must survive t.Context cancellation until release
 	require.NoError(t, err)
 	query, args, err := conditionalDialect.From("resource_revision").Select(goqu.C("revision")).
 		Where(goqu.Ex{"kind": kind, "identifier": identifier}).ForUpdate(exp.Wait).Prepared(true).ToSQL()

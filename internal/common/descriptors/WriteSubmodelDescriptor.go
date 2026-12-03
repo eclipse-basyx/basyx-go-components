@@ -163,12 +163,17 @@ func validateSubmodelDescriptorEndpoints(value model.SubmodelDescriptor) error {
 }
 
 func getNextSubmodelDescriptorPosition(tx *sql.Tx, aasDescriptorID int64) (int, error) {
-	var nextPos int
-	err := tx.QueryRow(
-		`SELECT COALESCE(MAX(position), -1) + 1 FROM submodel_descriptor WHERE aas_descriptor_id = $1`,
-		aasDescriptorID,
-	).Scan(&nextPos)
+	query, args, err := goqu.Dialect(common.Dialect).
+		From("submodel_descriptor").
+		Select(goqu.L("? + 1", goqu.COALESCE(goqu.MAX("position"), -1))).
+		Where(goqu.C("aas_descriptor_id").Eq(aasDescriptorID)).
+		Prepared(true).
+		ToSQL()
 	if err != nil {
+		return 0, err
+	}
+	var nextPos int
+	if err = tx.QueryRow(query, args...).Scan(&nextPos); err != nil {
 		return 0, err
 	}
 	return nextPos, nil
