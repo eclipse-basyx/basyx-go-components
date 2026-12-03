@@ -72,12 +72,12 @@ func lockSchema(ctx context.Context, db *sql.DB) (*sql.Conn, func(), error) {
 func unlockSchema(ctx context.Context, conn *sql.Conn) {
 	released, err := releaseSchemaAdvisoryLock(ctx, conn)
 	if err != nil {
-		slog.Error("BASYXCFG-UNLOCK-EXECUTE: schema advisory lock release failed; discarding connection", "error", err)
+		slog.Error("schema advisory lock release failed; discarding connection", "error.code", "BASYXCFG-UNLOCK-EXECUTE", "error", err)
 		discardConnection(conn)
 		return
 	}
 	if !released {
-		slog.Warn("BASYXCFG-UNLOCK-NOTHELD: schema advisory lock was not held by the releasing session")
+		slog.Warn("schema advisory lock was not held by the releasing session", "error.code", "BASYXCFG-UNLOCK-NOTHELD")
 	}
 	_ = conn.Close()
 }
