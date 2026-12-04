@@ -40,7 +40,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var fileMoveEntryPoints = []string{"submodel-put", "element-put"}
+var fileMoveEntryPoints = []string{"submodel-put", "submodel-patch", "element-put", "element-patch"}
 
 type managedFileSubmodel struct {
 	id       string
@@ -60,7 +60,7 @@ func TestPutMovesManagedAttachmentWithFile(t *testing.T) {
 			setChildFileValue(renamed, 0, value)
 
 			for attempt := 0; attempt < 2; attempt++ {
-				putFileContainer(t, submodel, entryPoint, renamed)
+				writeFileContainer(t, submodel, entryPoint, renamed)
 
 				requireElementStatus(t, submodel, "Folder.Doc", http.StatusNotFound)
 				require.Equal(t, value, getFileElementValue(t, elementEndpoint(submodel, "Folder.Doc2")))
@@ -123,7 +123,7 @@ func TestPutFileListShiftKeepsRetainedAttachments(t *testing.T) {
 				for position, original := range testCase.retained {
 					setChildFileValue(shifted, position, values[original])
 				}
-				putFileContainer(t, submodel, entryPoint, shifted)
+				writeFileContainer(t, submodel, entryPoint, shifted)
 
 				for position, original := range testCase.retained {
 					require.Equal(t, values[original], getFileElementValue(t, elementEndpoint(submodel, listItemPath("Files", position))))
@@ -208,21 +208,22 @@ func TestPutSubmodelFileValueReplacesAttachment(t *testing.T) {
 }
 
 // TestPutCopyingReleasedManagedValueKeepsSingleOwner moves one managed value
-// to two new Files. Only the first path by idShortPath receives the
-// attachment; the other File loses the value instead of sharing the locator.
+// to two new Files. Only the first idShortPath in byte order receives the
+// attachment, whatever the database collation; the other File loses the value
+// instead of sharing the locator.
 func TestPutCopyingReleasedManagedValueKeepsSingleOwner(t *testing.T) {
 	submodel := newManagedFileSubmodel(t, "fan-out", attachmentFolder("Folder", "Doc"))
 	content := uniqueAttachmentContent("fan-out")
 	value := uploadManagedAttachment(t, submodel, "Folder.Doc", "doc.txt", content)
 
-	folder := attachmentFolder("Folder", "First", "Second")
+	folder := attachmentFolder("Folder", "aDoc", "BDoc")
 	setChildFileValue(folder, 0, value)
 	setChildFileValue(folder, 1, value)
 	putSubmodelElements(t, submodel, folder)
 
-	require.Equal(t, value, getFileElementValue(t, elementEndpoint(submodel, "Folder.First")))
-	requireAttachmentContent(t, submodel, "Folder.First", content)
-	require.Nil(t, getElementJSON(t, submodel, "Folder.Second")["value"])
+	require.Equal(t, value, getFileElementValue(t, elementEndpoint(submodel, "Folder.BDoc")))
+	requireAttachmentContent(t, submodel, "Folder.BDoc", content)
+	require.Nil(t, getElementJSON(t, submodel, "Folder.aDoc")["value"])
 	require.Equal(t, int64(1), managedReferenceCount(t, submodel))
 }
 
@@ -243,6 +244,71 @@ func TestPutKeepsManagedValueOwnedBySurvivingFile(t *testing.T) {
 	requireAttachmentContent(t, submodel, "Folder.Doc", content)
 	require.Nil(t, getElementJSON(t, submodel, "Folder.Copy")["value"])
 	require.Equal(t, int64(1), managedReferenceCount(t, submodel))
+}
+
+// TestPutDoesNotTakeManagedValueOfOtherSubmodel sends the managed value of one
+// Submodel in a PUT of another Submodel. The attachment stays with its owner.
+func TestPutDoesNotTakeManagedValueOfOtherSubmodel(t *testing.T) {
+	owner := newManagedFileSubmodel(t, "other-submodel-owner", attachmentFolder("Folder", "Doc"))
+	content := uniqueAttachmentContent("other submodel")
+	value := uploadManagedAttachment(t, owner, "Folder.Doc", "doc.txt", content)
+	target := newManagedFileSubmodel(t, "other-submodel-target", attachmentFolder("Folder", "Doc"))
+
+	folder := attachmentFolder("Folder", "Doc")
+	setChildFileValue(folder, 0, value)
+	putSubmodelElements(t, target, folder)
+
+	requireAttachmentContent(t, owner, "Folder.Doc", content)
+	require.Equal(t, int64(1), managedReferenceCount(t, owner))
+	require.Equal(t, int64(0), managedReferenceCount(t, target))
+	_, _, status, err := downloadFileAttachment(elementEndpoint(target, "Folder.Doc") + "/attachment")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNotFound, status)
+}
+
+// TestPutElementDoesNotTakeManagedValueOutsideSubtree sends, in a PUT of one
+// collection, the managed value of a File in another collection. That File
+// keeps its attachment and the sent value is dropped.
+func TestPutElementDoesNotTakeManagedValueOutsideSubtree(t *testing.T) {
+	submodel := newManagedFileSubmodel(t, "outside-subtree", attachmentFolder("Owner", "Doc"), attachmentFolder("Target", "Doc"))
+	content := uniqueAttachmentContent("outside subtree")
+	value := uploadManagedAttachment(t, submodel, "Owner.Doc", "doc.txt", content)
+
+	target := attachmentFolder("Target", "Doc")
+	setChildFileValue(target, 0, value)
+	writeFileContainer(t, submodel, "element-put", target)
+
+	require.Equal(t, value, getFileElementValue(t, elementEndpoint(submodel, "Owner.Doc")))
+	requireAttachmentContent(t, submodel, "Owner.Doc", content)
+	require.Nil(t, getElementJSON(t, submodel, "Target.Doc")["value"])
+	require.Equal(t, int64(1), managedReferenceCount(t, submodel))
+}
+
+// TestPutFileKeepingCopiedValueDoesNotReceiveAttachment covers a File that
+// stores the managed value of another File without owning it, as a PUT of the
+// File itself allows. The attachment follows Files whose value changes only,
+// so removing the owner releases it in every sibling order, and the copy keeps
+// its value.
+func TestPutFileKeepingCopiedValueDoesNotReceiveAttachment(t *testing.T) {
+	for _, siblings := range [][]string{{"Owner", "Copy"}, {"Copy", "Owner"}} {
+		t.Run(siblings[0]+"-first", func(t *testing.T) {
+			baseline := binaryContentRowCount(t)
+			submodel := newManagedFileSubmodel(t, "copied-value-"+siblings[0], attachmentFolder("Folder", siblings...))
+			value := uploadManagedAttachment(t, submodel, "Folder.Owner", "doc.txt", uniqueAttachmentContent("copied value"))
+			copied := map[string]any{"idShort": "Copy", "modelType": "File", "contentType": "text/plain", "value": value}
+			status, body, err := requestJSON(http.MethodPut, elementEndpoint(submodel, "Folder.Copy"), copied)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusNoContent, status, "response=%s", string(body))
+
+			folder := attachmentFolder("Folder", "Copy")
+			setChildFileValue(folder, 0, value)
+			putSubmodelElements(t, submodel, folder)
+
+			require.Equal(t, value, getFileElementValue(t, elementEndpoint(submodel, "Folder.Copy")))
+			require.Equal(t, int64(0), managedReferenceCount(t, submodel))
+			require.Equal(t, baseline, binaryContentRowCount(t))
+		})
+	}
 }
 
 func newManagedFileSubmodel(t *testing.T, name string, elements ...any) managedFileSubmodel {
@@ -311,15 +377,19 @@ func uploadManagedAttachment(t *testing.T, submodel managedFileSubmodel, idShort
 	return value
 }
 
-func putFileContainer(t *testing.T, submodel managedFileSubmodel, entryPoint string, container map[string]any) {
+func writeFileContainer(t *testing.T, submodel managedFileSubmodel, entryPoint string, container map[string]any) {
 	t.Helper()
-	if entryPoint == "element-put" {
-		status, body, err := requestJSON(http.MethodPut, elementEndpoint(submodel, container["idShort"].(string)), container)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusNoContent, status, "response=%s", string(body))
-		return
+	endpoint, body := submodel.endpoint, any(submodelWithElements(submodel.id, container))
+	if entryPoint == "element-put" || entryPoint == "element-patch" {
+		endpoint, body = elementEndpoint(submodel, container["idShort"].(string)), container
 	}
-	putSubmodelElements(t, submodel, container)
+	method := http.MethodPut
+	if entryPoint == "submodel-patch" || entryPoint == "element-patch" {
+		method = http.MethodPatch
+	}
+	status, responseBody, err := requestJSON(method, endpoint, body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNoContent, status, "response=%s", string(responseBody))
 }
 
 func putSubmodelElements(t *testing.T, submodel managedFileSubmodel, elements ...any) {

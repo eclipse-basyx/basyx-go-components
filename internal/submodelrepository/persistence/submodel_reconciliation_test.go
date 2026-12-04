@@ -85,11 +85,28 @@ func TestReconciliationManagedFileTransferRunsAfterReferenceDelete(t *testing.T)
 	require.Len(t, transferInsert, 2)
 	require.Contains(t, transferInsert[1], `(SELECT COUNT(*) FROM "deleted_file_references")`)
 	require.NotContains(t, transferInsert[1], "ON CONFLICT")
+	require.NotContains(t, transferInsert[1], "JOIN")
 	require.NotContains(t, query, "gen_random_uuid")
+}
+
+// The CTEs read from jsonb_to_recordset are estimated at one or two rows, so a
+// join between them is planned as a nested loop that grows quadratically with
+// the number of Files. The managed file CTEs use hashed IN subplans and a
+// one-row jsonb map instead, and claims find the owner through the unique
+// path token instead of searching file values of all Submodels.
+func TestReconciliationManagedFileCTEsAvoidJoinsBetweenCTEs(t *testing.T) {
+	query, _, err := newReconciliationQueryBuilder().build([]byte(`{}`), "sm")
+	require.NoError(t, err)
+
+	claims := regexp.MustCompile(`managed_file_claims AS \((.*?)\), managed_file_moves AS`).FindStringSubmatch(query)
+	require.Len(t, claims, 2)
+	require.Contains(t, claims[1], `INNER JOIN "file_binary_reference" AS "reference" ON ("reference"."path_token" = split_part("request"."value", '/', 4))`)
+	require.NotRegexp(t, `JOIN "(managed_file|owned)_`, claims[1])
 
 	fileUpsert := regexp.MustCompile(`upserted_file_element AS \((.*?)\), upserted_range_element AS`).FindStringSubmatch(query)
 	require.Len(t, fileUpsert, 2)
-	require.Contains(t, fileUpsert[1], `LEFT JOIN "managed_file_transfers" AS "transfer"`)
+	require.NotContains(t, fileUpsert[1], "managed_file_transfers")
+	require.Equal(t, 1, strings.Count(fileUpsert[1], "JOIN"))
 	require.Contains(t, fileUpsert[1], `LEFT JOIN "file_element" AS "existing"`)
 }
 
