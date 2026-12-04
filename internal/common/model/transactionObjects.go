@@ -265,8 +265,8 @@ type BasicEventElementValueRow struct {
 	MaxInterval string `json:"max_interval"`
 	// Observed contains reference data to the observed element as JSON data
 	Observed json.RawMessage `json:"observed"`
-	// Observed contains reference data to the observed element as JSON data
-	MessageBroker sql.NullString `json:"message_broker"`
+	// MessageBroker contains reference data to the message broker as JSON data
+	MessageBroker json.RawMessage `json:"message_broker"`
 }
 
 // SubmodelElementListRow represents a data row for a SubmodelElementList entity in the database.

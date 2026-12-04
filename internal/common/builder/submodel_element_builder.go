@@ -392,9 +392,8 @@ func buildBasicEventElement(smeRow model.SubmodelElementRow, refBuilderMap map[i
 	}
 
 	var messageBrokerRefs types.IReference
-	if valueRow.MessageBroker.Valid {
-		messageBrokerRaw := json.RawMessage(valueRow.MessageBroker.String)
-		messageBrokerRefs, err = getSingleReference(&messageBrokerRaw, nil, refBuilderMap, refMutex)
+	if len(valueRow.MessageBroker) > 0 && string(valueRow.MessageBroker) != "null" {
+		messageBrokerRefs, err = getSingleReference(&valueRow.MessageBroker, nil, refBuilderMap, refMutex)
 		if err != nil {
 			return nil, err
 		}

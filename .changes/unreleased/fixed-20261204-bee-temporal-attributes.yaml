@@ -1,0 +1,7 @@
+kind: fixed
+body: 'BasicEventElement `lastUpdate`, `minInterval`, and `maxInterval` are now returned exactly as submitted. Before, intervals came back in PostgreSQL format such as `00:00:01.5` instead of `xs:duration`, negative durations were rejected, and `lastUpdate` came back in the database session time zone, which AAS Part 1 does not allow, and lost precision below microseconds. Schema v1.2.5 converts the three columns to text. Existing intervals are rewritten as `xs:duration` in normalized form, for example `PT90M` as `PT1H30M`, and existing timestamps in UTC with a "+00:00" offset. Mixed-sign or infinite legacy intervals stop the upgrade with the row ID and column so the value can be corrected before retrying. The patch rewrites the `basic_event_element` table under an exclusive lock. Stop all BaSyx services sharing the database, take a restorable backup, and run the Configuration Service before starting the upgraded services.'
+time: 2026-12-04T12:00:01.000000+01:00
+custom:
+    Impact: High
+    PullRequest: 966
+    SecurityImpact: 'None.'
