@@ -828,7 +828,7 @@ func reconciliationTypeSpecs() []reconciliationTypeSpec {
 		{table: "submodel_element_list", columns: []reconciliationTypeColumn{{"order_relevant", boolean("order_relevant")}, {"semantic_id_list_element", jsonValue("semantic_id_list_element")}, {"type_value_list_element", integer("type_value_list_element")}, {"value_type_list_element", integer("value_type_list_element")}}},
 		{table: "entity_element", columns: []reconciliationTypeColumn{{"entity_type", integer("entity_type")}, {"global_asset_id", text("global_asset_id")}, {"specific_asset_ids", jsonValue("specific_asset_ids")}}},
 		{table: "operation_element", columns: []reconciliationTypeColumn{{"input_variables", jsonValue("input_variables")}, {"output_variables", jsonValue("output_variables")}, {"inoutput_variables", jsonValue("inoutput_variables")}}},
-		{table: "basic_event_element", columns: []reconciliationTypeColumn{{"observed", jsonValue("observed")}, {"direction", integer("direction")}, {"state", integer("state")}, {"message_topic", text("message_topic")}, {"message_broker", jsonValue("message_broker")}, {"last_update", typed("last_update", "timestamptz")}, {"min_interval", typed("min_interval", "interval")}, {"max_interval", typed("max_interval", "interval")}}},
+		{table: "basic_event_element", columns: []reconciliationTypeColumn{{"observed", jsonValue("observed")}, {"direction", integer("direction")}, {"state", integer("state")}, {"message_topic", text("message_topic")}, {"message_broker", jsonValue("message_broker")}, {"last_update", text("last_update")}, {"min_interval", text("min_interval")}, {"max_interval", text("max_interval")}}},
 	}
 }
 

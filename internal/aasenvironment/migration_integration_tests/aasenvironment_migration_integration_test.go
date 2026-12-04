@@ -142,6 +142,7 @@ func TestMigrationFromReleaseCandidate5PreservesEnvironmentData(t *testing.T) {
 	}
 	postGeneratedSubmodel(t, longIdentifier)
 	seedLegacyTemporalMigrationFixture(t)
+	seedLegacyBasicEventElementMigrationFixture(t)
 	assertCollectionsContainFixtures(t, fixtures)
 
 	endpoints := binaryMigrationEndpoints()
@@ -168,6 +169,7 @@ func TestMigrationFromReleaseCandidate5PreservesEnvironmentData(t *testing.T) {
 	assertCollectionsContainFixtures(t, fixtures)
 	assertSchemaVersion(t, common.CURRENT_DATABASE_VERSION)
 	assertTemporalMigration(t)
+	assertBasicEventElementMigration(t)
 	require.True(t, databaseIndexExists(t, "ix_submodel_semantic_id_refpayload_refid"))
 	require.True(t, databaseIndexExists(t, "ix_specasset_supp_sem_refpayload_refid"))
 	require.True(t, databaseIndexExists(t, "ix_smdesc_supp_sem_refpayload_refid"))

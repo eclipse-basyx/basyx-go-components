@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,4 +142,71 @@ func requireStoredBasicEventElementState(t *testing.T, elementEndpoint string, d
 	require.NoError(t, json.Unmarshal(body, &stored))
 	require.Equal(t, direction, stored.Direction)
 	require.Equal(t, state, stored.State)
+}
+
+func TestBasicEventElementOptionalAttributesRoundTrip(t *testing.T) {
+	for name, baseURL := range map[string]func(*testing.T) string{
+		"default": func(*testing.T) string { return submodelRepositoryBaseURL },
+		"strict":  requireStrictRepository,
+	} {
+		t.Run(name, func(t *testing.T) {
+			submodelID, elementEndpoint := createBasicEventElementSubmodel(t, baseURL(t))
+			submodelEndpoint := strings.TrimSuffix(elementEndpoint, "/submodel-elements/Ev")
+			versions := []map[string]any{
+				basicEventElementOptionalAttributes(submodelID, "urn:example:broker", "2024-01-01T10:00:00.123456789Z", "PT90M", "P1Y2M3DT4H5M6.789S"),
+				basicEventElementOptionalAttributes(submodelID, "urn:example:broker2", "2025-06-30T23:59:59-00:00", "-PT0.5S", "P2D"),
+				basicEventElementBody(submodelID, "output", "off"),
+			}
+			for _, element := range versions {
+				status, body, err := requestJSON(http.MethodPut, elementEndpoint, element)
+				require.NoError(t, err)
+				require.Equal(t, http.StatusNoContent, status, "put response: %s", body)
+				requireBasicEventElementAttributes(t, getJSONObject(t, elementEndpoint), element)
+				requireBasicEventElementAttributes(t, getJSONObject(t, elementEndpoint+"/$metadata"), element)
+				requireBasicEventElementAttributes(t, submodelElementByIDShort(t, getJSONObject(t, submodelEndpoint), "Ev"), element)
+			}
+		})
+	}
+}
+
+func basicEventElementOptionalAttributes(submodelID string, broker string, lastUpdate string, minInterval string, maxInterval string) map[string]any {
+	element := basicEventElementBody(submodelID, "output", "on")
+	element["messageBroker"] = map[string]any{
+		"type": "ModelReference",
+		"keys": []any{map[string]any{"type": "Submodel", "value": broker}},
+	}
+	element["lastUpdate"] = lastUpdate
+	element["minInterval"] = minInterval
+	element["maxInterval"] = maxInterval
+	return element
+}
+
+func getJSONObject(t *testing.T, endpoint string) map[string]any {
+	t.Helper()
+	status, body, err := requestJSON(http.MethodGet, endpoint, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, "get %s response: %s", endpoint, body)
+	var object map[string]any
+	require.NoError(t, json.Unmarshal(body, &object))
+	return object
+}
+
+func submodelElementByIDShort(t *testing.T, submodel map[string]any, idShort string) map[string]any {
+	t.Helper()
+	elements, ok := submodel["submodelElements"].([]any)
+	require.True(t, ok)
+	for _, element := range elements {
+		if object, isObject := element.(map[string]any); isObject && object["idShort"] == idShort {
+			return object
+		}
+	}
+	require.Failf(t, "submodel element not found", "idShort %s", idShort)
+	return nil
+}
+
+func requireBasicEventElementAttributes(t *testing.T, stored map[string]any, expected map[string]any) {
+	t.Helper()
+	for _, field := range []string{"messageBroker", "lastUpdate", "minInterval", "maxInterval", "messageTopic", "direction", "state"} {
+		require.Equal(t, expected[field], stored[field], field)
+	}
 }
