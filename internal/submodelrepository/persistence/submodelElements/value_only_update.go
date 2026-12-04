@@ -57,7 +57,31 @@ func ApplyValueOnlyUpdates(ctx context.Context, tx *sql.Tx, db *sql.DB, updates 
 			return err
 		}
 	}
-	return nil
+	fileValues, err := valueOnlyFileValues(updates)
+	if err != nil {
+		return err
+	}
+	_, err = clearForeignManagedFileValues(queryWithContext(ctx, tx), fileValues)
+	return err
+}
+
+// valueOnlyFileValues collects the File paths of one request, so the ownership rule runs once
+// after all its updates and does not depend on their order.
+func valueOnlyFileValues(updates []gen.ValueOnlyUpdate) (map[int64]string, error) {
+	values := make(map[int64]string)
+	for _, update := range updates {
+		if update.ModelType != types.ModelTypeFile {
+			continue
+		}
+		patch, err := valueOnlyPatchAs[gen.FileValuePatch](update)
+		if err != nil {
+			return nil, err
+		}
+		if patch.Value != nil {
+			values[update.ElementID] = *patch.Value
+		}
+	}
+	return values, nil
 }
 
 func valueOnlyUpdaterFor(modelType types.ModelType, db *sql.DB, cache map[types.ModelType]ValueOnlyUpdater) (ValueOnlyUpdater, error) {

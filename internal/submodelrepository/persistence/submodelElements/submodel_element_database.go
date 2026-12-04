@@ -382,6 +382,17 @@ func InsertSubmodelElementsForSubmodelDatabaseIDContext(requestCtx context.Conte
 	})
 }
 
+func executeInsertBatch(executeBatch func(*sql.Tx, []common.PostgreSQLBatchStatement) error, tx *sql.Tx, batch *common.PostgreSQLBatch) error {
+	batchErr := executeBatch(tx, batch.Statements())
+	if batchErr == nil {
+		return nil
+	}
+	if mappedErr := mapConflictInsertError(batchErr); mappedErr != nil {
+		return mappedErr
+	}
+	return fmt.Errorf("%s %w", common.NewInternalServerError("SMREPO-INSSME-EXECBATCH"), batchErr)
+}
+
 func insertSubmodelElements(requestCtx *context.Context, executeBatch func(*sql.Tx, []common.PostgreSQLBatchStatement) error, db *sql.DB, elements []types.ISubmodelElement, tx *sql.Tx, ctx *BatchInsertContext, batch *common.PostgreSQLBatch, resolveSubmodelDatabaseID func(*sql.Tx) (int, error)) ([]int, error) {
 	// Handle empty elements slice
 	if len(elements) == 0 {
@@ -461,15 +472,10 @@ func insertSubmodelElements(requestCtx *context.Context, executeBatch func(*sql.
 		return nil, err
 	}
 
-	if batchErr := executeBatch(localTx, batch.Statements()); batchErr != nil {
-		if mappedErr := mapConflictInsertError(batchErr); mappedErr != nil {
-			err = mappedErr
-		} else {
-			err = fmt.Errorf("%s %w", common.NewInternalServerError("SMREPO-INSSME-EXECBATCH"), batchErr)
-		}
+	if err = executeInsertBatch(executeBatch, localTx, batch); err != nil {
 		return nil, err
 	}
-	if err = clearForeignManagedFileValues(localTx, insertedFileValues(nodes)); err != nil {
+	if err = clearInsertedForeignManagedFileValues(requestCtx, localTx, ctx, nodes); err != nil {
 		return nil, err
 	}
 

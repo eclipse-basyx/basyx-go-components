@@ -96,7 +96,8 @@ func (s *SubmodelDatabase) addTopLevelSubmodelElementInTransaction(ctx context.C
 		[]types.ISubmodelElement{submodelElement},
 		tx,
 		&submodelelements.BatchInsertContext{
-			StartPosition: startPosition,
+			StartPosition:                 startPosition,
+			ClearForeignManagedFileValues: true,
 		},
 		nil,
 	)
@@ -360,13 +361,14 @@ func (s *SubmodelDatabase) addSubmodelElementWithPathInTransaction(ctx context.C
 		[]types.ISubmodelElement{submodelElement},
 		tx,
 		&submodelelements.BatchInsertContext{
-			ParentID:      parent.elementID,
-			ParentPath:    parentPath,
-			RootSmeID:     parent.rootSmeID,
-			FirstNodeID:   parent.firstNodeID,
-			IsFromList:    isFromList,
-			StartPosition: parent.nextPosition,
-			StartDepth:    parent.childDepth,
+			ParentID:                      parent.elementID,
+			ParentPath:                    parentPath,
+			RootSmeID:                     parent.rootSmeID,
+			FirstNodeID:                   parent.firstNodeID,
+			IsFromList:                    isFromList,
+			StartPosition:                 parent.nextPosition,
+			StartDepth:                    parent.childDepth,
+			ClearForeignManagedFileValues: true,
 		},
 		nil,
 	)

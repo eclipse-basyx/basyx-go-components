@@ -1,6 +1,13 @@
 kind: fixed
-body: 'A PUT, PATCH, `$value` PATCH or POST of a single File SME that sends the `/aasx/files/...` value of another File SME in the same Submodel now stores that File SME without a value. Before, the value was stored although the File SME had no attachment, and it kept pointing at the other File SME''s content after that content was removed.'
-time: 2026-12-04T22:30:00.000000+01:00
+body: >-
+  A File written by a PUT or PATCH of the File itself, an element or Submodel
+  $value PATCH, or a POST of a new element is now stored without a value when
+  it sends the /aasx/files/ value of another File in the same Submodel, and the
+  POST response omits that value. Previously the value was stored although the
+  File had no attachment, and it kept pointing at the other File's content after
+  that content was removed. Files that already hold such a value keep it until
+  their value changes.
+time: 2026-12-04T22:30:00+01:00
 custom:
     Impact: Low
     PullRequest: 967

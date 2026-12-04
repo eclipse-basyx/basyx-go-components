@@ -27,110 +27,117 @@
 package main
 
 import (
-	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-var ownedFileContent = []byte("owned-file-content")
+type ownedFileWrite struct {
+	name   string
+	target string
+	write  func(t *testing.T, submodel managedFileSubmodel, value string) (int, []byte)
+}
 
 // TestFileCannotTakeManagedValueOfAnotherFile covers write paths outside the
 // Submodel reconciliation: a File that sends another File's managed value is
 // stored without a value, and the owner keeps its attachment.
 func TestFileCannotTakeManagedValueOfAnotherFile(t *testing.T) {
-	cases := []struct {
-		name   string
-		target string
-		write  func(t *testing.T, endpoint string, managedValue string) (int, []byte)
-	}{
-		{"PutLeaf", "Qq", func(t *testing.T, endpoint string, managedValue string) (int, []byte) {
-			return mustRequestJSON(t, http.MethodPut, endpoint+"/submodel-elements/Qq", textFileElement("Qq", managedValue))
+	writes := []ownedFileWrite{
+		{"PutLeaf", "Qq", func(t *testing.T, submodel managedFileSubmodel, value string) (int, []byte) {
+			return mustRequestJSON(t, http.MethodPut, elementEndpoint(submodel, "Qq"), textFileElement("Qq", value))
 		}},
-		{"PatchLeaf", "Qq", func(t *testing.T, endpoint string, managedValue string) (int, []byte) {
-			return mustRequestJSON(t, http.MethodPatch, endpoint+"/submodel-elements/Qq", textFileElement("Qq", managedValue))
+		{"PatchLeaf", "Qq", func(t *testing.T, submodel managedFileSubmodel, value string) (int, []byte) {
+			return mustRequestJSON(t, http.MethodPatch, elementEndpoint(submodel, "Qq"), textFileElement("Qq", value))
 		}},
-		{"PatchElementValueOnly", "Qq", func(t *testing.T, endpoint string, managedValue string) (int, []byte) {
-			return mustRequestJSON(t, http.MethodPatch, endpoint+"/submodel-elements/Qq/$value", textFileValue(managedValue))
+		{"PutListItem", "List[0]", func(t *testing.T, submodel managedFileSubmodel, value string) (int, []byte) {
+			return mustRequestJSON(t, http.MethodPut, elementEndpoint(submodel, "List[0]"), textFileElement("", value))
 		}},
-		{"PatchSubmodelValueOnly", "Qq", func(t *testing.T, endpoint string, managedValue string) (int, []byte) {
-			return mustRequestJSON(t, http.MethodPatch, endpoint+"/$value", map[string]any{"Qq": textFileValue(managedValue)})
+		{"PatchElementValueOnly", "Qq", func(t *testing.T, submodel managedFileSubmodel, value string) (int, []byte) {
+			return mustRequestJSON(t, http.MethodPatch, elementEndpoint(submodel, "Qq")+"/$value", textFileValue(value))
 		}},
-		{"PostTopLevel", "Rr", func(t *testing.T, endpoint string, managedValue string) (int, []byte) {
-			return mustRequestJSON(t, http.MethodPost, endpoint+"/submodel-elements", textFileElement("Rr", managedValue))
+		{"PatchSubmodelValueOnly", "Qq", func(t *testing.T, submodel managedFileSubmodel, value string) (int, []byte) {
+			return mustRequestJSON(t, http.MethodPatch, submodel.endpoint+"/$value", map[string]any{"Qq": textFileValue(value)})
 		}},
-		{"PostByPath", "Coll.Rr", func(t *testing.T, endpoint string, managedValue string) (int, []byte) {
-			return mustRequestJSON(t, http.MethodPost, endpoint+"/submodel-elements/Coll", textFileElement("Rr", managedValue))
+		{"PostTopLevel", "Rr", func(t *testing.T, submodel managedFileSubmodel, value string) (int, []byte) {
+			return mustRequestJSON(t, http.MethodPost, submodel.endpoint+"/submodel-elements", textFileElement("Rr", value))
+		}},
+		{"PostByPath", "Coll.Rr", func(t *testing.T, submodel managedFileSubmodel, value string) (int, []byte) {
+			return mustRequestJSON(t, http.MethodPost, elementEndpoint(submodel, "Coll"), textFileElement("Rr", value))
+		}},
+		{"PostIntoList", "List[1]", func(t *testing.T, submodel managedFileSubmodel, value string) (int, []byte) {
+			return mustRequestJSON(t, http.MethodPost, elementEndpoint(submodel, "List"), textFileElement("", value))
 		}},
 	}
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			endpoint, managedValue := createSubmodelWithOwnedFile(t)
-			status, body := testCase.write(t, endpoint, managedValue)
+	for _, write := range writes {
+		t.Run(write.name, func(t *testing.T) {
+			submodel, value, content := newSubmodelWithOwnedFile(t, "foreign-"+write.name)
+			status, body := write.write(t, submodel, value)
 			require.Contains(t, []int{http.StatusNoContent, http.StatusCreated}, status, "response=%s", string(body))
+			if status == http.StatusCreated {
+				requireResponseWithoutValue(t, body)
+			}
 
-			require.Empty(t, optionalFileElementValue(t, endpoint+"/submodel-elements/"+testCase.target))
-			status, body = mustRequestJSON(t, http.MethodGet, endpoint+"/submodel-elements/"+testCase.target+"/attachment", nil)
+			require.Nil(t, getElementJSON(t, submodel, write.target)["value"])
+			status, body = mustRequestJSON(t, http.MethodGet, elementEndpoint(submodel, write.target)+"/attachment", nil)
 			require.Equal(t, http.StatusNotFound, status, "response=%s", string(body))
-			assertOwnedFileIntact(t, endpoint, managedValue)
+			requireOwnedFileIntact(t, submodel, value, content)
 		})
 	}
 }
 
-func TestFileKeepsItsOwnManagedValueOnLeafWrites(t *testing.T) {
-	endpoint, managedValue := createSubmodelWithOwnedFile(t)
+func TestFileKeepsManagedValueOfFileInOtherSubmodel(t *testing.T) {
+	owner, value, content := newSubmodelWithOwnedFile(t, "other-owner")
+	other := newManagedFileSubmodel(t, "other-writer", attachmentFolder("Coll"), textFileElement("Qq", ""))
 
-	status, body := mustRequestJSON(t, http.MethodPut, endpoint+"/submodel-elements/Pp", textFileElement("Pp", managedValue))
+	status, body := mustRequestJSON(t, http.MethodPut, elementEndpoint(other, "Qq"), textFileElement("Qq", value))
 	require.Equal(t, http.StatusNoContent, status, "response=%s", string(body))
-	assertOwnedFileIntact(t, endpoint, managedValue)
-
-	status, body = mustRequestJSON(t, http.MethodPatch, endpoint+"/submodel-elements/Pp/$value", textFileValue(managedValue))
-	require.Equal(t, http.StatusNoContent, status, "response=%s", string(body))
-	assertOwnedFileIntact(t, endpoint, managedValue)
-}
-
-func createSubmodelWithOwnedFile(t *testing.T) (string, string) {
-	t.Helper()
-	submodelID := fmt.Sprintf("urn:basyx:integration:file-owner-%d", time.Now().UnixNano())
-	endpoint := submodelRepositoryBaseURL + "/submodels/" + base64.RawURLEncoding.EncodeToString([]byte(submodelID))
-	payload := fileReplacementSubmodelPayload(submodelID, []string{"Pp", "Qq"})
-	payload["submodelElements"] = append(payload["submodelElements"].([]any), map[string]any{
-		"idShort": "Coll", "modelType": "SubmodelElementCollection", "value": []any{},
-	})
-	status, body := mustRequestJSON(t, http.MethodPost, submodelRepositoryBaseURL+"/submodels", payload)
+	status, body = mustRequestJSON(t, http.MethodPost, elementEndpoint(other, "Coll"), textFileElement("Rr", value))
 	require.Equal(t, http.StatusCreated, status, "response=%s", string(body))
-	t.Cleanup(func() { _, _, _ = requestJSON(http.MethodDelete, endpoint, nil) })
 
-	filePath := createTemporaryBinaryTestFile(t, "owned.txt", ownedFileContent)
-	status, err := uploadFileAttachment(endpoint+"/submodel-elements/Pp/attachment", filePath, "owned.txt")
-	require.NoError(t, err)
-	require.Equal(t, http.StatusNoContent, status)
-	managedValue := getFileElementValue(t, endpoint+"/submodel-elements/Pp")
-	require.Regexp(t, `^/aasx/files/[^/]+/owned\.txt$`, managedValue)
-	return endpoint, managedValue
+	require.Equal(t, value, getFileElementValue(t, elementEndpoint(other, "Qq")))
+	require.Equal(t, value, getFileElementValue(t, elementEndpoint(other, "Coll.Rr")))
+	requireOwnedFileIntact(t, owner, value, content)
 }
 
-func assertOwnedFileIntact(t *testing.T, endpoint string, managedValue string) {
-	t.Helper()
-	require.Equal(t, managedValue, getFileElementValue(t, endpoint+"/submodel-elements/Pp"))
-	content, _, status, err := downloadFileAttachment(endpoint + "/submodel-elements/Pp/attachment")
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, status)
-	require.Equal(t, ownedFileContent, content)
+func TestFileKeepsItsOwnManagedValue(t *testing.T) {
+	submodel, value, content := newSubmodelWithOwnedFile(t, "own-value")
+
+	status, body := mustRequestJSON(t, http.MethodPut, elementEndpoint(submodel, "Pp"), textFileElement("Pp", value))
+	require.Equal(t, http.StatusNoContent, status, "response=%s", string(body))
+	requireOwnedFileIntact(t, submodel, value, content)
+
+	status, body = mustRequestJSON(t, http.MethodPatch, submodel.endpoint+"/$value", map[string]any{
+		"Pp": textFileValue(value),
+		"Qq": textFileValue(value),
+	})
+	require.Equal(t, http.StatusNoContent, status, "response=%s", string(body))
+	require.Nil(t, getElementJSON(t, submodel, "Qq")["value"])
+	requireOwnedFileIntact(t, submodel, value, content)
 }
 
-func optionalFileElementValue(t *testing.T, endpoint string) string {
+func newSubmodelWithOwnedFile(t *testing.T, name string) (managedFileSubmodel, string, []byte) {
 	t.Helper()
-	status, body := mustRequestJSON(t, http.MethodGet, endpoint, nil)
-	require.Equal(t, http.StatusOK, status, "response=%s", string(body))
+	submodel := newManagedFileSubmodel(t, name,
+		textFileElement("Pp", ""), textFileElement("Qq", ""), attachmentFolder("Coll"), fileList("List", 1))
+	content := uniqueAttachmentContent("owned " + name)
+	value := uploadManagedAttachment(t, submodel, "Pp", "owned.txt", content)
+	return submodel, value, content
+}
+
+func requireOwnedFileIntact(t *testing.T, submodel managedFileSubmodel, value string, content []byte) {
+	t.Helper()
+	require.Equal(t, value, getFileElementValue(t, elementEndpoint(submodel, "Pp")))
+	requireAttachmentContent(t, submodel, "Pp", content)
+	require.Equal(t, int64(1), managedReferenceCount(t, submodel))
+}
+
+func requireResponseWithoutValue(t *testing.T, body []byte) {
+	t.Helper()
 	var element map[string]any
-	require.NoError(t, json.Unmarshal(body, &element))
-	value, _ := element["value"].(string)
-	return value
+	require.NoError(t, json.Unmarshal(body, &element), "response=%s", string(body))
+	require.Nil(t, element["value"], "response=%s", string(body))
 }
 
 func mustRequestJSON(t *testing.T, method string, endpoint string, payload any) (int, []byte) {
@@ -140,8 +147,16 @@ func mustRequestJSON(t *testing.T, method string, endpoint string, payload any) 
 	return status, body
 }
 
+// textFileElement builds a text File; an empty idShort or value is left out.
 func textFileElement(idShort string, value string) map[string]any {
-	return map[string]any{"idShort": idShort, "modelType": "File", "contentType": "text/plain", "value": value}
+	element := map[string]any{"modelType": "File", "contentType": "text/plain"}
+	if idShort != "" {
+		element["idShort"] = idShort
+	}
+	if value != "" {
+		element["value"] = value
+	}
+	return element
 }
 
 func textFileValue(value string) map[string]any {

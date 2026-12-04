@@ -383,9 +383,6 @@ linters:
       - path: '^internal/submodelrepository/persistence/submodelElements/EntityHandler\.go$'
         linters: [gocognit]
         text: 'of func `(buildUpdateEntityRecordObject)` is high'
-      - path: '^internal/submodelrepository/persistence/submodelElements/FileHandler\.go$'
-        linters: [gocognit]
-        text: 'of func `(\(PostgreSQLFileHandler\)\.Update)` is high'
       - path: '^internal/submodelrepository/persistence/submodelElements/ListHandler\.go$'
         linters: [gocognit]
         text: 'of func `(buildUpdateListRecordObject)` is high'

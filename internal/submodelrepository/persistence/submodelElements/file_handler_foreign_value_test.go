@@ -25,39 +25,36 @@
 package submodelelements
 
 import (
+	"database/sql"
 	"testing"
 
-	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	"github.com/FriedJannik/aas-go-sdk/types"
+	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/stretchr/testify/require"
 )
 
 func TestClearForeignManagedFileValuesSkipsValuesOutsideManagedNamespace(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	mock.ExpectBegin()
-	tx, err := db.Begin()
-	require.NoError(t, err)
+	t.Parallel()
 
-	require.NoError(t, clearForeignManagedFileValues(tx, map[int64]string{1: "https://example.com/a.txt", 2: "", 3: "/aasx/files"}))
-	require.NoError(t, mock.ExpectationsWereMet())
+	failingQuery := func(string, ...any) (*sql.Rows, error) {
+		t.Fatal("no ownership statement expected without managed values")
+		return nil, nil
+	}
+	cleared, err := clearForeignManagedFileValues(failingQuery, map[int64]string{1: "https://example.com/a.txt", 2: "", 3: "/aasx/files"})
+	require.NoError(t, err)
+	require.Empty(t, cleared)
 }
 
-func TestClearForeignManagedFileValuesFindsOwnerByTokenWithinSubmodel(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	mock.ExpectBegin()
-	mock.ExpectExec(`UPDATE "file_element" SET "value"=\$1 FROM "submodel_element" AS "target_sme" `+
-		`WHERE \(\("target_sme"."id" = "file_element"."id"\) AND \("file_element"."id" IN \(\$2\)\) AND EXISTS\(\(`+
-		`SELECT 1 FROM "file_binary_reference" AS "fr" .*`+
-		`"fr"."path_token" = split_part\("file_element"."value", \$3, \$4\)\) AND \("owner"."value" = "file_element"."value"\) `+
-		`AND \("owner"."id" != "file_element"."id"\) AND \("owner_sme"."submodel_id" = "target_sme"."submodel_id"\)`).
-		WithArgs(nil, int64(7), "/", int64(4)).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	tx, err := db.Begin()
-	require.NoError(t, err)
+func TestValueOnlyFileValuesCollectsFilePathsOnly(t *testing.T) {
+	t.Parallel()
 
-	require.NoError(t, clearForeignManagedFileValues(tx, map[int64]string{7: "/aasx/files/token/a.txt", 8: "relative/a.txt"}))
-	require.NoError(t, mock.ExpectationsWereMet())
+	path := "/aasx/files/token/a.txt"
+	contentType := "text/plain"
+	values, err := valueOnlyFileValues([]gen.ValueOnlyUpdate{
+		{ElementID: 1, ModelType: types.ModelTypeFile, Value: gen.FileValuePatch{Value: &path}},
+		{ElementID: 2, ModelType: types.ModelTypeFile, Value: gen.FileValuePatch{ContentType: &contentType}},
+		{ElementID: 3, ModelType: types.ModelTypeProperty, Value: gen.PropertyValue{Value: &path, ValueType: types.DataTypeDefXSDString}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, map[int64]string{1: path}, values)
 }

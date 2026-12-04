@@ -285,20 +285,17 @@ func TestPutElementDoesNotTakeManagedValueOutsideSubtree(t *testing.T) {
 }
 
 // TestPutFileKeepingCopiedValueDoesNotReceiveAttachment covers a File that
-// stores the managed value of another File without owning it, as a PUT of the
-// File itself allows. The attachment follows Files whose value changes only,
-// so removing the owner releases it in every sibling order, and the copy keeps
-// its value.
+// stores the managed value of another File without owning it, as earlier
+// versions allowed through a PUT of the File itself. The attachment follows
+// Files whose value changes only, so removing the owner releases it in every
+// sibling order, and the copy keeps its value.
 func TestPutFileKeepingCopiedValueDoesNotReceiveAttachment(t *testing.T) {
 	for _, siblings := range [][]string{{"Owner", "Copy"}, {"Copy", "Owner"}} {
 		t.Run(siblings[0]+"-first", func(t *testing.T) {
 			baseline := binaryContentRowCount(t)
 			submodel := newManagedFileSubmodel(t, "copied-value-"+siblings[0], attachmentFolder("Folder", siblings...))
 			value := uploadManagedAttachment(t, submodel, "Folder.Owner", "doc.txt", uniqueAttachmentContent("copied value"))
-			copied := map[string]any{"idShort": "Copy", "modelType": "File", "contentType": "text/plain", "value": value}
-			status, body, err := requestJSON(http.MethodPut, elementEndpoint(submodel, "Folder.Copy"), copied)
-			require.NoError(t, err)
-			require.Equal(t, http.StatusNoContent, status, "response=%s", string(body))
+			setFileElementColumn(t, submodel.id, "Folder.Copy", "value", value)
 
 			folder := attachmentFolder("Folder", "Copy")
 			setChildFileValue(folder, 0, value)

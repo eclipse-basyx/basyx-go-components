@@ -114,74 +114,13 @@ func (p PostgreSQLFileHandler) Update(submodelID string, idShortOrPath string, s
 		return fmt.Errorf("failed to get current file element: %w", err)
 	}
 
-	newValue := ""
-	if file.Value() != nil {
-		newValue = *file.Value()
-	}
-	hasFileValueChanged := currentValue.String != newValue
-	if hasFileValueChanged {
-		if err = deleteManagedFileReference(localTx, elementID); err != nil {
-			return err
-		}
-		// Check if there's an OID in file_data for this element
-		var oldOID sql.NullInt64
-		fileDataQuery, fileDataArgs, err := dialect.From("file_data").
-			Select("file_oid").
-			Where(goqu.C("id").Eq(elementID)).
-			ToSQL()
-		if err != nil {
-			return fmt.Errorf("failed to build file_data query: %w", err)
-		}
-
-		err = localTx.QueryRow(fileDataQuery, fileDataArgs...).Scan(&oldOID)
-		if err != nil && err != sql.ErrNoRows {
-			return fmt.Errorf("failed to check existing file data: %w", err)
-		}
-
-		// If an OID exists, delete the Large Object
-		if oldOID.Valid {
-			err = removeLOFile(localTx, oldOID, dialect, elementID)
-			if err != nil {
-				return err
-			}
-		}
-
-		// Update the file_element with the new value and content type
-		updateQuery, updateArgs, err := dialect.Update("file_element").
-			Set(goqu.Record{
-				"value":        file.Value(),
-				"content_type": file.ContentType(),
-			}).
-			Where(goqu.C("id").Eq(elementID)).
-			ToSQL()
-		if err != nil {
-			return fmt.Errorf("failed to build update query: %w", err)
-		}
-
-		_, err = localTx.Exec(updateQuery, updateArgs...)
-		if err != nil {
-			return fmt.Errorf("failed to update file_element: %w", err)
-		}
+	if currentValue.String != stringValue(file.Value()) {
+		err = replaceFileValueTx(localTx, dialect, elementID, file)
 	} else {
-		// Only Update content type if value hasn't changed
-		updateQuery, updateArgs, err := dialect.Update("file_element").
-			Set(goqu.Record{
-				"content_type": file.ContentType(),
-			}).
-			Where(goqu.C("id").Eq(elementID)).
-			ToSQL()
-		if err != nil {
-			return fmt.Errorf("failed to build update query: %w", err)
-		}
-		_, err = localTx.Exec(updateQuery, updateArgs...)
-		if err != nil {
-			return fmt.Errorf("failed to update file_element content type: %w", err)
-		}
+		err = updateFileContentTypeTx(localTx, dialect, elementID, file.ContentType())
 	}
-	if hasFileValueChanged {
-		if err = clearForeignManagedFileValues(localTx, map[int64]string{elementID: newValue}); err != nil {
-			return err
-		}
+	if err != nil {
+		return err
 	}
 
 	return common.CommitTransactionIfNeeded(tx, localTx)
@@ -198,23 +137,16 @@ func (p PostgreSQLFileHandler) UpdateValueOnly(ctx context.Context, tx *sql.Tx, 
 	if patch.ContentType != nil {
 		record["content_type"] = *patch.ContentType
 	}
-	valueChanged := false
 	if patch.Value != nil {
-		if valueChanged, err = releaseReplacedFileContent(ctx, tx, update.ElementID, *patch.Value); err != nil {
+		if err = releaseReplacedFileContent(ctx, tx, update.ElementID, *patch.Value); err != nil {
 			return err
 		}
 		record["value"] = *patch.Value
 	}
-	if err = execValueOnlyUpdate(ctx, tx, "file_element", record, update.ElementID, "SMREPO-UPDFILEVALONLY"); err != nil {
-		return err
-	}
-	if !valueChanged {
-		return nil
-	}
-	return clearForeignManagedFileValues(tx, map[int64]string{update.ElementID: *patch.Value})
+	return execValueOnlyUpdate(ctx, tx, "file_element", record, update.ElementID, "SMREPO-UPDFILEVALONLY")
 }
 
-func releaseReplacedFileContent(ctx context.Context, tx *sql.Tx, elementID int64, newValue string) (bool, error) {
+func releaseReplacedFileContent(ctx context.Context, tx *sql.Tx, elementID int64, newValue string) error {
 	dialect := goqu.Dialect("postgres")
 	query, args, err := dialect.From("file_element").
 		Select("value").
@@ -222,24 +154,79 @@ func releaseReplacedFileContent(ctx context.Context, tx *sql.Tx, elementID int64
 		Prepared(true).
 		ToSQL()
 	if err != nil {
-		return false, common.NewInternalServerError("SMREPO-UPDFILEVALONLY-BUILDSELECT " + err.Error())
+		return common.NewInternalServerError("SMREPO-UPDFILEVALONLY-BUILDSELECT " + err.Error())
 	}
 	var currentValue sql.NullString
 	if err = tx.QueryRowContext(ctx, query, args...).Scan(&currentValue); err != nil {
-		return false, common.NewInternalServerError("SMREPO-UPDFILEVALONLY-EXECSELECT " + err.Error())
+		return common.NewInternalServerError("SMREPO-UPDFILEVALONLY-EXECSELECT " + err.Error())
 	}
 	if currentValue.String == newValue {
-		return false, nil
+		return nil
 	}
 	if err = deleteLegacyFileData(tx, dialect, elementID); err != nil {
-		return false, err
+		return err
 	}
-	return true, deleteManagedFileReference(tx, elementID)
+	return deleteManagedFileReference(tx, elementID)
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func replaceFileValueTx(tx *sql.Tx, dialect goqu.DialectWrapper, elementID int64, file *types.File) error {
+	if err := deleteManagedFileReference(tx, elementID); err != nil {
+		return err
+	}
+	if err := deleteLegacyFileData(tx, dialect, elementID); err != nil {
+		return err
+	}
+	updateQuery, updateArgs, err := dialect.Update("file_element").
+		Set(goqu.Record{
+			"value":        file.Value(),
+			"content_type": file.ContentType(),
+		}).
+		Where(goqu.C("id").Eq(elementID)).
+		ToSQL()
+	if err != nil {
+		return fmt.Errorf("failed to build update query: %w", err)
+	}
+	if _, err = tx.Exec(updateQuery, updateArgs...); err != nil {
+		return fmt.Errorf("failed to update file_element: %w", err)
+	}
+	_, err = clearForeignManagedFileValues(tx.Query, map[int64]string{elementID: stringValue(file.Value())})
+	return err
+}
+
+func updateFileContentTypeTx(tx *sql.Tx, dialect goqu.DialectWrapper, elementID int64, contentType *string) error {
+	updateQuery, updateArgs, err := dialect.Update("file_element").
+		Set(goqu.Record{"content_type": contentType}).
+		Where(goqu.C("id").Eq(elementID)).
+		ToSQL()
+	if err != nil {
+		return fmt.Errorf("failed to build update query: %w", err)
+	}
+	if _, err = tx.Exec(updateQuery, updateArgs...); err != nil {
+		return fmt.Errorf("failed to update file_element content type: %w", err)
+	}
+	return nil
+}
+
+// managedFileValueQuery runs the ownership statement in the caller's transaction.
+type managedFileValueQuery func(query string, args ...any) (*sql.Rows, error)
+
+func queryWithContext(ctx context.Context, tx *sql.Tx) managedFileValueQuery {
+	return func(query string, args ...any) (*sql.Rows, error) {
+		return tx.QueryContext(ctx, query, args...)
+	}
 }
 
 // clearForeignManagedFileValues stores written Files without a value when their value is the
 // managed value of another File in the same Submodel, so one attachment keeps exactly one owner.
-func clearForeignManagedFileValues(tx *sql.Tx, valuesByElementID map[int64]string) error {
+// It returns the IDs of the Files it cleared.
+func clearForeignManagedFileValues(query managedFileValueQuery, valuesByElementID map[int64]string) ([]int64, error) {
 	elementIDs := make([]int64, 0, len(valuesByElementID))
 	for elementID, value := range valuesByElementID {
 		if binarycontent.IsManagedPath(value) {
@@ -247,26 +234,54 @@ func clearForeignManagedFileValues(tx *sql.Tx, valuesByElementID map[int64]strin
 		}
 	}
 	if len(elementIDs) == 0 {
-		return nil
+		return nil, nil
 	}
-	query, args, err := buildClearForeignManagedFileValuesSQL(elementIDs)
+	statement, args, err := buildClearForeignManagedFileValuesSQL(elementIDs)
 	if err != nil {
-		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-BUILDUPDATE " + err.Error())
+		return nil, common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-BUILDUPDATE " + err.Error())
 	}
-	if _, err = tx.Exec(query, args...); err != nil {
-		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-EXECUPDATE " + err.Error())
+	rows, err := query(statement, args...)
+	if err != nil {
+		return nil, common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-EXECUPDATE " + err.Error())
 	}
-	return nil
+	defer func() { _ = rows.Close() }()
+	cleared := make([]int64, 0)
+	for rows.Next() {
+		var elementID int64
+		if err = rows.Scan(&elementID); err != nil {
+			return nil, common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-SCANID " + err.Error())
+		}
+		cleared = append(cleared, elementID)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-READIDS " + err.Error())
+	}
+	return cleared, nil
 }
 
-func insertedFileValues(nodes []*flattenedInsertNode) map[int64]string {
+// clearInsertedForeignManagedFileValues applies the ownership rule to Files a POST inserted and
+// drops the cleared values from the inserted model, so the response matches the stored state.
+func clearInsertedForeignManagedFileValues(requestCtx *context.Context, tx *sql.Tx, insertCtx *BatchInsertContext, nodes []*flattenedInsertNode) error {
+	if !insertCtx.ClearForeignManagedFileValues {
+		return nil
+	}
+	query := managedFileValueQuery(tx.Query)
+	if requestCtx != nil {
+		query = queryWithContext(*requestCtx, tx)
+	}
+	files := make(map[int64]*types.File)
 	values := make(map[int64]string)
 	for _, node := range nodes {
-		if file, ok := node.element.(*types.File); ok && file.Value() != nil {
-			values[int64(node.dbID)] = *file.Value()
+		if file, ok := node.element.(*types.File); ok {
+			files[int64(node.dbID)] = file
+			values[int64(node.dbID)] = stringValue(file.Value())
 		}
 	}
-	return values
+	cleared, err := clearForeignManagedFileValues(query, values)
+	for _, elementID := range cleared {
+		files[elementID].SetValue(nil)
+	}
+	return err
 }
 
 func buildClearForeignManagedFileValuesSQL(elementIDs []int64) (string, []any, error) {
@@ -276,7 +291,7 @@ func buildClearForeignManagedFileValuesSQL(elementIDs []int64) (string, []any, e
 		Join(goqu.T("submodel_element").As("owner_sme"), goqu.On(goqu.I("owner_sme.id").Eq(goqu.I("owner.id")))).
 		Select(goqu.L("1")).
 		Where(
-			goqu.I("fr.path_token").Eq(goqu.Func("split_part", goqu.I("file_element.value"), "/", 4)),
+			goqu.I("fr.path_token").Eq(goqu.L("split_part(?, '/', 4)", goqu.I("file_element.value"))),
 			goqu.I("owner.value").Eq(goqu.I("file_element.value")),
 			goqu.I("owner.id").Neq(goqu.I("file_element.id")),
 			goqu.I("owner_sme.submodel_id").Eq(goqu.I("target_sme.submodel_id")),
@@ -286,9 +301,10 @@ func buildClearForeignManagedFileValuesSQL(elementIDs []int64) (string, []any, e
 		From(goqu.T("submodel_element").As("target_sme")).
 		Where(
 			goqu.I("target_sme.id").Eq(goqu.I("file_element.id")),
-			goqu.I("file_element.id").In(elementIDs),
+			common.PostgreSQLBigIntArrayContains(goqu.I("file_element.id"), elementIDs),
 			goqu.Func("EXISTS", foreignOwner),
 		).
+		Returning(goqu.I("file_element.id")).
 		Prepared(true).
 		ToSQL()
 }

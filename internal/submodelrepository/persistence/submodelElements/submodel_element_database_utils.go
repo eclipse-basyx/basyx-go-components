@@ -49,6 +49,10 @@ type BatchInsertContext struct {
 	IsFromList    bool   // Whether elements are being inserted into a SubmodelElementList
 	StartPosition int    // Starting position for elements (used when adding to existing containers)
 	StartDepth    int    // Depth of inserted root elements (0 for top-level elements)
+
+	// ClearForeignManagedFileValues stores inserted Files without a value when they send the
+	// managed value of another File in the same Submodel. Inserts into a new Submodel skip it.
+	ClearForeignManagedFileValues bool
 }
 
 const insertSubmodelElementsBatchSize = 1000
