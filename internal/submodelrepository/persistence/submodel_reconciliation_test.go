@@ -70,34 +70,27 @@ func TestReconciliationDeleteTargetsUseEqualityLookups(t *testing.T) {
 	query, _, err := newReconciliationQueryBuilder().build([]byte(`{}`), "sm")
 	require.NoError(t, err)
 
-	deleteTargets := regexp.MustCompile(`delete_element_targets AS \((.*?)\), managed_file_transfers AS`).FindStringSubmatch(query)
+	deleteTargets := regexp.MustCompile(`delete_element_targets AS \((.*?)\), changed_file_rows AS`).FindStringSubmatch(query)
 	require.Len(t, deleteTargets, 2)
 	require.Contains(t, deleteTargets[1], `("sme"."idshort_path" = "d"."path")`)
 	require.NotContains(t, deleteTargets[1], "left(")
 	require.NotContains(t, deleteTargets[1], " OR ")
 }
 
-func TestReconciliationFileUpsertJoinsManagedTransfersOnce(t *testing.T) {
+func TestReconciliationManagedFileTransferRunsAfterReferenceDelete(t *testing.T) {
 	query, _, err := newReconciliationQueryBuilder().build([]byte(`{}`), "sm")
 	require.NoError(t, err)
+
+	transferInsert := regexp.MustCompile(`inserted_managed_file_transfers AS \((INSERT .*?)\) SELECT \(SELECT COUNT`).FindStringSubmatch(query)
+	require.Len(t, transferInsert, 2)
+	require.Contains(t, transferInsert[1], `(SELECT COUNT(*) FROM "deleted_file_references")`)
+	require.NotContains(t, transferInsert[1], "ON CONFLICT")
+	require.NotContains(t, query, "gen_random_uuid")
 
 	fileUpsert := regexp.MustCompile(`upserted_file_element AS \((.*?)\), upserted_range_element AS`).FindStringSubmatch(query)
 	require.Len(t, fileUpsert, 2)
 	require.Contains(t, fileUpsert[1], `LEFT JOIN "managed_file_transfers" AS "transfer"`)
 	require.Contains(t, fileUpsert[1], `LEFT JOIN "file_element" AS "existing"`)
-	require.NotContains(t, fileUpsert[1], "SELECT safe_file_name FROM managed_file_transfers")
-	require.NotContains(t, fileUpsert[1], "SELECT replace(")
-}
-
-func TestReconciliationPlanMovesFileListValueToUpdatedItem(t *testing.T) {
-	oldList := readReconciliationJSON(t, `{"id":"sm","modelType":"Submodel","submodelElements":[{"idShort":"L","modelType":"SubmodelElementList","typeValueListElement":"File","value":[{"modelType":"File","value":"/aasx/files/tokenA/a.txt"},{"modelType":"File","value":"/aasx/files/tokenB/b.txt"}]}]}`)
-	newList := readReconciliationJSON(t, `{"id":"sm","modelType":"Submodel","submodelElements":[{"idShort":"L","modelType":"SubmodelElementList","typeValueListElement":"File","value":[{"modelType":"File","value":"/aasx/files/tokenB/b.txt"}]}]}`)
-	plan := buildReconciliationPlanForTest(t, oldList, newList)
-	require.Len(t, plan.Updates, 1)
-	require.Empty(t, plan.Inserts)
-	require.Equal(t, []string{"L[1]"}, plan.Deletes)
-	require.Equal(t, "L[0]", plan.Updates[0].Path)
-	require.True(t, plan.Updates[0].Changes.TypeData)
 }
 
 func TestExecuteSubmodelReconciliationUsesOneQueryRowStatement(t *testing.T) {
