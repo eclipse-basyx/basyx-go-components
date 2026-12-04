@@ -28,6 +28,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"testing"
@@ -145,6 +147,13 @@ func requireStoredBasicEventElementState(t *testing.T, elementEndpoint string, d
 }
 
 func TestBasicEventElementOptionalAttributesRoundTrip(t *testing.T) {
+	// Use varied digits so PostgreSQL compression cannot hide a full-column B-tree index.
+	random := rand.New(rand.NewPCG(966, 1)) //nolint:gosec // Reproducible test data.
+	fraction := make([]byte, 8192)
+	for i := range fraction {
+		fraction[i] = "0123456789"[random.IntN(10)]
+	}
+	longTimestamp := "2024-01-01T10:00:00." + string(fraction) + "Z"
 	for name, baseURL := range map[string]func(*testing.T) string{
 		"default": func(*testing.T) string { return submodelRepositoryBaseURL },
 		"strict":  requireStrictRepository,
@@ -155,16 +164,22 @@ func TestBasicEventElementOptionalAttributesRoundTrip(t *testing.T) {
 			versions := []map[string]any{
 				basicEventElementOptionalAttributes(submodelID, "urn:example:broker", "2024-01-01T10:00:00.123456789Z", "PT90M", "P1Y2M3DT4H5M6.789S"),
 				basicEventElementOptionalAttributes(submodelID, "urn:example:broker2", "2025-06-30T23:59:59-00:00", "-PT0.5S", "P2D"),
+				basicEventElementOptionalAttributes(submodelID, "urn:example:broker", longTimestamp, "PT1S", "P1D"),
 				basicEventElementBody(submodelID, "output", "off"),
 			}
 			for _, element := range versions {
 				status, body, err := requestJSON(http.MethodPut, elementEndpoint, element)
 				require.NoError(t, err)
 				require.Equal(t, http.StatusNoContent, status, "put response: %s", body)
-				requireBasicEventElementAttributes(t, getJSONObject(t, elementEndpoint), element)
-				requireBasicEventElementAttributes(t, getJSONObject(t, elementEndpoint+"/$metadata"), element)
-				requireBasicEventElementAttributes(t, submodelElementByIDShort(t, getJSONObject(t, submodelEndpoint), "Ev"), element)
+				requireBasicEventElementAttributes(t, getJSONMap(t, elementEndpoint), element)
+				requireBasicEventElementAttributes(t, getJSONMap(t, elementEndpoint+"/$metadata"), element)
+				requireBasicEventElementAttributes(t, getElementByIDShort(t, getJSONMap(t, submodelEndpoint), "Ev"), element)
 			}
+
+			submodel := getJSONMap(t, submodelEndpoint)
+			maps.Copy(getElementByIDShort(t, submodel, "Ev"), versions[0])
+			sendJSONExpectingStatus(t, http.MethodPut, submodelEndpoint, submodel, http.StatusNoContent)
+			requireBasicEventElementAttributes(t, getJSONMap(t, elementEndpoint), versions[0])
 		})
 	}
 }
@@ -179,29 +194,6 @@ func basicEventElementOptionalAttributes(submodelID string, broker string, lastU
 	element["minInterval"] = minInterval
 	element["maxInterval"] = maxInterval
 	return element
-}
-
-func getJSONObject(t *testing.T, endpoint string) map[string]any {
-	t.Helper()
-	status, body, err := requestJSON(http.MethodGet, endpoint, nil)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, status, "get %s response: %s", endpoint, body)
-	var object map[string]any
-	require.NoError(t, json.Unmarshal(body, &object))
-	return object
-}
-
-func submodelElementByIDShort(t *testing.T, submodel map[string]any, idShort string) map[string]any {
-	t.Helper()
-	elements, ok := submodel["submodelElements"].([]any)
-	require.True(t, ok)
-	for _, element := range elements {
-		if object, isObject := element.(map[string]any); isObject && object["idShort"] == idShort {
-			return object
-		}
-	}
-	require.Failf(t, "submodel element not found", "idShort %s", idShort)
-	return nil
 }
 
 func requireBasicEventElementAttributes(t *testing.T, stored map[string]any, expected map[string]any) {

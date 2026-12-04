@@ -110,7 +110,7 @@ After a successful upgrade, rollback requires restoring the pre-upgrade backup b
 
 ### v1.2.5 BasicEventElement Attribute Migration
 
-Patch `1_2_5.sql` changes `basic_event_element.last_update`, `min_interval`, and `max_interval` from `TIMESTAMPTZ` and `INTERVAL` to `TEXT`, so the API returns `lastUpdate`, `minInterval`, and `maxInterval` exactly as submitted. Existing intervals are rewritten as `xs:duration` in PostgreSQL's normalized form, for example `PT90M` becomes `PT1H30M`. Existing timestamps are written in UTC with a `+00:00` offset, like the Property values in v1.2.4. Precision already discarded by the legacy columns cannot be recovered.
+Patch `1_2_5.sql` changes `basic_event_element.last_update`, `min_interval`, and `max_interval` from `TIMESTAMPTZ` and `INTERVAL` to `TEXT`, so the API returns `lastUpdate`, `minInterval`, and `maxInterval` exactly as submitted. Existing intervals are rewritten as `xs:duration` in PostgreSQL's normalized form, for example `PT90M` becomes `PT1H30M`. Negative intervals receive a single leading minus sign. If a legacy interval has mixed signs or is infinite, the patch stops and reports the row ID and column. Correct that value before retrying. Existing timestamps are written in UTC with a `+00:00` offset, like the Property values in v1.2.4. Precision already discarded by the legacy columns cannot be recovered.
 
 The patch rewrites `basic_event_element` under an exclusive lock in one transaction. Stop all services sharing the database, take a restorable backup, and run the Configuration Service alone before starting the upgraded services; upgraded binaries refuse to start before the schema is `v1.2.5`.
 
