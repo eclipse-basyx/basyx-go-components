@@ -98,12 +98,12 @@ func DelegatedResponseMaxBytesFromContext(ctx context.Context) int64 {
 // DelegationTokenExchangeConfigFromContext returns the token exchange config
 // for operation delegation. When no config is present or TokenEndpoint is empty,
 // it returns an empty struct.
-func DelegationTokenExchangeConfigFromContext(ctx context.Context) DelegationTokenExchangeConfig {
+func DelegationTokenExchangeConfigFromContext(ctx context.Context) (DelegationTokenExchangeConfig, bool) {
 	cfg, ok := ConfigFromContext(ctx)
 	if !ok || cfg == nil || cfg.General.Delegation.TokenExchange.TokenEndpoint == "" {
-		return DelegationTokenExchangeConfig{}
+		return DelegationTokenExchangeConfig{}, false
 	}
-	return cfg.General.Delegation.TokenExchange
+	return cfg.General.Delegation.TokenExchange, true
 }
 
 // PaginationFromContext returns the configured page size limits.

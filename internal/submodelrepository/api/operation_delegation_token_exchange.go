@@ -57,8 +57,8 @@ type tokenExchangeResponse struct {
 // "Bearer <exchanged-token>". When token exchange is not configured it returns
 // the caller's original Authorization header unchanged.
 func resolveOutboundAuthorization(ctx context.Context) (string, error) {
-	tokenExchangeCfg := common.DelegationTokenExchangeConfigFromContext(ctx)
-	if tokenExchangeCfg.TokenEndpoint == "" {
+	tokenExchangeCfg, ok := common.DelegationTokenExchangeConfigFromContext(ctx)
+	if !ok {
 		return common.AuthorizationHeaderFromContext(ctx), nil
 	}
 
