@@ -231,6 +231,8 @@ When evidence is enabled, canonical bytes are streamed once to content-addressed
 
 Absolute `http://` and `https://` values remain external links. BaSyx does not fetch, deduplicate, or copy their content. AASX serialization writes each associated internal binary at its exact `/aasx/files/...` URI and preserves that value in the serialized model.
 
+Each `/aasx/files/...` value belongs to the File SME whose attachment upload assigned it. A PUT, PATCH, `$value` PATCH or POST of a single File SME that sends the value of another File SME in the same Submodel is accepted, but stores that File SME without a value; the owning File SME keeps its attachment.
+
 The v1.1.8 upgrade does not scan, rewrite, or WORM-backfill legacy `file_data` and `thumbnail_file_data` Large Objects. Existing files and their model values remain readable through the compatibility path. Replacing them uses canonical storage and assigns a new managed path; missing WORM evidence for the earlier bytes is accepted. Complete AASX File Server package files remain outside this deduplication scope.
 
 The MIME-resolution change does not rewrite existing File metadata that was previously stored with a generic or incorrect content type. Reset or re-import affected preconfigured environments, or replace the affected File metadata and attachment, to apply the declared content type.

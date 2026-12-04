@@ -469,6 +469,9 @@ func insertSubmodelElements(requestCtx *context.Context, executeBatch func(*sql.
 		}
 		return nil, err
 	}
+	if err = clearForeignManagedFileValues(localTx, insertedFileValues(nodes)); err != nil {
+		return nil, err
+	}
 
 	// Commit if we own the transaction
 	if ownTransaction {

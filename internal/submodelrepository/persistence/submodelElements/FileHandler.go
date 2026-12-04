@@ -178,6 +178,11 @@ func (p PostgreSQLFileHandler) Update(submodelID string, idShortOrPath string, s
 			return fmt.Errorf("failed to update file_element content type: %w", err)
 		}
 	}
+	if hasFileValueChanged {
+		if err = clearForeignManagedFileValues(localTx, map[int64]string{elementID: newValue}); err != nil {
+			return err
+		}
+	}
 
 	return common.CommitTransactionIfNeeded(tx, localTx)
 }
@@ -193,16 +198,23 @@ func (p PostgreSQLFileHandler) UpdateValueOnly(ctx context.Context, tx *sql.Tx, 
 	if patch.ContentType != nil {
 		record["content_type"] = *patch.ContentType
 	}
+	valueChanged := false
 	if patch.Value != nil {
-		if err = releaseReplacedFileContent(ctx, tx, update.ElementID, *patch.Value); err != nil {
+		if valueChanged, err = releaseReplacedFileContent(ctx, tx, update.ElementID, *patch.Value); err != nil {
 			return err
 		}
 		record["value"] = *patch.Value
 	}
-	return execValueOnlyUpdate(ctx, tx, "file_element", record, update.ElementID, "SMREPO-UPDFILEVALONLY")
+	if err = execValueOnlyUpdate(ctx, tx, "file_element", record, update.ElementID, "SMREPO-UPDFILEVALONLY"); err != nil {
+		return err
+	}
+	if !valueChanged {
+		return nil
+	}
+	return clearForeignManagedFileValues(tx, map[int64]string{update.ElementID: *patch.Value})
 }
 
-func releaseReplacedFileContent(ctx context.Context, tx *sql.Tx, elementID int64, newValue string) error {
+func releaseReplacedFileContent(ctx context.Context, tx *sql.Tx, elementID int64, newValue string) (bool, error) {
 	dialect := goqu.Dialect("postgres")
 	query, args, err := dialect.From("file_element").
 		Select("value").
@@ -210,19 +222,75 @@ func releaseReplacedFileContent(ctx context.Context, tx *sql.Tx, elementID int64
 		Prepared(true).
 		ToSQL()
 	if err != nil {
-		return common.NewInternalServerError("SMREPO-UPDFILEVALONLY-BUILDSELECT " + err.Error())
+		return false, common.NewInternalServerError("SMREPO-UPDFILEVALONLY-BUILDSELECT " + err.Error())
 	}
 	var currentValue sql.NullString
 	if err = tx.QueryRowContext(ctx, query, args...).Scan(&currentValue); err != nil {
-		return common.NewInternalServerError("SMREPO-UPDFILEVALONLY-EXECSELECT " + err.Error())
+		return false, common.NewInternalServerError("SMREPO-UPDFILEVALONLY-EXECSELECT " + err.Error())
 	}
 	if currentValue.String == newValue {
-		return nil
+		return false, nil
 	}
 	if err = deleteLegacyFileData(tx, dialect, elementID); err != nil {
-		return err
+		return false, err
 	}
-	return deleteManagedFileReference(tx, elementID)
+	return true, deleteManagedFileReference(tx, elementID)
+}
+
+// clearForeignManagedFileValues stores written Files without a value when their value is the
+// managed value of another File in the same Submodel, so one attachment keeps exactly one owner.
+func clearForeignManagedFileValues(tx *sql.Tx, valuesByElementID map[int64]string) error {
+	elementIDs := make([]int64, 0, len(valuesByElementID))
+	for elementID, value := range valuesByElementID {
+		if binarycontent.IsManagedPath(value) {
+			elementIDs = append(elementIDs, elementID)
+		}
+	}
+	if len(elementIDs) == 0 {
+		return nil
+	}
+	query, args, err := buildClearForeignManagedFileValuesSQL(elementIDs)
+	if err != nil {
+		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-BUILDUPDATE " + err.Error())
+	}
+	if _, err = tx.Exec(query, args...); err != nil {
+		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-EXECUPDATE " + err.Error())
+	}
+	return nil
+}
+
+func insertedFileValues(nodes []*flattenedInsertNode) map[int64]string {
+	values := make(map[int64]string)
+	for _, node := range nodes {
+		if file, ok := node.element.(*types.File); ok && file.Value() != nil {
+			values[int64(node.dbID)] = *file.Value()
+		}
+	}
+	return values
+}
+
+func buildClearForeignManagedFileValuesSQL(elementIDs []int64) (string, []any, error) {
+	dialect := goqu.Dialect("postgres")
+	foreignOwner := dialect.From(goqu.T(binarycontent.TableFileReference).As("fr")).
+		Join(goqu.T("file_element").As("owner"), goqu.On(goqu.I("owner.id").Eq(goqu.I("fr.file_element_id")))).
+		Join(goqu.T("submodel_element").As("owner_sme"), goqu.On(goqu.I("owner_sme.id").Eq(goqu.I("owner.id")))).
+		Select(goqu.L("1")).
+		Where(
+			goqu.I("fr.path_token").Eq(goqu.Func("split_part", goqu.I("file_element.value"), "/", 4)),
+			goqu.I("owner.value").Eq(goqu.I("file_element.value")),
+			goqu.I("owner.id").Neq(goqu.I("file_element.id")),
+			goqu.I("owner_sme.submodel_id").Eq(goqu.I("target_sme.submodel_id")),
+		)
+	return dialect.Update("file_element").
+		Set(goqu.Record{"value": nil}).
+		From(goqu.T("submodel_element").As("target_sme")).
+		Where(
+			goqu.I("target_sme.id").Eq(goqu.I("file_element.id")),
+			goqu.I("file_element.id").In(elementIDs),
+			goqu.Func("EXISTS", foreignOwner),
+		).
+		Prepared(true).
+		ToSQL()
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of File elements.
