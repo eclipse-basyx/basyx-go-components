@@ -265,7 +265,7 @@ func TestDownloadManagedAttachmentWithMissingFileName(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNoContent, status)
 
-	setManagedAttachmentFileName(t, submodelID, "Document", nil)
+	setFileElementColumn(t, submodelID, "Document", "file_name", nil)
 	content, contentType, downloadStatus, err := downloadFileAttachment(attachmentEndpoint)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, downloadStatus)
@@ -273,7 +273,7 @@ func TestDownloadManagedAttachmentWithMissingFileName(t *testing.T) {
 	require.Equal(t, payload, content)
 	assertAttachmentFileName(t, attachmentEndpoint, "manual.pdf")
 
-	setManagedAttachmentFileName(t, submodelID, "Document", "")
+	setFileElementColumn(t, submodelID, "Document", "file_name", "")
 	content, contentType, downloadStatus, err = downloadFileAttachment(attachmentEndpoint)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, downloadStatus)
@@ -332,13 +332,14 @@ func fileElementIDQuery(submodelID, idShortPath string) *goqu.SelectDataset {
 		Where(goqu.I("sm.submodel_identifier").Eq(submodelID), goqu.I("sme.idshort_path").Eq(idShortPath))
 }
 
-func setManagedAttachmentFileName(t *testing.T, submodelID string, idShortPath string, fileName any) {
+// setFileElementColumn writes a file_element column directly, for stored states the API no longer produces.
+func setFileElementColumn(t *testing.T, submodelID string, idShortPath string, column string, value any) {
 	t.Helper()
 	db, err := sql.Open("pgx", submodelRepositoryIntegrationTestDSN)
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	query, args, err := goqu.Update("file_element").Set(goqu.Record{"file_name": fileName}).
+	query, args, err := goqu.Update("file_element").Set(goqu.Record{column: value}).
 		Where(goqu.C("id").Eq(fileElementIDQuery(submodelID, idShortPath))).ToSQL()
 	require.NoError(t, err)
 	result, err := db.Exec(query, args...)
