@@ -259,16 +259,51 @@ func clearForeignManagedFileValues(query managedFileValueQuery, valuesByElementI
 	return cleared, nil
 }
 
+// dropUnchangedFileValues removes the Files whose stored value already equals the written one.
+func dropUnchangedFileValues(query managedFileValueQuery, values map[int64]string) error {
+	elementIDs := make([]int64, 0, len(values))
+	for elementID := range values {
+		elementIDs = append(elementIDs, elementID)
+	}
+	statement, args, err := goqu.Dialect("postgres").From("file_element").
+		Select("id", "value").
+		Where(common.PostgreSQLBigIntArrayContains(goqu.C("id"), elementIDs)).
+		Prepared(true).
+		ToSQL()
+	if err != nil {
+		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-BUILDSTORED " + err.Error())
+	}
+	rows, err := query(statement, args...)
+	if err != nil {
+		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-EXECSTORED " + err.Error())
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var elementID int64
+		var stored sql.NullString
+		if err = rows.Scan(&elementID, &stored); err != nil {
+			return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-SCANSTORED " + err.Error())
+		}
+		if stored.Valid && stored.String == values[elementID] {
+			delete(values, elementID)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-READSTORED " + err.Error())
+	}
+	return nil
+}
+
 // clearInsertedForeignManagedFileValues applies the ownership rule to Files a POST inserted and
 // drops the cleared values from the inserted model, so the response matches the stored state.
 func clearInsertedForeignManagedFileValues(requestCtx *context.Context, tx *sql.Tx, insertCtx *BatchInsertContext, nodes []*flattenedInsertNode) error {
 	if !insertCtx.ClearForeignManagedFileValues {
 		return nil
 	}
-	query := managedFileValueQuery(tx.Query)
-	if requestCtx != nil {
-		query = queryWithContext(*requestCtx, tx)
+	if requestCtx == nil {
+		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-NOCONTEXT File ownership checks on insert need the request context")
 	}
+	query := queryWithContext(*requestCtx, tx)
 	files := make(map[int64]*types.File)
 	values := make(map[int64]string)
 	for _, node := range nodes {

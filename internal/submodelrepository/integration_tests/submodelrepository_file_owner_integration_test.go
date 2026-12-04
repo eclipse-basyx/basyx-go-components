@@ -117,6 +117,21 @@ func TestFileKeepsItsOwnManagedValue(t *testing.T) {
 	requireOwnedFileIntact(t, submodel, value, content)
 }
 
+// TestValueOnlyRoundTripKeepsStoredCopiedValue covers a File that earlier versions stored with
+// another File's value: a $value PATCH that sends the stored values back changes nothing.
+func TestValueOnlyRoundTripKeepsStoredCopiedValue(t *testing.T) {
+	submodel, value, content := newSubmodelWithOwnedFile(t, "value-round-trip")
+	setFileElementColumn(t, submodel.id, "Qq", "value", value)
+
+	status, body := mustRequestJSON(t, http.MethodPatch, submodel.endpoint+"/$value", map[string]any{
+		"Pp": textFileValue(value),
+		"Qq": textFileValue(value),
+	})
+	require.Equal(t, http.StatusNoContent, status, "response=%s", string(body))
+	require.Equal(t, value, getFileElementValue(t, elementEndpoint(submodel, "Qq")))
+	requireOwnedFileIntact(t, submodel, value, content)
+}
+
 func newSubmodelWithOwnedFile(t *testing.T, name string) (managedFileSubmodel, string, []byte) {
 	t.Helper()
 	submodel := newManagedFileSubmodel(t, name,

@@ -45,15 +45,17 @@ func TestClearForeignManagedFileValuesSkipsValuesOutsideManagedNamespace(t *test
 	require.Empty(t, cleared)
 }
 
-func TestValueOnlyFileValuesCollectsFilePathsOnly(t *testing.T) {
+func TestValueOnlyFileValuesCollectsManagedFilePathsOnly(t *testing.T) {
 	t.Parallel()
 
 	path := "/aasx/files/token/a.txt"
+	external := "https://example.com/a.txt"
 	contentType := "text/plain"
 	values, err := valueOnlyFileValues([]gen.ValueOnlyUpdate{
 		{ElementID: 1, ModelType: types.ModelTypeFile, Value: gen.FileValuePatch{Value: &path}},
 		{ElementID: 2, ModelType: types.ModelTypeFile, Value: gen.FileValuePatch{ContentType: &contentType}},
 		{ElementID: 3, ModelType: types.ModelTypeProperty, Value: gen.PropertyValue{Value: &path, ValueType: types.DataTypeDefXSDString}},
+		{ElementID: 4, ModelType: types.ModelTypeFile, Value: gen.FileValuePatch{Value: &external}},
 	})
 	require.NoError(t, err)
 	require.Equal(t, map[int64]string{1: path}, values)
