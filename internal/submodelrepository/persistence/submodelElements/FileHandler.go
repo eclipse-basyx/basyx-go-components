@@ -302,6 +302,8 @@ func buildClearForeignManagedFileValuesSQL(elementIDs []int64) (string, []any, e
 		Where(
 			goqu.I("target_sme.id").Eq(goqu.I("file_element.id")),
 			common.PostgreSQLBigIntArrayContains(goqu.I("file_element.id"), elementIDs),
+			// Repeated on target_sme so large batches use its primary key instead of a table scan.
+			common.PostgreSQLBigIntArrayContains(goqu.I("target_sme.id"), elementIDs),
 			goqu.Func("EXISTS", foreignOwner),
 		).
 		Returning(goqu.I("file_element.id")).
