@@ -35,9 +35,7 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"github.com/FriedJannik/aas-go-sdk/types"
@@ -66,13 +64,8 @@ type PostgreSQLFileHandler struct {
 //
 // Returns:
 //   - *PostgreSQLFileHandler: Configured File handler instance
-//   - error: Error if the decorated handler creation fails
-func NewPostgreSQLFileHandler(db *sql.DB) (*PostgreSQLFileHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLFileHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLFileHandler(db *sql.DB) *PostgreSQLFileHandler {
+	return &PostgreSQLFileHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing File submodel element in the database.
@@ -121,69 +114,13 @@ func (p PostgreSQLFileHandler) Update(submodelID string, idShortOrPath string, s
 		return fmt.Errorf("failed to get current file element: %w", err)
 	}
 
-	newValue := ""
-	if file.Value() != nil {
-		newValue = *file.Value()
-	}
-	hasFileValueChanged := currentValue.String != newValue
-	if hasFileValueChanged {
-		if err = deleteManagedFileReference(localTx, elementID); err != nil {
-			return err
-		}
-		// Check if there's an OID in file_data for this element
-		var oldOID sql.NullInt64
-		fileDataQuery, fileDataArgs, err := dialect.From("file_data").
-			Select("file_oid").
-			Where(goqu.C("id").Eq(elementID)).
-			ToSQL()
-		if err != nil {
-			return fmt.Errorf("failed to build file_data query: %w", err)
-		}
-
-		err = localTx.QueryRow(fileDataQuery, fileDataArgs...).Scan(&oldOID)
-		if err != nil && err != sql.ErrNoRows {
-			return fmt.Errorf("failed to check existing file data: %w", err)
-		}
-
-		// If an OID exists, delete the Large Object
-		if oldOID.Valid {
-			err = removeLOFile(localTx, oldOID, dialect, elementID)
-			if err != nil {
-				return err
-			}
-		}
-
-		// Update the file_element with the new value and content type
-		updateQuery, updateArgs, err := dialect.Update("file_element").
-			Set(goqu.Record{
-				"value":        file.Value(),
-				"content_type": file.ContentType(),
-			}).
-			Where(goqu.C("id").Eq(elementID)).
-			ToSQL()
-		if err != nil {
-			return fmt.Errorf("failed to build update query: %w", err)
-		}
-
-		_, err = localTx.Exec(updateQuery, updateArgs...)
-		if err != nil {
-			return fmt.Errorf("failed to update file_element: %w", err)
-		}
+	if currentValue.String != stringValue(file.Value()) {
+		err = replaceFileValueTx(localTx, dialect, elementID, file)
 	} else {
-		// Only Update content type if value hasn't changed
-		updateQuery, updateArgs, err := dialect.Update("file_element").
-			Set(goqu.Record{
-				"content_type": file.ContentType(),
-			}).
-			Where(goqu.C("id").Eq(elementID)).
-			ToSQL()
-		if err != nil {
-			return fmt.Errorf("failed to build update query: %w", err)
-		}
-		_, err = localTx.Exec(updateQuery, updateArgs...)
-		if err != nil {
-			return fmt.Errorf("failed to update file_element content type: %w", err)
-		}
+		err = updateFileContentTypeTx(localTx, dialect, elementID, file.ContentType())
+	}
+	if err != nil {
+		return err
 	}
 
 	return common.CommitTransactionIfNeeded(tx, localTx)
@@ -232,17 +169,181 @@ func releaseReplacedFileContent(ctx context.Context, tx *sql.Tx, elementID int64
 	return deleteManagedFileReference(tx, elementID)
 }
 
-// Delete removes a File submodel element from the database.
-// Currently delegates to the decorated handler for base SubmodelElement deletion.
-// File-specific data is automatically deleted due to foreign key constraints.
-//
-// Parameters:
-//   - idShortOrPath: The idShort or path identifier of the element to delete
-//
-// Returns:
-//   - error: Error if the delete operation fails
-func (p PostgreSQLFileHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func replaceFileValueTx(tx *sql.Tx, dialect goqu.DialectWrapper, elementID int64, file *types.File) error {
+	if err := deleteManagedFileReference(tx, elementID); err != nil {
+		return err
+	}
+	if err := deleteLegacyFileData(tx, dialect, elementID); err != nil {
+		return err
+	}
+	updateQuery, updateArgs, err := dialect.Update("file_element").
+		Set(goqu.Record{
+			"value":        file.Value(),
+			"content_type": file.ContentType(),
+		}).
+		Where(goqu.C("id").Eq(elementID)).
+		ToSQL()
+	if err != nil {
+		return fmt.Errorf("failed to build update query: %w", err)
+	}
+	if _, err = tx.Exec(updateQuery, updateArgs...); err != nil {
+		return fmt.Errorf("failed to update file_element: %w", err)
+	}
+	_, err = clearForeignManagedFileValues(tx.Query, map[int64]string{elementID: stringValue(file.Value())})
+	return err
+}
+
+func updateFileContentTypeTx(tx *sql.Tx, dialect goqu.DialectWrapper, elementID int64, contentType *string) error {
+	updateQuery, updateArgs, err := dialect.Update("file_element").
+		Set(goqu.Record{"content_type": contentType}).
+		Where(goqu.C("id").Eq(elementID)).
+		ToSQL()
+	if err != nil {
+		return fmt.Errorf("failed to build update query: %w", err)
+	}
+	if _, err = tx.Exec(updateQuery, updateArgs...); err != nil {
+		return fmt.Errorf("failed to update file_element content type: %w", err)
+	}
+	return nil
+}
+
+// managedFileValueQuery runs the ownership statement in the caller's transaction.
+type managedFileValueQuery func(query string, args ...any) (*sql.Rows, error)
+
+func queryWithContext(ctx context.Context, tx *sql.Tx) managedFileValueQuery {
+	return func(query string, args ...any) (*sql.Rows, error) {
+		return tx.QueryContext(ctx, query, args...)
+	}
+}
+
+// clearForeignManagedFileValues stores written Files without a value when their value is the
+// managed value of another File in the same Submodel, so one attachment keeps exactly one owner.
+// It returns the IDs of the Files it cleared.
+func clearForeignManagedFileValues(query managedFileValueQuery, valuesByElementID map[int64]string) ([]int64, error) {
+	elementIDs := make([]int64, 0, len(valuesByElementID))
+	for elementID, value := range valuesByElementID {
+		if binarycontent.IsManagedPath(value) {
+			elementIDs = append(elementIDs, elementID)
+		}
+	}
+	if len(elementIDs) == 0 {
+		return nil, nil
+	}
+	statement, args, err := buildClearForeignManagedFileValuesSQL(elementIDs)
+	if err != nil {
+		return nil, common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-BUILDUPDATE " + err.Error())
+	}
+	rows, err := query(statement, args...)
+	if err != nil {
+		return nil, common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-EXECUPDATE " + err.Error())
+	}
+	defer func() { _ = rows.Close() }()
+	cleared := make([]int64, 0)
+	for rows.Next() {
+		var elementID int64
+		if err = rows.Scan(&elementID); err != nil {
+			return nil, common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-SCANID " + err.Error())
+		}
+		cleared = append(cleared, elementID)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-READIDS " + err.Error())
+	}
+	return cleared, nil
+}
+
+// dropUnchangedFileValues removes the Files whose stored value already equals the written one.
+func dropUnchangedFileValues(query managedFileValueQuery, values map[int64]string) error {
+	elementIDs := make([]int64, 0, len(values))
+	for elementID := range values {
+		elementIDs = append(elementIDs, elementID)
+	}
+	statement, args, err := goqu.Dialect("postgres").From("file_element").
+		Select("id", "value").
+		Where(common.PostgreSQLBigIntArrayContains(goqu.C("id"), elementIDs)).
+		Prepared(true).
+		ToSQL()
+	if err != nil {
+		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-BUILDSTORED " + err.Error())
+	}
+	rows, err := query(statement, args...)
+	if err != nil {
+		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-EXECSTORED " + err.Error())
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var elementID int64
+		var stored sql.NullString
+		if err = rows.Scan(&elementID, &stored); err != nil {
+			return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-SCANSTORED " + err.Error())
+		}
+		if stored.Valid && stored.String == values[elementID] {
+			delete(values, elementID)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-READSTORED " + err.Error())
+	}
+	return nil
+}
+
+// clearInsertedForeignManagedFileValues applies the ownership rule to Files a POST inserted and
+// drops the cleared values from the inserted model, so the response matches the stored state.
+func clearInsertedForeignManagedFileValues(requestCtx *context.Context, tx *sql.Tx, insertCtx *BatchInsertContext, nodes []*flattenedInsertNode) error {
+	if !insertCtx.ClearForeignManagedFileValues {
+		return nil
+	}
+	if requestCtx == nil {
+		return common.NewInternalServerError("SMREPO-CLRFOREIGNFILE-NOCONTEXT File ownership checks on insert need the request context")
+	}
+	query := queryWithContext(*requestCtx, tx)
+	files := make(map[int64]*types.File)
+	values := make(map[int64]string)
+	for _, node := range nodes {
+		if file, ok := node.element.(*types.File); ok {
+			files[int64(node.dbID)] = file
+			values[int64(node.dbID)] = stringValue(file.Value())
+		}
+	}
+	cleared, err := clearForeignManagedFileValues(query, values)
+	for _, elementID := range cleared {
+		files[elementID].SetValue(nil)
+	}
+	return err
+}
+
+func buildClearForeignManagedFileValuesSQL(elementIDs []int64) (string, []any, error) {
+	dialect := goqu.Dialect("postgres")
+	foreignOwner := dialect.From(goqu.T(binarycontent.TableFileReference).As("fr")).
+		Join(goqu.T("file_element").As("owner"), goqu.On(goqu.I("owner.id").Eq(goqu.I("fr.file_element_id")))).
+		Join(goqu.T("submodel_element").As("owner_sme"), goqu.On(goqu.I("owner_sme.id").Eq(goqu.I("owner.id")))).
+		Select(goqu.L("1")).
+		Where(
+			goqu.I("fr.path_token").Eq(goqu.L("split_part(?, '/', 4)", goqu.I("file_element.value"))),
+			goqu.I("owner.value").Eq(goqu.I("file_element.value")),
+			goqu.I("owner.id").Neq(goqu.I("file_element.id")),
+			goqu.I("owner_sme.submodel_id").Eq(goqu.I("target_sme.submodel_id")),
+		)
+	return dialect.Update("file_element").
+		Set(goqu.Record{"value": nil}).
+		From(goqu.T("submodel_element").As("target_sme")).
+		Where(
+			goqu.I("target_sme.id").Eq(goqu.I("file_element.id")),
+			common.PostgreSQLBigIntArrayContains(goqu.I("file_element.id"), elementIDs),
+			// Repeated on target_sme so large batches use its primary key instead of a table scan.
+			common.PostgreSQLBigIntArrayContains(goqu.I("target_sme.id"), elementIDs),
+			goqu.Func("EXISTS", foreignOwner),
+		).
+		Returning(goqu.I("file_element.id")).
+		Prepared(true).
+		ToSQL()
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of File elements.
@@ -270,92 +371,6 @@ func (p PostgreSQLFileHandler) GetInsertQueryPart(_ *sql.Tx, id int, element typ
 			"value":        file.Value(),
 		},
 	}, nil
-}
-
-// UploadFileAttachment uploads a file to PostgreSQL's Large Object system and stores the OID reference.
-// This method handles the complete upload process including cleaning up any existing file data.
-//
-// Parameters:
-//   - submodelID: ID of the parent submodel
-//   - idShortPath: Path to the file element within the submodel
-//   - file: The file to upload
-//
-// Returns:
-//   - error: Error if the upload operation fails
-//
-//nolint:revive // cyclomatic complexity is acceptable for this function as the SQL process is complex and requires multiple steps, refactoring would not improve readability
-func (p PostgreSQLFileHandler) UploadFileAttachment(submodelID string, idShortPath string, file *os.File, fileName string) error {
-	return withReopenedUploadFile(file, func(uploadFile io.Reader) error {
-		return p.UploadFileAttachmentReader(submodelID, idShortPath, uploadFile, fileName)
-	})
-}
-
-// UploadFileAttachmentReader uploads attachment content from a reader.
-func (p PostgreSQLFileHandler) UploadFileAttachmentReader(submodelID string, idShortPath string, file io.Reader, fileName string) error {
-	tx, err := p.db.Begin()
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-
-	if err := p.UploadFileAttachmentReaderTx(tx, submodelID, idShortPath, file, fileName); err != nil {
-		return err
-	}
-	if err := common.CommitTransaction(tx); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
-	}
-	committed = true
-	return nil
-}
-
-// UploadFileAttachmentTx uploads attachment content using the provided transaction.
-func (p PostgreSQLFileHandler) UploadFileAttachmentTx(tx *sql.Tx, submodelID string, idShortPath string, file *os.File, fileName string) error {
-	return withReopenedUploadFile(file, func(uploadFile io.Reader) error {
-		return p.UploadFileAttachmentReaderTx(tx, submodelID, idShortPath, uploadFile, fileName)
-	})
-}
-
-// UploadFileAttachmentReaderTx uploads attachment content from a reader using the provided transaction.
-func (p PostgreSQLFileHandler) UploadFileAttachmentReaderTx(tx *sql.Tx, submodelID string, idShortPath string, file io.Reader, fileName string) error {
-	dialect := goqu.Dialect("postgres")
-	if file == nil {
-		return common.NewErrBadRequest("SMREPO-UPLOADATTACHMENT-MISSINGFILE file payload is required")
-	}
-
-	metadata, err := readFileElementUploadMetadata(tx, dialect, submodelID, idShortPath)
-	if err != nil {
-		return err
-	}
-
-	upload, err := metadata.resolveUpload(file, fileName, nil)
-	if err != nil {
-		return err
-	}
-
-	oldOID, err := readExistingFileOID(tx, dialect, metadata.elementID)
-	if err != nil {
-		return err
-	}
-
-	if oldOID.Valid {
-		if err := unlinkLargeObject(tx, oldOID.Int64); err != nil {
-			return err
-		}
-	}
-
-	newOID, err := createAndWriteLargeObject(tx, upload.Content)
-	if err != nil {
-		return err
-	}
-	if err := upsertFileDataOID(tx, dialect, metadata.elementID, newOID, oldOID.Valid); err != nil {
-		return err
-	}
-	return updateFileElementAttachment(tx, dialect, metadata.elementID, newOID, upload.FileName, upload.ContentType)
 }
 
 // UploadManagedFileAttachmentReaderTx stores a deduplicated internal attachment.
@@ -415,18 +430,6 @@ func (p PostgreSQLFileHandler) UploadManagedFileAttachmentReaderTx(
 	return reference, upload.ContentType, nil
 }
 
-// UploadManagedFileAttachmentTx stores a deduplicated attachment from a file.
-func (p PostgreSQLFileHandler) UploadManagedFileAttachmentTx(ctx context.Context, tx *sql.Tx, submodelID string, idShortPath string, file *os.File, fileName string) (binarycontent.Reference, string, error) {
-	var reference binarycontent.Reference
-	var contentType string
-	err := withReopenedUploadFile(file, func(uploadFile io.Reader) error {
-		var uploadErr error
-		reference, contentType, uploadErr = p.UploadManagedFileAttachmentReaderTx(ctx, tx, submodelID, idShortPath, uploadFile, fileName)
-		return uploadErr
-	})
-	return reference, contentType, err
-}
-
 type fileElementUploadMetadata struct {
 	elementID           int64
 	idShort             sql.NullString
@@ -435,32 +438,6 @@ type fileElementUploadMetadata struct {
 }
 
 const fallbackAttachmentBaseName = "file"
-
-func withReopenedUploadFile(file *os.File, useFile func(io.Reader) error) error {
-	reopenedFile, err := reopenUploadedFile(file)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = reopenedFile.Close()
-	}()
-
-	return useFile(reopenedFile)
-}
-
-func reopenUploadedFile(file *os.File) (*os.File, error) {
-	if file == nil {
-		return nil, common.NewErrBadRequest("SMREPO-UPLOADATTACHMENT-MISSINGFILE file payload is required")
-	}
-
-	filePath := filepath.Clean(file.Name())
-	// #nosec G703 -- path comes from server-created temporary file and is normalized with filepath.Clean.
-	reopenedFile, err := os.Open(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to reopen file: %w", err)
-	}
-	return reopenedFile, nil
-}
 
 func readFileElementUploadMetadata(tx *sql.Tx, dialect goqu.DialectWrapper, submodelID string, idShortPath string) (fileElementUploadMetadata, error) {
 	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseIDForUpdate(tx, submodelID)
@@ -534,98 +511,6 @@ func readExistingFileOID(tx *sql.Tx, dialect goqu.DialectWrapper, elementID int6
 	return oldOID, nil
 }
 
-func unlinkLargeObject(tx *sql.Tx, oid int64) error {
-	if _, err := tx.Exec(`SELECT lo_unlink($1)`, oid); err != nil {
-		return fmt.Errorf("failed to delete old large object: %w", err)
-	}
-	return nil
-}
-
-func createAndWriteLargeObject(tx *sql.Tx, file io.Reader) (int64, error) {
-	var newOID int64
-	if err := tx.QueryRow(`SELECT lo_create(0)`).Scan(&newOID); err != nil {
-		return 0, fmt.Errorf("failed to create large object: %w", err)
-	}
-
-	var loFD int
-	if err := tx.QueryRow(`SELECT lo_open($1, $2)`, newOID, 0x00020000).Scan(&loFD); err != nil {
-		return 0, fmt.Errorf("failed to open large object: %w", err)
-	}
-	if err := writeLargeObject(tx, file, loFD); err != nil {
-		return 0, err
-	}
-	return newOID, nil
-}
-
-func writeLargeObject(tx *sql.Tx, file io.Reader, loFD int) error {
-	buffer := make([]byte, 8192)
-	for {
-		n, readErr := file.Read(buffer)
-		if n > 0 {
-			if _, err := tx.Exec(`SELECT lowrite($1, $2)`, loFD, buffer[:n]); err != nil {
-				_, _ = tx.Exec(`SELECT lo_close($1)`, loFD)
-				return fmt.Errorf("failed to write to large object: %w", err)
-			}
-		}
-		if readErr != nil {
-			if readErr == io.EOF {
-				break
-			}
-			_, _ = tx.Exec(`SELECT lo_close($1)`, loFD)
-			return fmt.Errorf("failed to read file: %w", readErr)
-		}
-	}
-	if _, err := tx.Exec(`SELECT lo_close($1)`, loFD); err != nil {
-		return fmt.Errorf("failed to close large object: %w", err)
-	}
-	return nil
-}
-
-func upsertFileDataOID(tx *sql.Tx, dialect goqu.DialectWrapper, elementID int64, oid int64, exists bool) error {
-	if exists {
-		updateQuery, updateArgs, err := dialect.Update("file_data").
-			Set(goqu.Record{"file_oid": oid}).
-			Where(goqu.C("id").Eq(elementID)).
-			ToSQL()
-		if err != nil {
-			return fmt.Errorf("failed to build update query: %w", err)
-		}
-		if _, err = tx.Exec(updateQuery, updateArgs...); err != nil {
-			return fmt.Errorf("failed to update file_oid: %w", err)
-		}
-		return nil
-	}
-
-	insertQuery, insertArgs, err := dialect.Insert("file_data").
-		Rows(goqu.Record{"id": elementID, "file_oid": oid}).
-		ToSQL()
-	if err != nil {
-		return fmt.Errorf("failed to build insert query: %w", err)
-	}
-	if _, err = tx.Exec(insertQuery, insertArgs...); err != nil {
-		return fmt.Errorf("failed to insert file_oid: %w", err)
-	}
-	return nil
-}
-
-func updateFileElementAttachment(tx *sql.Tx, dialect goqu.DialectWrapper, elementID int64, oid int64, fileName string, contentType string) error {
-	updateFileElementQuery, updateFileElementArgs, err := dialect.Update("file_element").
-		Set(goqu.Record{
-			"value":        fmt.Sprintf("%d", oid),
-			"file_name":    fileName,
-			"content_type": contentType,
-		}).
-		Where(goqu.C("id").Eq(elementID)).
-		ToSQL()
-	if err != nil {
-		return fmt.Errorf("failed to build file_element update query: %w", err)
-	}
-	if _, err = tx.Exec(updateFileElementQuery, updateFileElementArgs...); err != nil {
-		return fmt.Errorf("failed to update file_element value: %w", err)
-	}
-	return nil
-}
-
 func updateManagedFileElementAttachment(tx *sql.Tx, dialect goqu.DialectWrapper, reference binarycontent.Reference, contentType string) error {
 	query, args, err := dialect.Update("file_element").Set(goqu.Record{
 		"value": reference.ManagedPath(), "file_name": reference.SafeFileName, "content_type": contentType,
@@ -660,142 +545,6 @@ func deleteManagedFileReference(tx *sql.Tx, elementID int64) error {
 		return common.NewInternalServerError("SMREPO-FILEREFERENCE-DELETE " + err.Error())
 	}
 	return nil
-}
-
-// DownloadFileAttachment retrieves a file from PostgreSQL's Large Object system.
-// This method reads the file content based on the OID stored in file_data.
-//
-// Parameters:
-//   - submodelID: ID of the parent submodel
-//   - idShortPath: Path to the file element within the submodel
-//
-// Returns:
-//   - []byte: The file content
-//   - string: The content type
-//   - error: Error if the download operation fails
-func (p PostgreSQLFileHandler) DownloadFileAttachment(submodelID string, idShortPath string) ([]byte, string, string, error) {
-	tx, err := p.db.Begin()
-	if err != nil {
-		return nil, "", "", common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-STARTTX " + err.Error())
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-
-	metadata, err := readLegacyDownloadFileMetadata(tx, submodelID, idShortPath)
-	if err != nil {
-		return nil, "", "", err
-	}
-	fileContent, err := readLegacyLargeObjectContent(tx, metadata.oid)
-	if err != nil {
-		return nil, "", "", err
-	}
-	if err = common.CommitTransaction(tx); err != nil {
-		return nil, "", "", common.CommitError("SMREPO-DOWNLOADATTACHMENT-COMMIT", err)
-	}
-	committed = true
-	return fileContent, metadata.contentType, resolveDownloadFileName(metadata.fileName, metadata.fileValue, idShortPath), nil
-}
-
-type legacyDownloadFileMetadata struct {
-	contentType string
-	fileName    sql.NullString
-	fileValue   sql.NullString
-	oid         int64
-}
-
-func readLegacyDownloadFileMetadata(tx *sql.Tx, submodelID string, idShortPath string) (legacyDownloadFileMetadata, error) {
-	dialect := goqu.Dialect("postgres")
-	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseID(tx, submodelID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return legacyDownloadFileMetadata{}, common.NewErrNotFound("SMREPO-DOWNLOADATTACHMENT-NOTFOUND submodel not found")
-		}
-		return legacyDownloadFileMetadata{}, common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-SUBMODEL " + err.Error())
-	}
-	metadata, err := readLegacyFileElementMetadata(tx, dialect, int64(submodelDatabaseID), idShortPath)
-	if err != nil {
-		return legacyDownloadFileMetadata{}, err
-	}
-	oid, err := readLegacyFileOIDWithoutContext(tx, dialect, metadata.elementID)
-	if err != nil {
-		return legacyDownloadFileMetadata{}, err
-	}
-	return legacyDownloadFileMetadata{
-		contentType: metadata.contentType, fileName: metadata.fileName, fileValue: metadata.fileValue, oid: oid,
-	}, nil
-}
-
-type legacyFileElementMetadata struct {
-	elementID   int64
-	contentType string
-	fileName    sql.NullString
-	fileValue   sql.NullString
-}
-
-func readLegacyFileElementMetadata(tx *sql.Tx, dialect goqu.DialectWrapper, submodelDatabaseID int64, idShortPath string) (legacyFileElementMetadata, error) {
-	query, args, err := dialect.From("submodel_element").
-		InnerJoin(goqu.T("file_element"), goqu.On(goqu.I("submodel_element.id").Eq(goqu.I("file_element.id")))).
-		Select("submodel_element.id", "file_element.content_type", "file_element.file_name", "file_element.value").
-		Where(goqu.C("submodel_id").Eq(submodelDatabaseID), goqu.C("idshort_path").Eq(idShortPath)).ToSQL()
-	if err != nil {
-		return legacyFileElementMetadata{}, common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-BUILDELEMENT " + err.Error())
-	}
-	var metadata legacyFileElementMetadata
-	if err = tx.QueryRow(query, args...).Scan(&metadata.elementID, &metadata.contentType, &metadata.fileName, &metadata.fileValue); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return legacyFileElementMetadata{}, common.NewErrNotFound("SMREPO-DOWNLOADATTACHMENT-NOTFOUND file element not found")
-		}
-		return legacyFileElementMetadata{}, common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-ELEMENT " + err.Error())
-	}
-	return metadata, nil
-}
-
-func readLegacyLargeObjectContent(tx *sql.Tx, oid int64) ([]byte, error) {
-	dialect := goqu.Dialect("postgres")
-	openQuery, openArgs, err := dialect.Select(goqu.Func("lo_open", goqu.V(oid), goqu.V(0x00040000))).ToSQL()
-	if err != nil {
-		return nil, common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-BUILDOPENLO " + err.Error())
-	}
-	var descriptor int
-	if err = tx.QueryRow(openQuery, openArgs...).Scan(&descriptor); err != nil {
-		return nil, common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-OPENLO " + err.Error())
-	}
-	readQuery, readArgs, err := dialect.Select(goqu.Func("loread", goqu.V(descriptor), goqu.V(8192))).ToSQL()
-	if err != nil {
-		return nil, common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-BUILDREADLO " + err.Error())
-	}
-	closeQuery, closeArgs, err := dialect.Select(goqu.Func("lo_close", goqu.V(descriptor))).ToSQL()
-	if err != nil {
-		return nil, common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-BUILDCLOSELO " + err.Error())
-	}
-	var fileContent []byte
-	for {
-		var bytesRead []byte
-		if err := tx.QueryRow(readQuery, readArgs...).Scan(&bytesRead); err != nil {
-			_, _ = tx.Exec(closeQuery, closeArgs...)
-			return nil, common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-READLO " + err.Error())
-		}
-		if len(bytesRead) == 0 {
-			break
-		}
-		fileContent = append(fileContent, bytesRead...)
-	}
-	if _, err := tx.Exec(closeQuery, closeArgs...); err != nil {
-		return nil, common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-CLOSELO " + err.Error())
-	}
-	return fileContent, nil
-}
-
-func readLegacyFileOIDWithoutContext(tx *sql.Tx, dialect goqu.DialectWrapper, elementID int64) (int64, error) {
-	query, args, err := dialect.From("file_data").Select("file_oid").Where(goqu.C("id").Eq(elementID)).ToSQL()
-	if err != nil {
-		return 0, common.NewInternalServerError("SMREPO-DOWNLOADATTACHMENT-BUILDLEGACY " + err.Error())
-	}
-	return scanLegacyFileOID(tx.QueryRow(query, args...))
 }
 
 // DownloadManagedFileAttachment reads canonical content through its owning File SME.
@@ -839,45 +588,6 @@ func (p PostgreSQLFileHandler) DownloadManagedFileAttachment(ctx context.Context
 	}
 	committed = true
 	return content, metadata.contentType, metadata.fileName, nil
-}
-
-// StreamManagedFileAttachment supplies attachment metadata and a bounded-memory reader.
-//
-// Parameters:
-//   - ctx: Request context preserving authorization and cancellation.
-//   - submodelID: Identifier of the attachment's parent submodel.
-//   - idShortPath: Path of the File submodel element.
-//   - consume: Callback receiving content type, filename, known size, and a scoped reader.
-//
-// Returns:
-//   - error: Lookup, consumer, stream, or transaction error.
-func (p PostgreSQLFileHandler) StreamManagedFileAttachment(
-	ctx context.Context,
-	submodelID string,
-	idShortPath string,
-	consume func(string, string, int64, io.Reader) error,
-) error {
-	if consume == nil {
-		return common.NewInternalServerError("SMREPO-STREAMATTACHMENT-NILCONSUMER stream consumer is required")
-	}
-	tx, err := p.db.BeginTx(ctx, nil)
-	if err != nil {
-		return common.NewInternalServerError("SMREPO-STREAMATTACHMENT-STARTTX " + err.Error())
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-	if err = p.StreamManagedFileAttachmentTx(ctx, tx, submodelID, idShortPath, consume); err != nil {
-		return err
-	}
-	if err = common.CommitTransaction(tx); err != nil {
-		return common.CommitError("SMREPO-STREAMATTACHMENT-COMMIT", err)
-	}
-	committed = true
-	return nil
 }
 
 // StreamManagedFileAttachmentTx supplies attachment metadata and a
@@ -1029,123 +739,6 @@ func scanLegacyFileOID(row *sql.Row) (int64, error) {
 	return oid.Int64, nil
 }
 
-// DeleteFileAttachment deletes a file from PostgreSQL's Large Object system.
-// This method removes the Large Object and clears the file_data entry, setting the File SME value to empty.
-//
-// Parameters:
-//   - submodelID: ID of the parent submodel
-//   - idShortPath: Path to the file element within the submodel
-//
-// Returns:
-//   - error: Error if the deletion operation fails
-func (p PostgreSQLFileHandler) DeleteFileAttachment(submodelID string, idShortPath string) error {
-	tx, err := p.db.Begin()
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-
-	if err := p.DeleteFileAttachmentTx(tx, submodelID, idShortPath); err != nil {
-		return err
-	}
-	if err := common.CommitTransaction(tx); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
-	}
-	committed = true
-	return nil
-}
-
-// DeleteFileAttachmentTx deletes attachment content using the provided transaction.
-func (p PostgreSQLFileHandler) DeleteFileAttachmentTx(tx *sql.Tx, submodelID string, idShortPath string) error {
-	dialect := goqu.Dialect("postgres")
-
-	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseIDForUpdate(tx, submodelID)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return common.NewErrNotFound("submodel not found")
-		}
-		return fmt.Errorf("failed to get submodel database ID: %w", err)
-	}
-
-	// Get the submodel element ID
-	var submodelElementID int64
-	query, args, err := dialect.From("submodel_element").
-		Select("id").
-		Where(
-			goqu.C("submodel_id").Eq(submodelDatabaseID),
-			goqu.C("idshort_path").Eq(idShortPath),
-		).
-		ToSQL()
-	if err != nil {
-		return fmt.Errorf("failed to build query: %w", err)
-	}
-
-	err = tx.QueryRow(query, args...).Scan(&submodelElementID)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return common.NewErrNotFound("file element not found")
-		}
-		return fmt.Errorf("failed to get file element: %w", err)
-	}
-
-	// Get the file OID from file_data
-	var fileOID sql.NullInt64
-	fileDataQuery, fileDataArgs, err := dialect.From("file_data").
-		Select("file_oid").
-		Where(goqu.C("id").Eq(submodelElementID)).
-		ToSQL()
-	if err != nil {
-		return fmt.Errorf("failed to build file_data query: %w", err)
-	}
-
-	err = tx.QueryRow(fileDataQuery, fileDataArgs...).Scan(&fileOID)
-	if err != nil && err != sql.ErrNoRows {
-		return fmt.Errorf("failed to get file OID: %w", err)
-	}
-
-	// If an OID exists, delete the Large Object
-	if fileOID.Valid {
-		_, err = tx.Exec(`SELECT lo_unlink($1)`, fileOID.Int64)
-		if err != nil {
-			return fmt.Errorf("failed to delete large object: %w", err)
-		}
-
-		// Delete the file_data entry
-		deleteQuery, deleteArgs, err := dialect.Delete("file_data").
-			Where(goqu.C("id").Eq(submodelElementID)).
-			ToSQL()
-		if err != nil {
-			return fmt.Errorf("failed to build delete query: %w", err)
-		}
-
-		_, err = tx.Exec(deleteQuery, deleteArgs...)
-		if err != nil {
-			return fmt.Errorf("failed to delete file_data: %w", err)
-		}
-	}
-
-	// Clear the value in file_element (set to empty string)
-	updateQuery, updateArgs, err := dialect.Update("file_element").
-		Set(goqu.Record{"value": ""}).
-		Where(goqu.C("id").Eq(submodelElementID)).
-		ToSQL()
-	if err != nil {
-		return fmt.Errorf("failed to build update query: %w", err)
-	}
-
-	_, err = tx.Exec(updateQuery, updateArgs...)
-	if err != nil {
-		return fmt.Errorf("failed to update file_element: %w", err)
-	}
-
-	return nil
-}
-
 // DeleteManagedFileAttachmentTx removes canonical and legacy attachment associations.
 func (p PostgreSQLFileHandler) DeleteManagedFileAttachmentTx(ctx context.Context, tx *sql.Tx, submodelID string, idShortPath string) error {
 	dialect := goqu.Dialect("postgres")
@@ -1171,8 +764,11 @@ func (p PostgreSQLFileHandler) DeleteManagedFileAttachmentTx(ctx context.Context
 }
 
 func removeLOFile(tx *sql.Tx, oldOID sql.NullInt64, dialect goqu.DialectWrapper, elementID int64) error {
-	_, err := tx.Exec(`SELECT lo_unlink($1)`, oldOID.Int64)
+	unlinkQuery, unlinkArgs, err := dialect.Select(goqu.Func("lo_unlink", oldOID.Int64)).Prepared(true).ToSQL()
 	if err != nil {
+		return fmt.Errorf("failed to build large object delete query: %w", err)
+	}
+	if _, err = tx.Exec(unlinkQuery, unlinkArgs...); err != nil {
 		return fmt.Errorf("failed to delete large object: %w", err)
 	}
 

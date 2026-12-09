@@ -51,178 +51,6 @@ import (
 	jsoniter "github.com/json-iterator/go"
 )
 
-// GetSMEHandler creates the appropriate CRUD handler for a submodel element.
-//
-// This function uses the Factory Pattern to instantiate the correct handler based on
-// the model type of the provided submodel element. It provides a clean, type-safe way
-// to obtain handlers without requiring client code to know the concrete handler types.
-//
-// Parameters:
-//   - submodelElement: The submodel element for which to create a handler
-//   - db: Database connection to be used by the handler
-//
-// Returns:
-//   - PostgreSQLSMECrudInterface: Type-specific handler implementing CRUD operations
-//   - error: An error if the model type is unsupported or handler creation fails
-func GetSMEHandler(submodelElement types.ISubmodelElement, db *sql.DB) (PostgreSQLSMECrudInterface, error) {
-	return GetSMEHandlerByModelType(submodelElement.ModelType(), db)
-}
-
-// GetSMEHandlerByModelType creates a handler by model type string.
-//
-// This function implements the Single Responsibility Principle by focusing solely on
-// the logic for determining and instantiating the correct handler based on a model
-// type string. It supports all AAS submodel element types defined in the specification.
-//
-// Supported model types:
-//   - AnnotatedRelationshipElement: Relationship with annotations
-//   - BasicEventElement: Event element for monitoring and notifications
-//   - Blob: Binary data element
-//   - Capability: Functional capability description
-//   - Entity: Logical or physical entity
-//   - File: File reference element
-//   - MultiLanguageProperty: Property with multi-language support
-//   - Operation: Invocable operation
-//   - Property: Single-valued property
-//   - Range: Value range element
-//   - ReferenceElement: Reference to another element
-//   - RelationshipElement: Relationship between elements
-//   - SubmodelElementCollection: Collection of submodel elements
-//   - SubmodelElementList: Ordered list of submodel elements
-//
-// Parameters:
-//   - modelType: String representation of the submodel element type
-//   - db: Database connection to be used by the handler
-//
-// Returns:
-//   - PostgreSQLSMECrudInterface: Type-specific handler implementing CRUD operations
-//   - error: An error if the model type is unsupported or handler creation fails
-func GetSMEHandlerByModelType(modelType types.ModelType, db *sql.DB) (PostgreSQLSMECrudInterface, error) {
-	// Use the centralized handler registry for cleaner factory pattern
-	return GetHandlerFromRegistry(modelType, db)
-}
-
-// UpdateNestedElements updates nested submodel elements based on value-only patches.
-//
-// Parameters:
-//   - db: Database connection
-//   - elems: List of elements to process
-//   - idShortOrPath: idShort or hierarchical path of the root element
-//   - submodelID: ID of the parent submodel
-//
-// Returns:
-//   - error: Error if update fails
-func UpdateNestedElements(db *sql.DB, elems []SubmodelElementToProcess, idShortOrPath string, submodelID string, tx *sql.Tx, isPut bool) error {
-	localTx := tx
-	var err error
-	if tx == nil {
-		var cu func(*error)
-		localTx, cu, err = common.StartTransaction(db)
-		if err != nil {
-			return err
-		}
-
-		defer cu(&err)
-	}
-	for _, elem := range elems {
-		if elem.IdShortPath == idShortOrPath {
-			continue // Skip the root element as it's already processed
-		}
-		modelType := elem.Element.ModelType()
-		if modelType == types.ModelTypeFile {
-			// We have to check the database because File could be ambiguous between File and Blob
-			actual, err := GetModelTypeByIdShortPathAndSubmodelID(db, submodelID, elem.IdShortPath)
-			if err != nil {
-				return err
-			}
-			if actual == nil {
-				return common.NewErrNotFound("SMREPO-UPDNESTED-NOTFOUND Submodel-Element ID-Short: " + elem.IdShortPath)
-			}
-
-			modelType = *actual
-		}
-		handler, err := GetSMEHandlerByModelType(modelType, db)
-		if err != nil {
-			return err
-		}
-		err = handler.Update(submodelID, elem.IdShortPath, elem.Element, localTx, isPut)
-		if err != nil {
-			return err
-		}
-	}
-
-	if tx == nil {
-		if err = common.CommitTransaction(localTx); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// GetModelTypeByIdShortPathAndSubmodelID retrieves the model type of a submodel element
-//
-// Parameters:
-// - db: Database connection
-// - submodelID: ID of the parent submodel
-//
-// - idShortOrPath: idShort or hierarchical path of the submodel element
-// Returns:
-// - string: Model type of the submodel element
-// - error: Error if retrieval fails or element is not found
-func GetModelTypeByIdShortPathAndSubmodelID(db *sql.DB, submodelID string, idShortOrPath string) (*types.ModelType, error) {
-	return getModelTypeByIdShortPathAndSubmodelID(db, submodelID, idShortOrPath)
-}
-
-// GetModelTypeByIdShortPathAndSubmodelIDTx retrieves the model type within an existing transaction.
-func GetModelTypeByIdShortPathAndSubmodelIDTx(tx *sql.Tx, submodelID string, idShortOrPath string) (*types.ModelType, error) {
-	return getModelTypeByIdShortPathAndSubmodelID(tx, submodelID, idShortOrPath)
-}
-
-type queryRower interface {
-	QueryRow(query string, args ...any) *sql.Row
-}
-
-func getModelTypeByIdShortPathAndSubmodelID(queryer queryRower, submodelID string, idShortOrPath string) (*types.ModelType, error) {
-	dialect := goqu.Dialect("postgres")
-	resolveQuery, resolveArgs, err := dialect.From("submodel").
-		Select("id").
-		Where(goqu.C("submodel_identifier").Eq(submodelID)).
-		ToSQL()
-	if err != nil {
-		return nil, err
-	}
-
-	var submodelDatabaseID int
-	err = queryer.QueryRow(resolveQuery, resolveArgs...).Scan(&submodelDatabaseID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, common.NewErrNotFound("SMREPO-GETMODELTYPE-SMNOTFOUND Submodel with ID '" + submodelID + "' not found")
-		}
-		return nil, err
-	}
-
-	query, args, err := dialect.From("submodel_element").
-		Select("model_type").
-		Where(
-			goqu.C("submodel_id").Eq(submodelDatabaseID),
-			goqu.C("idshort_path").Eq(idShortOrPath),
-		).
-		ToSQL()
-	if err != nil {
-		return nil, err
-	}
-
-	var modelType types.ModelType
-	err = queryer.QueryRow(query, args...).Scan(&modelType)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, common.NewErrNotFound("SMREPO-GETMODELTYPE-NOTFOUND Submodel-Element ID-Short: " + idShortOrPath)
-		}
-		return nil, err
-	}
-	return &modelType, nil
-}
-
 // DeleteSubmodelElementByPath removes a submodel element by its idShort or path including all nested elements.
 //
 // This function performs cascading deletion of a submodel element and its entire subtree.
@@ -530,26 +358,6 @@ func updateListChildPosition(tx *sql.Tx, submodelDatabaseID int, childID int, ne
 	return nil
 }
 
-// InsertSubmodelElements inserts submodel elements with maximum throughput while preserving
-// data-equivalent persistence semantics of BatchInsert.
-//
-// It flattens the full element tree, inserts base records depth-wise in large batches, then
-// performs bulk inserts for payloads and type-specific records.
-//
-//nolint:revive // cognitive-complexity is acceptable for performance-focused persistence orchestration
-func InsertSubmodelElements(db *sql.DB, submodelID string, elements []types.ISubmodelElement, tx *sql.Tx, ctx *BatchInsertContext) ([]int, error) {
-	return insertSubmodelElements(nil, common.ExecutePostgreSQLBatchInTransactionWithoutContext, db, elements, tx, ctx, nil, func(localTx *sql.Tx) (int, error) {
-		submodelDatabaseID, submodelDatabaseIDErr := persistenceutils.GetSubmodelDatabaseID(localTx, submodelID)
-		if submodelDatabaseIDErr != nil {
-			if errors.Is(submodelDatabaseIDErr, sql.ErrNoRows) {
-				return 0, common.NewErrNotFound("SMREPO-INSSME-SMNOTFOUND Submodel with ID '" + submodelID + "' not found")
-			}
-			return 0, common.NewInternalServerError("SMREPO-INSSME-GETSMDATABASEID " + submodelDatabaseIDErr.Error())
-		}
-		return submodelDatabaseID, nil
-	})
-}
-
 // InsertSubmodelElementsForSubmodelDatabaseID inserts submodel elements when the caller already knows the submodel database ID.
 func InsertSubmodelElementsForSubmodelDatabaseID(db *sql.DB, submodelDatabaseID int, elements []types.ISubmodelElement, tx *sql.Tx, ctx *BatchInsertContext) ([]int, error) {
 	return insertSubmodelElements(nil, common.ExecutePostgreSQLBatchInTransactionWithoutContext, db, elements, tx, ctx, nil, func(_ *sql.Tx) (int, error) {
@@ -572,6 +380,17 @@ func InsertSubmodelElementsForSubmodelDatabaseIDContext(requestCtx context.Conte
 		}
 		return submodelDatabaseID, nil
 	})
+}
+
+func executeInsertBatch(executeBatch func(*sql.Tx, []common.PostgreSQLBatchStatement) error, tx *sql.Tx, batch *common.PostgreSQLBatch) error {
+	batchErr := executeBatch(tx, batch.Statements())
+	if batchErr == nil {
+		return nil
+	}
+	if mappedErr := mapConflictInsertError(batchErr); mappedErr != nil {
+		return mappedErr
+	}
+	return fmt.Errorf("%s %w", common.NewInternalServerError("SMREPO-INSSME-EXECBATCH"), batchErr)
 }
 
 func insertSubmodelElements(requestCtx *context.Context, executeBatch func(*sql.Tx, []common.PostgreSQLBatchStatement) error, db *sql.DB, elements []types.ISubmodelElement, tx *sql.Tx, ctx *BatchInsertContext, batch *common.PostgreSQLBatch, resolveSubmodelDatabaseID func(*sql.Tx) (int, error)) ([]int, error) {
@@ -653,12 +472,10 @@ func insertSubmodelElements(requestCtx *context.Context, executeBatch func(*sql.
 		return nil, err
 	}
 
-	if batchErr := executeBatch(localTx, batch.Statements()); batchErr != nil {
-		if mappedErr := mapConflictInsertError(batchErr); mappedErr != nil {
-			err = mappedErr
-		} else {
-			err = fmt.Errorf("%s %w", common.NewInternalServerError("SMREPO-INSSME-EXECBATCH"), batchErr)
-		}
+	if err = executeInsertBatch(executeBatch, localTx, batch); err != nil {
+		return nil, err
+	}
+	if err = clearInsertedForeignManagedFileValues(requestCtx, localTx, ctx, nodes); err != nil {
 		return nil, err
 	}
 

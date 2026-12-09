@@ -56,7 +56,7 @@ type HTTPServerRunner struct {
 // signal.NotifyContext. Callers should defer the cancel function in main so the
 // signal handler is released when the service exits.
 func SignalContext() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.TODO(), os.Interrupt, syscall.SIGTERM)
+	return signal.NotifyContext(context.TODO(), os.Interrupt, syscall.SIGTERM) //nolint:forbidigo // process root context
 }
 
 // ServerAddress returns the HTTP listen address from cfg.Host and cfg.Port.
@@ -78,7 +78,7 @@ func ServerAddress(cfg ServerConfig) string {
 func NewConfiguredHTTPServer(ctx context.Context, cfg ServerConfig, handler http.Handler) *http.Server {
 	baseCtx := ctx
 	if baseCtx == nil {
-		baseCtx = context.TODO()
+		baseCtx = context.TODO() //nolint:forbidigo // fallback when the caller passes a nil context
 	}
 	return &http.Server{
 		Addr:              ServerAddress(cfg),

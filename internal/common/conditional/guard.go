@@ -74,11 +74,6 @@ func (g *Guard) Wrap(pattern string, next http.Handler) http.Handler {
 	})
 }
 
-// WrapFunc is Wrap for handler functions.
-func (g *Guard) WrapFunc(pattern string, next http.HandlerFunc) http.HandlerFunc {
-	return g.Wrap(pattern, next).ServeHTTP
-}
-
 func (g *Guard) newState(r *http.Request, policy RoutePolicy) *State {
 	state := &State{
 		method:         r.Method,

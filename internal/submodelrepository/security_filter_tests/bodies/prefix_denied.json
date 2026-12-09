@@ -1,0 +1,13 @@
+{
+  "id": "urn:example:tenantXa:submodel",
+  "idShort": "TenantXa",
+  "modelType": "Submodel",
+  "submodelElements": [
+    {
+      "idShort": "Restricted",
+      "modelType": "Property",
+      "valueType": "xs:string",
+      "value": "Restricted-value"
+    }
+  ]
+}

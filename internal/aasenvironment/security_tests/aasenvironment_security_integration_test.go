@@ -644,11 +644,16 @@ func equalsQueryCondition(field string, value string) map[string]any {
 
 func assertAuthorizedAASQueryIDs(t *testing.T, bearerToken string, condition map[string]any, expectedIDs ...string) {
 	t.Helper()
+	assertAuthorizedQueryIDs(t, "/query/shells", bearerToken, condition, expectedIDs...)
+}
+
+func assertAuthorizedQueryIDs(t *testing.T, path string, bearerToken string, condition map[string]any, expectedIDs ...string) {
+	t.Helper()
 
 	body, err := json.Marshal(map[string]any{"$condition": condition})
 	require.NoError(t, err)
-	status, response := doAuthorizedRequest(t, http.MethodPost, testBaseURL+"/query/shells", string(body), bearerToken)
-	require.Equalf(t, http.StatusOK, status, "AAS query failed: %s", response)
+	status, response := doAuthorizedRequest(t, http.MethodPost, testBaseURL+path, string(body), bearerToken)
+	require.Equalf(t, http.StatusOK, status, "query %s failed: %s", path, response)
 
 	var page struct {
 		Result []struct {
@@ -657,8 +662,8 @@ func assertAuthorizedAASQueryIDs(t *testing.T, bearerToken string, condition map
 	}
 	require.NoError(t, json.Unmarshal([]byte(response), &page))
 	actualIDs := make([]string, 0, len(page.Result))
-	for _, shell := range page.Result {
-		actualIDs = append(actualIDs, shell.ID)
+	for _, item := range page.Result {
+		actualIDs = append(actualIDs, item.ID)
 	}
 	require.ElementsMatch(t, expectedIDs, actualIDs)
 }

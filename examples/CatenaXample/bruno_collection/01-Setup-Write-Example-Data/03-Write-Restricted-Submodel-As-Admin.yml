@@ -36,13 +36,35 @@ http:
             "idShort": "PublicPartType",
             "modelType": "Property",
             "valueType": "xs:string",
-            "value": "PUBLIC-TYPE"
+            "value": "PUBLIC-TYPE",
+            "supplementalSemanticIds": [
+              {
+                "type": "ExternalReference",
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "PUBLIC_READABLE"
+                  }
+                ]
+              }
+            ]
           },
           {
             "idShort": "PartnerSerialNumber",
             "modelType": "Property",
             "valueType": "xs:string",
-            "value": "SECRET-001"
+            "value": "SECRET-001",
+            "supplementalSemanticIds": [
+              {
+                "type": "ExternalReference",
+                "keys": [
+                  {
+                    "type": "GlobalReference",
+                    "value": "BPN_COMPANY_001"
+                  }
+                ]
+              }
+            ]
           }
         ]
       }

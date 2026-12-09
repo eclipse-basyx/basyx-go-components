@@ -58,45 +58,6 @@ import (
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 )
 
-// InsertAssetAdministrationShellDescriptor creates a new AssetAdministrationShellDescriptor
-// and all its related entities (display name, description, administration,
-// endpoints, specific asset IDs, extensions and submodel descriptors).
-//
-// The operation runs in its own database transaction. If any part of the write
-// fails, the transaction is rolled back and no partial data is left behind.
-//
-// Parameters:
-//   - ctx: request context used for cancellation/deadlines
-//   - db:  open SQL database handle
-//   - aasd: descriptor to persist
-//
-// Returns an error when SQL building/execution fails or when writing any of the
-// dependent rows fails. Errors are wrapped into common errors where relevant.
-func InsertAssetAdministrationShellDescriptor(ctx context.Context, db *sql.DB, aasd model.AssetAdministrationShellDescriptor) (model.AssetAdministrationShellDescriptor, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.AssetAdministrationShellDescriptor{}, common.NewInternalServerError("Failed to start postgres transaction. See console for information.")
-	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			_ = tx.Rollback()
-		}
-	}()
-	if err = InsertAdministrationShellDescriptorTx(ctx, tx, aasd); err != nil {
-		_ = tx.Rollback()
-		return model.AssetAdministrationShellDescriptor{}, err
-	}
-	if CanSkipPostInsertReadback(ctx) {
-		return aasd, common.CommitTransaction(tx)
-	}
-	result, err := GetAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasd.Id)
-	if err != nil {
-		_ = tx.Rollback()
-		return model.AssetAdministrationShellDescriptor{}, err
-	}
-	return result, common.CommitTransaction(tx)
-}
-
 // CanSkipCreateReadback reports whether create readback can be skipped.
 //
 // Route-level authorization has already run, so readback is only required when
@@ -383,26 +344,6 @@ func buildAASDescriptorUpdateRecord(
 	return record
 }
 
-// GetAssetAdministrationShellDescriptorByID returns a fully materialized
-// AssetAdministrationShellDescriptor by its AAS Id string.
-//
-// The function loads optional related entities (administration, display name,
-// description, endpoints, specific asset IDs, extensions and submodel
-// descriptors) concurrently to minimize latency. If the AAS does not exist, a
-// NotFound error is returned.
-func GetAssetAdministrationShellDescriptorByID(
-	ctx context.Context, db *sql.DB, aasIdentifier string,
-) (model.AssetAdministrationShellDescriptor, error) {
-	result, _, err := listAssetAdministrationShellDescriptorsSingleStatement(ctx, db, 1, "", "", "", aasIdentifier, time.Time{}, time.Time{})
-	if err != nil {
-		return model.AssetAdministrationShellDescriptor{}, err
-	}
-	if len(result) != 1 {
-		return model.AssetAdministrationShellDescriptor{}, common.NewErrNotFound("AAS Descriptor not found")
-	}
-	return result[0], nil
-}
-
 // GetAssetAdministrationShellDescriptorByIDTx returns a fully materialized
 // AssetAdministrationShellDescriptor by its AAS Id string using the provided
 // transaction. It avoids concurrent queries, which are unsafe on *sql.Tx.
@@ -417,36 +358,6 @@ func GetAssetAdministrationShellDescriptorByIDTx(
 		return model.AssetAdministrationShellDescriptor{}, common.NewErrNotFound("AAS Descriptor not found")
 	}
 	return result[0], nil
-}
-
-// DeleteAssetAdministrationShellDescriptorByID deletes the descriptor for the
-// given AAS Id string. Deletion happens on the base descriptor row with ON
-// DELETE CASCADE removing dependent rows.
-//
-// The delete runs in its own transaction.
-func DeleteAssetAdministrationShellDescriptorByID(ctx context.Context, db *sql.DB, aasIdentifier string) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return common.NewInternalServerError("Failed to start postgres transaction. See console for information.")
-	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	_, err = GetAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasIdentifier)
-	if err != nil {
-		return err
-	}
-
-	err = deleteAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasIdentifier)
-	if err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-
-	return common.CommitTransaction(tx)
 }
 
 // DeleteAssetAdministrationShellDescriptorByIDTx deletes a descriptor by AAS id

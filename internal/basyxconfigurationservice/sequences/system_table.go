@@ -26,6 +26,7 @@
 package sequences
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -73,22 +74,21 @@ func (st *SystemTable) Execute(stepIndex int) (int, error) {
 		return 1, fmt.Errorf("BASYXCFG-SYSTEM-NODB: database connection is not initialized")
 	}
 
-	if _, err := st.ctx.DB.Exec("SELECT pg_advisory_lock($1)", schemaAdvisoryLockID); err != nil {
+	session, unlock, err := lockSchema(st.ctx.Context, st.ctx.DB)
+	if err != nil {
 		return 1, fmt.Errorf("BASYXCFG-SYSTEM-LOCK: %w", err)
 	}
-	defer func() {
-		_, _ = st.ctx.DB.Exec("SELECT pg_advisory_unlock($1)", schemaAdvisoryLockID)
-	}()
+	defer unlock()
 
-	if _, err := st.ctx.DB.Exec(createSystemTableQuery); err != nil {
+	if _, err := session.ExecContext(st.ctx.Context, createSystemTableQuery); err != nil { //nolint:gocritic // goqu cannot express DDL
 		return 1, fmt.Errorf("BASYXCFG-SYSTEM-CREATETABLE: %w", err)
 	}
 
-	if _, err := st.ctx.DB.Exec(ensureSystemTableStateColumnQuery); err != nil {
+	if _, err := session.ExecContext(st.ctx.Context, ensureSystemTableStateColumnQuery); err != nil { //nolint:gocritic // goqu cannot express DDL
 		return 1, fmt.Errorf("BASYXCFG-SYSTEM-ENSURESTATE: %w", err)
 	}
 
-	if err := seedSystemTableIfMissing(st.ctx.DB); err != nil {
+	if err := seedSystemTableIfMissing(st.ctx.Context, session); err != nil {
 		return 1, fmt.Errorf("BASYXCFG-SYSTEM-SEEDVERSION: %w", err)
 	}
 
@@ -101,7 +101,7 @@ func (st *SystemTable) GetDescription(stepIndex int) string {
 	return fmt.Sprintf("[Step %d] Initializing system table", stepIndex)
 }
 
-func seedSystemTableIfMissing(db *sql.DB) error {
+func seedSystemTableIfMissing(ctx context.Context, session schemaSession) error {
 	existsQuery, _, err := goqu.Dialect("postgres").
 		From(goqu.T("basyxsystem")).
 		Select(goqu.C("identifier")).
@@ -112,7 +112,7 @@ func seedSystemTableIfMissing(db *sql.DB) error {
 	}
 
 	var identifier int64
-	err = db.QueryRow(existsQuery).Scan(&identifier)
+	err = session.QueryRowContext(ctx, existsQuery).Scan(&identifier)
 	if err == nil {
 		return nil
 	}
@@ -131,13 +131,13 @@ func seedSystemTableIfMissing(db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("BASYXCFG-SYSTEM-BUILDSEEDINSERT: %w", err)
 	}
-	if _, err = db.Exec(insertSQL, args...); err != nil {
+	if _, err = session.ExecContext(ctx, insertSQL, args...); err != nil {
 		return fmt.Errorf("BASYXCFG-SYSTEM-INSERTSEED: %w", err)
 	}
 	return nil
 }
 
-func readCurrentSchemaVersion(db *sql.DB) (string, error) {
+func readCurrentSchemaVersion(ctx context.Context, session schemaSession) (string, error) {
 	query, _, err := goqu.Dialect("postgres").
 		From(goqu.T("basyxsystem")).
 		Select(goqu.C("schema_version")).
@@ -149,12 +149,12 @@ func readCurrentSchemaVersion(db *sql.DB) (string, error) {
 	}
 
 	var version string
-	err = db.QueryRow(query).Scan(&version)
+	err = session.QueryRowContext(ctx, query).Scan(&version)
 	if err == nil {
 		return strings.TrimSpace(version), nil
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		if seedErr := seedSystemTableIfMissing(db); seedErr != nil {
+		if seedErr := seedSystemTableIfMissing(ctx, session); seedErr != nil {
 			return "", fmt.Errorf("BASYXCFG-VERSION-SEED: %w", seedErr)
 		}
 		return initialSchemaVersion, nil

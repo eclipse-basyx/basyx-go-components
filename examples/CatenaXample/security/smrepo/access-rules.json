@@ -230,6 +230,35 @@
             }
           ]
         }
+      },
+      {
+        "name": "element_bpn_or_public_filter",
+        "formula": {
+          "$or": [
+            {
+              "$eq": [
+                {
+                  "$attribute": {
+                    "CLAIM": "Edc-Bpn"
+                  }
+                },
+                {
+                  "$field": "$sme#supplementalSemanticIds[].keys[].value"
+                }
+              ]
+            },
+            {
+              "$eq": [
+                {
+                  "$strVal": "PUBLIC_READABLE"
+                },
+                {
+                  "$field": "$sme#supplementalSemanticIds[].keys[].value"
+                }
+              ]
+            }
+          ]
+        }
       }
     ],
     "rules": [
@@ -269,6 +298,21 @@
           {
             "FRAGMENT": "$sm#supplementalSemanticIds[].keys[]",
             "USEFORMULA": "submodel_bpn_or_public_filter",
+            "MATCH": true
+          },
+          {
+            "FRAGMENT": "$sme",
+            "USEFORMULA": "element_bpn_or_public_filter",
+            "MATCH": true
+          },
+          {
+            "FRAGMENT": "$sme#supplementalSemanticIds[]",
+            "USEFORMULA": "element_bpn_or_public_filter",
+            "MATCH": true
+          },
+          {
+            "FRAGMENT": "$sme#supplementalSemanticIds[].keys[]",
+            "USEFORMULA": "element_bpn_or_public_filter",
             "MATCH": true
           }
         ]

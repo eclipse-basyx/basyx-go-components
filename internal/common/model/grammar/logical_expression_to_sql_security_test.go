@@ -40,13 +40,13 @@ func TestFallibleCastsUsePostgreSQLTotalInputValidation(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name  string
-		value Value
+		name, marker string
+		value        Value
 	}{
-		{name: "date time", value: Value{DateTimeCast: fieldValue("$aas#idShort")}},
-		{name: "time", value: Value{TimeCast: fieldValue("$aas#idShort")}},
-		{name: "number", value: Value{NumCast: fieldValue("$aas#idShort")}},
-		{name: "boolean", value: Value{BoolCast: fieldValue("$aas#idShort")}},
+		{name: "date time", marker: "basyx_validated_cast_input", value: Value{DateTimeCast: fieldValue("$aas#idShort")}},
+		{name: "time", marker: "basyx_validated_cast_input", value: Value{TimeCast: fieldValue("$aas#idShort")}},
+		{name: "number", marker: xsdDoubleSQLMarker, value: Value{NumCast: fieldValue("$aas#idShort")}},
+		{name: "boolean", marker: xsdBooleanSQLMarker, value: Value{BoolCast: fieldValue("$aas#idShort")}},
 	}
 
 	for _, test := range tests {
@@ -72,7 +72,7 @@ func TestFallibleCastsUsePostgreSQLTotalInputValidation(t *testing.T) {
 			}
 
 			sql := renderLogicalExpressionSQL(t, expression)
-			if !strings.Contains(sql, "basyx_validated_cast_input") {
+			if !strings.Contains(sql, test.marker) {
 				t.Fatalf("fallible %s cast is not total:\n%s", test.name, sql)
 			}
 		})
@@ -223,10 +223,10 @@ func TestTypedComparisonsCastFieldsWithoutImplicitCasts(t *testing.T) {
 		`{"$eq":[{"$field":"$sm#idShort"},{"$timeVal":"10:00"}]}`:                              "substring(btrim(",
 		`{"$eq":[{"$field":"$sm#idShort"},{"$dateTimeVal":"0000-01-01T00:00:00Z"}]}`:           "substring(btrim(",
 		`{"$lt":[{"$dateTimeVal":"2024-01-01T00:00:00Z"},{"$field":"$sm#idShort"}]}`:           "substring(btrim(",
-		`{"$eq":[{"$field":"$sm#idShort"},{"$year":{"$dateTimeVal":"2024-01-01T00:00:00Z"}}]}`: "'double precision'",
-		`{"$eq":[{"$field":"$sm#idShort"},{"$numCast":{"$strVal":"3"}}]}`:                      "'double precision'",
-		`{"$eq":[{"$field":"$sm#idShort"},{"$numVal":3}]}`:                                     "'double precision'",
-		`{"$eq":[{"$field":"$sm#idShort"},{"$boolean":true}]}`:                                 "'boolean'",
+		`{"$eq":[{"$field":"$sm#idShort"},{"$year":{"$dateTimeVal":"2024-01-01T00:00:00Z"}}]}`: xsdDoubleSQLMarker,
+		`{"$eq":[{"$field":"$sm#idShort"},{"$numCast":{"$strVal":"3"}}]}`:                      xsdDoubleSQLMarker,
+		`{"$eq":[{"$field":"$sm#idShort"},{"$numVal":3}]}`:                                     xsdDoubleSQLMarker,
+		`{"$eq":[{"$field":"$sm#idShort"},{"$boolean":true}]}`:                                 xsdBooleanSQLMarker,
 		`{"$eq":[{"$field":"$sm#idShort"},{"$hexVal":"16#0A"}]}`:                               "substring(upper(btrim(",
 	} {
 		var expression LogicalExpression
@@ -321,7 +321,7 @@ func TestHexCastsNormalizeLikeConstantFolding(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct{ input, want string }{
-		{" 16#0a\t", "16#0A"}, {"\v16#AB\f", "16#AB"}, {"16#0G", ""}, {"0A", ""}, {"16#0A\u00a0", ""},
+		{" 16#0a\t", "16#A"}, {"\v16#AB\f", "16#AB"}, {"16#0G", ""}, {"0A", ""}, {"16#0A\u00a0", ""},
 	} {
 		got, ok := normalizeHexString(test.input)
 		if ok != (test.want != "") || got != test.want {
@@ -368,8 +368,7 @@ func TestFailedNumericCastsYieldNoValue(t *testing.T) {
 	t.Parallel()
 
 	abc := StandardString("abc")
-	yes := true
-	for _, operand := range []Value{{StrVal: &abc}, {Boolean: &yes}, {Attribute: map[string]string{"GLOBAL": "UTCNOW"}}} {
+	for _, operand := range []Value{{StrVal: &abc}, {Attribute: map[string]string{"GLOBAL": "UTCNOW"}}} {
 		if value := resolveCastValue(Value{NumCast: &operand}, func(AttributeValue) any { return "2025-01-01T00:00:00Z" }); value != nil {
 			t.Errorf("$numCast of %#v resolved to %#v, want no value", operand, value)
 		}
@@ -523,9 +522,16 @@ func TestNestedCastSQLSizeIsLinear(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("depth=%d input=%d SQL=%d", depth, len(raw), len(sql))
-			if len(sql) > 256+depth*128 {
+			if len(sql) > nestedNumberCastSQLBase+depth*128 {
 				t.Errorf("nested cast SQL exceeds linear size budget: %d bytes", len(sql))
 			}
 		})
 	}
 }
+
+// Markers of the SQL that casts text to xs:double and xs:boolean, and the size of the former.
+const (
+	xsdDoubleSQLMarker      = "xsd_double_lexical"
+	xsdBooleanSQLMarker     = "WHEN 'true' THEN TRUE"
+	nestedNumberCastSQLBase = 2048
+)

@@ -56,30 +56,6 @@ type PostgreSQLAASRegistryDatabase struct {
 	cacheEnabled bool
 }
 
-// NewPostgreSQLAASRegistryDatabase creates a new PostgreSQL-backed AAS registry
-// database handle. It initializes the database using the provided DSN and
-// schema path (or the default bundled schema when empty), and configures the
-// connection pool according to the supplied limits. The returned instance can
-// be used concurrently by multiple goroutines.
-func NewPostgreSQLAASRegistryDatabase(
-	dsn string,
-	maxOpenConns int32,
-	maxIdleConns int,
-	connMaxLifetimeMinutes int,
-	cacheEnabled bool,
-) (*PostgreSQLAASRegistryDatabase, error) {
-	db, err := common.NewDatabaseConnectionWithConfig(dsn, common.PostgresConfig{
-		MaxOpenConnections:     int(maxOpenConns),
-		MaxIdleConnections:     maxIdleConns,
-		ConnMaxLifetimeMinutes: connMaxLifetimeMinutes,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return NewPostgreSQLAASRegistryDatabaseFromDB(db, cacheEnabled)
-}
-
 // NewPostgreSQLAASRegistryDatabaseFromDB creates a new backend instance from an existing DB pool.
 func NewPostgreSQLAASRegistryDatabaseFromDB(db *sql.DB, cacheEnabled bool) (*PostgreSQLAASRegistryDatabase, error) {
 	if db == nil {

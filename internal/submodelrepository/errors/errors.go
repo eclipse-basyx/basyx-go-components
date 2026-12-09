@@ -28,46 +28,8 @@ package errors
 
 import "github.com/eclipse-basyx/basyx-go-components/internal/common"
 
-// Transaction-related errors
-var (
-	// ErrTransactionCommitFailed is returned when a PostgreSQL transaction fails to commit.
-	ErrTransactionCommitFailed = common.NewInternalServerError("Failed to commit PostgreSQL transaction - no changes applied - see console for details")
-
-	// ErrTransactionBeginFailed is returned when a PostgreSQL transaction fails to begin.
-	ErrTransactionBeginFailed = common.NewInternalServerError("Failed to begin PostgreSQL transaction - no changes applied - see console for details")
-
-	// ErrTransactionRollbackFailed is returned when a PostgreSQL transaction fails to rollback.
-	ErrTransactionRollbackFailed = common.NewInternalServerError("Failed to rollback PostgreSQL transaction - see console for details")
-)
-
-// Element-related errors
-var (
-	// ErrSubmodelNotFound is returned when the requested submodel does not exist.
-	ErrSubmodelNotFound = common.NewErrNotFound("Submodel not found")
-
-	// ErrSubmodelAlreadyExists is returned when trying to create a submodel that already exists.
-	ErrSubmodelAlreadyExists = common.NewErrConflict("Submodel already exists")
-
-	// ErrSubmodelElementNotFound is returned when the requested submodel element does not exist.
-	ErrSubmodelElementNotFound = common.NewErrNotFound("Submodel element not found")
-
-	// ErrSubmodelElementAlreadyExists is returned when trying to create a submodel element that already exists.
-	ErrSubmodelElementAlreadyExists = common.NewErrConflict("Submodel element already exists")
-)
-
 // Blob-related errors
 var (
 	// ErrBlobTooLarge is returned when a blob value exceeds the maximum size limit.
 	ErrBlobTooLarge = common.NewErrBadRequest("blob value exceeds maximum size of 1GB - for files larger than 1GB, you must use File submodel element instead - Postgres Limitation")
 )
-
-// Handler creation error messages
-const (
-	// HandlerCreationFailedFormat is the format string for handler creation failures.
-	HandlerCreationFailedFormat = "Failed to create %s handler. See console for details."
-)
-
-// NewHandlerCreationError creates an internal server error for handler creation failures.
-func NewHandlerCreationError(handlerType string) error {
-	return common.NewInternalServerError("Failed to create " + handlerType + " handler. See console for details.")
-}

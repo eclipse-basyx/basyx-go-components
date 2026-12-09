@@ -48,8 +48,6 @@ type AssetAdministrationShellRepositoryAPIAPIService struct {
 	assetAdministrationShellBackend *persistencepostgresql.AssetAdministrationShellDatabase
 	submodelBackend                 *submodelpersistence.SubmodelDatabase
 	submodelAPI                     *submodelapi.SubmodelRepositoryAPIAPIService
-	lifecycleContext                context.Context
-	asyncJobManager                 *asyncjob.Manager
 	eventFeed                       *eventfeed.Module
 	aasHierarchyQueriesEnabled      bool
 }
@@ -77,8 +75,6 @@ func NewAssetAdministrationShellRepositoryAPIAPIService(
 		assetAdministrationShellBackend: databaseBackendAssetAdministrationShell,
 		submodelBackend:                 submodelBackend,
 		submodelAPI:                     submodelService,
-		lifecycleContext:                ctx,
-		asyncJobManager:                 asyncJobManager,
 		aasHierarchyQueriesEnabled:      aasHierarchyQueriesEnabled,
 	}
 }
@@ -839,16 +835,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) DeleteSubmodelReferenc
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelByIdAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, level string, extent string) (gen.ImplResponse, error) {
 	const operation = "GetSubmodelByIdAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetSubmodelByID(ctx, submodelIdentifier, level, extent)
@@ -864,14 +852,9 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) PutSubmodelByIdAasRepo
 		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError"), nil
 	}
 
-	decodedAASIdentifier, decodeAASErr := common.DecodeAPIIdentifier(aasIdentifier)
-	if decodeAASErr != nil {
-		return newAPIErrorResponse(decodeAASErr, http.StatusBadRequest, operation, "MalformedAssetAdministrationShellIdentifier"), nil
-	}
-
-	decodedSubmodelIdentifier, decodeSubmodelErr := common.DecodeAPIIdentifier(submodelIdentifier)
-	if decodeSubmodelErr != nil {
-		return newAPIErrorResponse(decodeSubmodelErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
+	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
+	if !ok {
+		return response, nil
 	}
 
 	if decodedSubmodelIdentifier != submodel.ID() {
@@ -949,14 +932,9 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) DeleteSubmodelByIdAasR
 		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError"), nil
 	}
 
-	decodedAASIdentifier, decodeAASErr := common.DecodeAPIIdentifier(aasIdentifier)
-	if decodeAASErr != nil {
-		return newAPIErrorResponse(decodeAASErr, http.StatusBadRequest, operation, "MalformedAssetAdministrationShellIdentifier"), nil
-	}
-
-	decodedSubmodelIdentifier, decodeSubmodelErr := common.DecodeAPIIdentifier(submodelIdentifier)
-	if decodeSubmodelErr != nil {
-		return newAPIErrorResponse(decodeSubmodelErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
+	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
+	if !ok {
+		return response, nil
 	}
 
 	shellCtx, response, ok := SuperpathShellContext(ctx, operation, decodedAASIdentifier, grammar.RightsEnumUPDATE)
@@ -1035,19 +1013,6 @@ func buildLimitPtr(limit int32) *int {
 	return &parsed
 }
 
-func (s *AssetAdministrationShellRepositoryAPIAPIService) ensureSubmodelBackend(operation string) (gen.ImplResponse, error, bool) {
-	if s.submodelAPI != nil {
-		return gen.ImplResponse{}, nil, true
-	}
-	if s.submodelBackend != nil {
-		s.submodelAPI = submodelapi.NewSubmodelRepositoryAPIAPIService(s.lifecycleContext, *s.submodelBackend, s.asyncJobManager)
-		return gen.ImplResponse{}, nil, true
-	}
-
-	err := common.NewInternalServerError("AASREPO-NOSMBACKEND submodel backend is not configured")
-	return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError"), nil, false
-}
-
 func toAASFileResponse(response gen.ImplResponse) gen.ImplResponse {
 	switch body := response.Body.(type) {
 	case submodelopenapi.FileDownload:
@@ -1109,27 +1074,37 @@ func decodeAASAndSubmodelIdentifiers(aasIdentifier string, submodelIdentifier st
 	return decodedAASIdentifier, decodedSubmodelIdentifier, gen.ImplResponse{}, true
 }
 
-func (s *AssetAdministrationShellRepositoryAPIAPIService) ensureAASSubmodelReference(ctx context.Context, operation string, decodedAASIdentifier string, decodedSubmodelIdentifier string) (gen.ImplResponse, error, bool) {
+func (s *AssetAdministrationShellRepositoryAPIAPIService) checkNestedSubmodel(ctx context.Context, operation, aasIdentifier, submodelIdentifier string) (gen.ImplResponse, bool) {
+	if s.submodelAPI == nil {
+		err := common.NewInternalServerError("AASREPO-NOSMBACKEND submodel backend is not configured")
+		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError"), false
+	}
+
+	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
+	if !ok {
+		return response, false
+	}
+
 	if isAASSubmodelMutationOperation(operation) {
 		ctx = common.WithWriterPostgresReads(ctx)
 	}
 	shellCtx, response, ok := s.LookupSuperpathShell(ctx, operation, decodedAASIdentifier, grammar.RightsEnumREAD)
 	if !ok {
-		return response, nil, false
+		return response, false
 	}
 
 	referenceCheckErr := s.assetAdministrationShellBackend.CheckIfSubmodelReferenceExistsInAssetAdministrationShell(shellCtx, decodedAASIdentifier, decodedSubmodelIdentifier)
 	if referenceCheckErr != nil {
 		if common.IsErrNotFound(referenceCheckErr) {
-			return newAPIErrorResponse(referenceCheckErr, http.StatusNotFound, operation, "SubmodelNotFound"), nil, false
+			return newAPIErrorResponse(referenceCheckErr, http.StatusNotFound, operation, "SubmodelNotFound"), false
 		}
 		if common.IsErrBadRequest(referenceCheckErr) {
-			return newAPIErrorResponse(referenceCheckErr, http.StatusBadRequest, operation, "BadRequest"), nil, false
+			return newAPIErrorResponse(referenceCheckErr, http.StatusBadRequest, operation, "BadRequest"), false
 		}
-		return newAPIErrorResponse(referenceCheckErr, http.StatusInternalServerError, operation, "CheckIfSubmodelReferenceExistsInAssetAdministrationShell"), nil, false
+		return newAPIErrorResponse(referenceCheckErr, http.StatusInternalServerError, operation, "CheckIfSubmodelReferenceExistsInAssetAdministrationShell"), false
 	}
 
-	return gen.ImplResponse{}, nil, true
+	return gen.ImplResponse{}, true
 }
 
 // LookupSuperpathShell checks that the caller may access the enclosing Asset
@@ -1181,16 +1156,8 @@ func isAASSubmodelMutationOperation(operation string) bool {
 func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, submodel types.ISubmodel, level string) (gen.ImplResponse, error) {
 	const operation = "PatchSubmodelAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.PatchSubmodelByID(ctx, submodelIdentifier, submodel, level)
@@ -1200,16 +1167,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelAasReposi
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelByIdMetadataAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string) (gen.ImplResponse, error) {
 	const operation = "GetSubmodelByIdMetadataAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetSubmodelByIDMetadata(ctx, submodelIdentifier)
@@ -1219,16 +1178,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelByIdMetadat
 func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelByIdMetadataAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, submodelMetadata gen.SubmodelMetadata) (gen.ImplResponse, error) {
 	const operation = "PatchSubmodelByIdMetadataAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.PatchSubmodelByIDMetadata(ctx, submodelIdentifier, submodelMetadata)
@@ -1238,16 +1189,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelByIdMetad
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelByIdValueOnlyAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, level string, extent string) (gen.ImplResponse, error) {
 	const operation = "GetSubmodelByIdValueOnlyAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetSubmodelByIDValueOnly(ctx, submodelIdentifier, level, extent)
@@ -1257,16 +1200,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelByIdValueOn
 func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelByIdValueOnlyAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, body map[string]json.RawMessage, level string) (gen.ImplResponse, error) {
 	const operation = "PatchSubmodelByIdValueOnlyAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.PatchSubmodelByIDValueOnly(ctx, submodelIdentifier, body, level)
@@ -1276,16 +1211,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelByIdValue
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelByIdReferenceAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string) (gen.ImplResponse, error) {
 	const operation = "GetSubmodelByIdReferenceAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetSubmodelByIDReference(ctx, submodelIdentifier)
@@ -1295,17 +1222,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelByIdReferen
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelByIdPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, level string) (gen.ImplResponse, error) {
 	const operation = "GetSubmodelByIdPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetSubmodelByIDPath(ctx, submodelIdentifier, level)
@@ -1319,17 +1237,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetAllSubmodelElements
 
 	const operation = "GetAllSubmodelElementsAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetAllSubmodelElements(ctx, submodelIdentifier, limit, cursor, level, extent)
@@ -1339,17 +1248,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetAllSubmodelElements
 func (s *AssetAdministrationShellRepositoryAPIAPIService) PostSubmodelElementAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, submodelElement types.ISubmodelElement) (gen.ImplResponse, error) {
 	const operation = "PostSubmodelElementAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.PostSubmodelElementSubmodelRepo(ctx, submodelIdentifier, submodelElement)
@@ -1363,16 +1263,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetAllSubmodelElements
 
 	const operation = "GetAllSubmodelElementsMetadataAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetAllSubmodelElementsMetadataSubmodelRepo(ctx, submodelIdentifier, limit, cursor)
@@ -1386,17 +1278,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetAllSubmodelElements
 
 	const operation = "GetAllSubmodelElementsValueOnlyAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetAllSubmodelElementsValueOnlySubmodelRepo(ctx, submodelIdentifier, limit, cursor, level, "")
@@ -1410,17 +1293,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetAllSubmodelElements
 
 	const operation = "GetAllSubmodelElementsReferenceAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetAllSubmodelElementsReferenceSubmodelRepo(ctx, submodelIdentifier, limit, cursor, level)
@@ -1434,17 +1308,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetAllSubmodelElements
 
 	const operation = "GetAllSubmodelElementsPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetAllSubmodelElementsPathSubmodelRepo(ctx, submodelIdentifier, limit, cursor, level)
@@ -1454,17 +1319,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetAllSubmodelElements
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, level string, extent string) (gen.ImplResponse, error) {
 	const operation = "GetSubmodelElementByPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetSubmodelElementByPathSubmodelRepo(ctx, submodelIdentifier, idShortPath, level, extent)
@@ -1474,17 +1330,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPa
 func (s *AssetAdministrationShellRepositoryAPIAPIService) PutSubmodelElementByPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, submodelElement types.ISubmodelElement) (gen.ImplResponse, error) {
 	const operation = "PutSubmodelElementByPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.PutSubmodelElementByPathSubmodelRepo(ctx, submodelIdentifier, idShortPath, submodelElement, "")
@@ -1494,17 +1341,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) PutSubmodelElementByPa
 func (s *AssetAdministrationShellRepositoryAPIAPIService) PostSubmodelElementByPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, submodelElement types.ISubmodelElement) (gen.ImplResponse, error) {
 	const operation = "PostSubmodelElementByPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.PostSubmodelElementByPathSubmodelRepo(ctx, submodelIdentifier, idShortPath, submodelElement)
@@ -1514,17 +1352,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) PostSubmodelElementByP
 func (s *AssetAdministrationShellRepositoryAPIAPIService) DeleteSubmodelElementByPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string) (gen.ImplResponse, error) {
 	const operation = "DeleteSubmodelElementByPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.DeleteSubmodelElementByPathSubmodelRepo(ctx, submodelIdentifier, idShortPath)
@@ -1534,16 +1363,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) DeleteSubmodelElementB
 func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelElementValueByPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, submodelElement types.ISubmodelElement, level string) (gen.ImplResponse, error) {
 	const operation = "PatchSubmodelElementValueByPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.PatchSubmodelElementByPathSubmodelRepo(ctx, submodelIdentifier, idShortPath, submodelElement, level)
@@ -1553,16 +1374,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelElementVa
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPathMetadataAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string) (gen.ImplResponse, error) {
 	const operation = "GetSubmodelElementByPathMetadataAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetSubmodelElementByPathMetadataSubmodelRepo(ctx, submodelIdentifier, idShortPath)
@@ -1572,16 +1385,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPa
 func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelElementValueByPathMetadata(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, submodelElementMetadata gen.SubmodelElementMetadata) (gen.ImplResponse, error) {
 	const operation = "PatchSubmodelElementValueByPathMetadata"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.PatchSubmodelElementByPathMetadataSubmodelRepo(ctx, submodelIdentifier, idShortPath, submodelElementMetadata)
@@ -1591,17 +1396,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelElementVa
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPathValueOnlyAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, level string, extent string) (gen.ImplResponse, error) {
 	const operation = "GetSubmodelElementByPathValueOnlyAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetSubmodelElementByPathValueOnlySubmodelRepo(ctx, submodelIdentifier, idShortPath, level, extent)
@@ -1611,17 +1407,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPa
 func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelElementValueByPathValueOnly(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, submodelElementValue json.RawMessage, level string) (gen.ImplResponse, error) {
 	const operation = "PatchSubmodelElementValueByPathValueOnly"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.PatchSubmodelElementByPathValueOnlySubmodelRepo(ctx, submodelIdentifier, idShortPath, submodelElementValue, level)
@@ -1632,16 +1419,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPa
 	_ = level
 	const operation = "GetSubmodelElementByPathReferenceAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetSubmodelElementByPathReferenceSubmodelRepo(ctx, submodelIdentifier, idShortPath)
@@ -1651,17 +1430,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPa
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPathPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, level string) (gen.ImplResponse, error) {
 	const operation = "GetSubmodelElementByPathPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetSubmodelElementByPathPathSubmodelRepo(ctx, submodelIdentifier, idShortPath, level)
@@ -1671,17 +1441,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPa
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetFileByPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string) (gen.ImplResponse, error) {
 	const operation = "GetFileByPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	response, err := s.submodelAPI.GetFileByPathSubmodelRepo(ctx, submodelIdentifier, idShortPath)
@@ -1700,17 +1461,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) PutFileByPathAasReposi
 ) (gen.ImplResponse, error) {
 	const operation = "PutFileByPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.PutFileByPathSubmodelRepo(ctx, submodelIdentifier, idShortPath, fileName, contentType, file)
@@ -1720,17 +1472,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) PutFileByPathAasReposi
 func (s *AssetAdministrationShellRepositoryAPIAPIService) DeleteFileByPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string) (gen.ImplResponse, error) {
 	const operation = "DeleteFileByPathAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.DeleteFileByPathSubmodelRepo(ctx, submodelIdentifier, idShortPath)
@@ -1740,16 +1483,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) DeleteFileByPathAasRep
 func (s *AssetAdministrationShellRepositoryAPIAPIService) InvokeOperationAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, operationRequest gen.OperationRequest) (gen.ImplResponse, error) {
 	const operation = "InvokeOperationAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.InvokeOperationSubmodelRepo(ctx, submodelIdentifier, idShortPath, operationRequest, false)
@@ -1759,16 +1494,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) InvokeOperationAasRepo
 func (s *AssetAdministrationShellRepositoryAPIAPIService) InvokeOperationValueOnlyAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, operationRequestValueOnly gen.OperationRequestValueOnly) (gen.ImplResponse, error) {
 	const operation = "InvokeOperationValueOnlyAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.InvokeOperationValueOnly(ctx, aasIdentifier, submodelIdentifier, idShortPath, operationRequestValueOnly, false)
@@ -1783,16 +1510,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) InvokeOperationAsyncAa
 		return newAPIErrorResponse(timeoutRequiredErr, http.StatusBadRequest, operation, "MissingClientTimeoutDuration"), nil
 	}
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	response, invokeErr := s.submodelAPI.InvokeOperationAsync(ctx, submodelIdentifier, idShortPath, operationRequest)
@@ -1811,16 +1530,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) InvokeOperationAsyncVa
 		return newAPIErrorResponse(timeoutRequiredErr, http.StatusBadRequest, operation, "MissingClientTimeoutDuration"), nil
 	}
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	response, invokeErr := s.submodelAPI.InvokeOperationAsyncValueOnly(ctx, aasIdentifier, submodelIdentifier, idShortPath, operationRequestValueOnly)
@@ -1834,16 +1545,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) InvokeOperationAsyncVa
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetOperationAsyncStatusAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, handleId string) (gen.ImplResponse, error) {
 	const operation = "GetOperationAsyncStatusAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	response, statusErr := s.submodelAPI.GetOperationAsyncStatus(ctx, submodelIdentifier, idShortPath, handleId)
@@ -1857,16 +1560,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetOperationAsyncStatu
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetOperationAsyncResultAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, handleId string) (gen.ImplResponse, error) {
 	const operation = "GetOperationAsyncResultAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetOperationAsyncResult(ctx, submodelIdentifier, idShortPath, handleId)
@@ -1876,16 +1571,8 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetOperationAsyncResul
 func (s *AssetAdministrationShellRepositoryAPIAPIService) GetOperationAsyncResultValueOnlyAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, handleId string) (gen.ImplResponse, error) {
 	const operation = "GetOperationAsyncResultValueOnlyAasRepository"
 
-	if response, err, ok := s.ensureSubmodelBackend(operation); !ok {
-		return response, err
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := decodeAASAndSubmodelIdentifiers(aasIdentifier, submodelIdentifier, operation)
-	if !ok {
+	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
-	}
-	if response, ensureErr, ok := s.ensureAASSubmodelReference(ctx, operation, decodedAASIdentifier, decodedSubmodelIdentifier); !ok {
-		return response, ensureErr
 	}
 
 	return s.submodelAPI.GetOperationAsyncResultValueOnly(ctx, submodelIdentifier, idShortPath, handleId)

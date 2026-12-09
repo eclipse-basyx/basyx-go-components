@@ -1,0 +1,13 @@
+{
+  "id": "urn:example:submodel:percent",
+  "idShort": "Rate100Percent",
+  "modelType": "Submodel",
+  "submodelElements": [
+    {
+      "idShort": "Restricted",
+      "modelType": "Property",
+      "valueType": "xs:string",
+      "value": "Restricted-value"
+    }
+  ]
+}

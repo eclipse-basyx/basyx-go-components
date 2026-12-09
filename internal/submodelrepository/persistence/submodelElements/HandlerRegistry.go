@@ -29,74 +29,61 @@ package submodelelements
 import (
 	"database/sql"
 	"fmt"
-	"log/slog"
 
 	"github.com/FriedJannik/aas-go-sdk/stringification"
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 )
 
-// HandlerFactory is a function type that creates a PostgreSQLSMECrudInterface for a given database connection.
-type HandlerFactory func(*sql.DB) (PostgreSQLSMECrudInterface, error)
-
 // handlerRegistry maps model type names to their factory functions.
 // This centralizes handler creation and eliminates the large switch statement.
-var handlerRegistry = map[types.ModelType]HandlerFactory{
-	types.ModelTypeAnnotatedRelationshipElement: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+var handlerRegistry = map[types.ModelType]func(*sql.DB) PostgreSQLSMECrudInterface{
+	types.ModelTypeAnnotatedRelationshipElement: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLAnnotatedRelationshipElementHandler(db)
 	},
-	types.ModelTypeBasicEventElement: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeBasicEventElement: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLBasicEventElementHandler(db)
 	},
-	types.ModelTypeBlob: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeBlob: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLBlobHandler(db)
 	},
-	types.ModelTypeCapability: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeCapability: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLCapabilityHandler(db)
 	},
-	types.ModelTypeEntity: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeEntity: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLEntityHandler(db)
 	},
-	types.ModelTypeFile: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeFile: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLFileHandler(db)
 	},
-	types.ModelTypeMultiLanguageProperty: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeMultiLanguageProperty: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLMultiLanguagePropertyHandler(db)
 	},
-	types.ModelTypeOperation: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeOperation: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLOperationHandler(db)
 	},
-	types.ModelTypeProperty: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeProperty: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLPropertyHandler(db)
 	},
-	types.ModelTypeRange: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeRange: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLRangeHandler(db)
 	},
-	types.ModelTypeReferenceElement: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeReferenceElement: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLReferenceElementHandler(db)
 	},
-	types.ModelTypeRelationshipElement: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeRelationshipElement: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLRelationshipElementHandler(db)
 	},
-	types.ModelTypeSubmodelElementCollection: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeSubmodelElementCollection: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLSubmodelElementCollectionHandler(db)
 	},
-	types.ModelTypeSubmodelElementList: func(db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+	types.ModelTypeSubmodelElementList: func(db *sql.DB) PostgreSQLSMECrudInterface {
 		return NewPostgreSQLSubmodelElementListHandler(db)
 	},
 }
 
-// GetHandlerFromRegistry creates the appropriate handler using the handler registry.
-// This provides a cleaner alternative to the large switch statement in GetSMEHandlerByModelType.
-//
-// Parameters:
-//   - modelType: String representation of the submodel element type
-//   - db: Database connection to be used by the handler
-//
-// Returns:
-//   - PostgreSQLSMECrudInterface: Type-specific handler implementing CRUD operations
-//   - error: An error if the model type is unsupported or handler creation fails
-func GetHandlerFromRegistry(modelType types.ModelType, db *sql.DB) (PostgreSQLSMECrudInterface, error) {
+// GetSMEHandlerByModelType creates a handler for a supported element type.
+func GetSMEHandlerByModelType(modelType types.ModelType, db *sql.DB) (PostgreSQLSMECrudInterface, error) {
 	factory, exists := handlerRegistry[modelType]
 	if !exists {
 		stringModelType, ok := stringification.ModelTypeToString(modelType)
@@ -106,38 +93,5 @@ func GetHandlerFromRegistry(modelType types.ModelType, db *sql.DB) (PostgreSQLSM
 		return nil, common.NewErrBadRequest(fmt.Sprintf("unknown model type: %s", stringModelType))
 	}
 
-	handler, err := factory(db)
-	if err != nil {
-		stringModelType, ok := stringification.ModelTypeToString(modelType)
-		if !ok {
-			stringModelType = "unknown"
-		}
-		slog.Error(
-			"submodel element handler creation failed",
-			"error.code", "SMREPO-HANDLERREGISTRY-CREATE",
-			"handler.type", stringModelType,
-			"error", err,
-		)
-		return nil, common.NewInternalServerError(fmt.Sprintf("Failed to create %s handler. See console for details.", stringModelType))
-	}
-	return handler, nil
-}
-
-// RegisterHandler registers a custom handler factory for a model type.
-// This allows for extending the registry with custom element types.
-//
-// Parameters:
-//   - modelType: The model type name to register
-//   - factory: The factory function that creates handlers for this type
-func RegisterHandler(modelType types.ModelType, factory HandlerFactory) {
-	handlerRegistry[modelType] = factory
-}
-
-// GetSupportedModelTypes returns a list of all model types supported by the registry.
-func GetSupportedModelTypes() []types.ModelType {
-	lTypes := make([]types.ModelType, 0, len(handlerRegistry))
-	for t := range handlerRegistry {
-		lTypes = append(lTypes, t)
-	}
-	return lTypes
+	return factory(db), nil
 }

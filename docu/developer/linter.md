@@ -10,8 +10,26 @@ This Project uses golangci-lint as linter to ensure code quality and consistency
 - unused
 - gocritic
 - gosec
+- gocognit
+- forbidigo
 
 The repository script also runs `go vet ./...` after `golangci-lint`.
+
+## Project Rules
+These linters enforce coding rules from `AGENTS.md`:
+
+| Rule | Linter | Scope |
+|------|--------|-------|
+| Cognitive complexity of at most 15 per function | `gocognit` (`min-complexity: 15`) | All Go files |
+| No `context.Background()` or `context.TODO()`; pass the caller's context | `forbidigo` | Non-test files |
+| No plain SQL strings passed to `*sql.DB`, `*sql.Tx` or `*sql.Conn` query methods; build queries with goqu | `gocritic` `ruleguard` rule in `scripts/ruleguard/rules.go` | Non-test files |
+
+The SQL rule flags constant query strings only. It cannot see SQL built at runtime; `gosec` covers string concatenation and formatting.
+
+Legitimate exceptions get a `//nolint:<linter> // <reason>` comment on the line, for example a process root context in `main` or DDL that goqu cannot express.
+
+### Complexity Baseline
+Functions that already exceeded a cognitive complexity of 15 when `gocognit` was introduced are listed per file under `linters.exclusions.rules` in `.golangci.yml`. New functions are always checked. When you refactor a listed function below the limit, remove it from the baseline. Do not add new entries. Baselined functions are still capped by the `revive` `cognitive-complexity` rule.
 
 ## Running the Linter
 To run the linter locally, ensure you have golangci-lint installed. You can install it via:

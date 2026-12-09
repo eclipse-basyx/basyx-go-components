@@ -49,27 +49,6 @@ type rowData struct {
 	externalSubjectRefID sql.NullInt64
 }
 
-// ReadSpecificAssetIDsByDescriptorID returns all SpecificAssetIDs that belong to
-// a single AAS descriptor identified by its numeric descriptor ID.
-//
-// Parameters:
-// - ctx: request-scoped context used for cancelation and deadlines.
-// - db: open PostgreSQL handle.
-// - descriptorID: the primary key (bigint) of the AAS descriptor row.
-//
-// It internally delegates to ReadSpecificAssetIDsByDescriptorIDs for efficient
-// query construction and returns the slice mapped to the provided descriptorID.
-// When the descriptor has no SpecificAssetIDs, it returns an empty slice (nil
-// allowed) and a nil error.
-func ReadSpecificAssetIDsByDescriptorID(
-	ctx context.Context,
-	db DBQueryer,
-	descriptorID int64,
-) ([]types.ISpecificAssetID, error) {
-	v, err := ReadSpecificAssetIDsByDescriptorIDs(ctx, db, []int64{descriptorID})
-	return v[descriptorID], err
-}
-
 // ReadSpecificAssetIDsByDescriptorIDs performs a batched read of SpecificAssetIDs
 // for multiple AAS descriptors in a single query.
 //

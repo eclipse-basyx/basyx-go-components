@@ -108,20 +108,6 @@ func (s *AssetAdministrationShellDatabase) ExecuteInTransaction(startErrorCode s
 	return common.ExecuteInTransaction(s.db, startErrorCode, commitErrorCode, fn)
 }
 
-// NewAssetAdministrationShellDatabase creates a new instance of AssetAdministrationShellDatabase with the provided database connection.
-func NewAssetAdministrationShellDatabase(dsn string, maxOpenConnections int, maxIdleConnections int, connMaxLifetimeMinutes int, strictVerification string) (*AssetAdministrationShellDatabase, error) {
-	db, err := common.NewDatabaseConnectionWithConfig(dsn, common.PostgresConfig{
-		MaxOpenConnections:     maxOpenConnections,
-		MaxIdleConnections:     maxIdleConnections,
-		ConnMaxLifetimeMinutes: connMaxLifetimeMinutes,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return NewAssetAdministrationShellDatabaseFromDB(db, strictVerification)
-}
-
 // NewAssetAdministrationShellDatabaseFromDB creates a new repository backend from an existing DB pool.
 func NewAssetAdministrationShellDatabaseFromDB(db *sql.DB, strictVerification string) (*AssetAdministrationShellDatabase, error) {
 	if db == nil {

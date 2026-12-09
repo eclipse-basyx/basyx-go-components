@@ -20,8 +20,24 @@ linters:
      - unused
      - gocritic
      - gosec
+     - gocognit
+     - forbidigo
 
   settings:
+    gocritic:
+      enabled-checks:
+        - ruleguard
+      settings:
+        ruleguard:
+          rules: ${base-path}/scripts/ruleguard/rules.go
+          failOn: all
+    gocognit:
+      min-complexity: 15
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^context\.(Background|TODO)$
+          msg: pass the caller's context; security information travels in it
     revive:
       rules:
         - name: argument-limit
@@ -66,3 +82,376 @@ linters:
         - name: modifies-parameter
         - name: atomic
         - name: time-naming
+
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [forbidigo]
+      - path: _test\.go
+        linters: [gocritic]
+        text: '^ruleguard: plain SQL'
+      # gocognit baseline: functions that exceeded 15 when the rule was introduced.
+      # Remove an entry once its function is refactored; never add new entries.
+      - path: '^cmd/aasenvironmentservice/main\.go$'
+        linters: [gocognit]
+        text: 'of func `(runServer)` is high'
+      - path: '^cmd/aasregistryservice/main\.go$'
+        linters: [gocognit]
+        text: 'of func `(runServer)` is high'
+      - path: '^cmd/aasrepositoryservice/main\.go$'
+        linters: [gocognit]
+        text: 'of func `(runServer)` is high'
+      - path: '^cmd/aasxfileserverservice/main\.go$'
+        linters: [gocognit]
+        text: 'of func `(runServer)` is high'
+      - path: '^cmd/aasxfileserverservice/openapi_async_contract_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestAASXAsyncUploadPathDoesNotUseFullBufferAPIs)` is high'
+      - path: '^cmd/digitaltwinregistryservice/main\.go$'
+        linters: [gocognit]
+        text: 'of func `(runServer)` is high'
+      - path: '^cmd/submodelregistryservice/main\.go$'
+        linters: [gocognit]
+        text: 'of func `(runServer)` is high'
+      - path: '^cmd/submodelrepositoryservice/main\.go$'
+        linters: [gocognit]
+        text: 'of func `(runServer)` is high'
+      - path: '^internal/aasenvironment/custom_aas_repository_service\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*CustomAASRepositoryService\)\.DeleteSubmodelByIdAasRepository|\(\*CustomAASRepositoryService\)\.PatchSubmodelAasRepository|\(\*CustomAASRepositoryService\)\.PatchSubmodelByIdMetadataAasRepository|\(\*CustomAASRepositoryService\)\.PostSubmodelReferenceAasRepository|\(\*CustomAASRepositoryService\)\.PutAssetInformationAasRepository|\(\*CustomAASRepositoryService\)\.PutSubmodelByIdAasRepository|\(\*CustomAASRepositoryService\)\.patchSubmodelAndSyncDescriptorsInTransaction|\(\*CustomAASRepositoryService\)\.putSubmodelAndSyncDescriptors)` is high'
+      - path: '^internal/aasenvironment/custom_submodel_repository_service\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*CustomSubmodelRepositoryService\)\.PatchSubmodelByID|\(\*CustomSubmodelRepositoryService\)\.PatchSubmodelByIDMetadata|\(\*CustomSubmodelRepositoryService\)\.PostSubmodel|\(\*CustomSubmodelRepositoryService\)\.syncReferencingAASDescriptorsInTransaction)` is high'
+      - path: '^internal/aasenvironment/integration_tests/aasenvironment_serialization_integration_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(aasxSupplementaryFingerprintsFromBytes|environmentFromAASXSpecParts|requireEnvironmentContainsAllIDs)` is high'
+      - path: '^internal/aasenvironment/integration_tests/aasenvironment_upload_integration_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(normalizeVolatileSnapshotFields|runMultipartUploadAction)` is high'
+      - path: '^internal/aasenvironment/security_tests/superpath_shell_authorization_integration_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestSuperpathValuePatchIgnoresResponseMasks)` is high'
+      - path: '^internal/aasenvironment/serialization_api_service\.go$'
+        linters: [gocognit]
+        text: 'of func `(writeAASXPackageFromReader)` is high'
+      - path: '^internal/aasenvironment/upload_api_service\.go$'
+        linters: [gocognit]
+        text: 'of func `(ReadEnvironmentFromAASXSpec|adaptLegacyAASNamespace|firstXMLStartElementIndex|resolveAASXThumbnailPartForAAS|sanitizeXMLRootAttributes)` is high'
+      - path: '^internal/aasregistry/api/api_asset_administration_shell_registry_api_service\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*AssetAdministrationShellRegistryAPIAPIService\)\.PutAssetAdministrationShellDescriptorById|\(\*AssetAdministrationShellRegistryAPIAPIService\)\.PutSubmodelDescriptorByIdThroughSuperpath)` is high'
+      - path: '^internal/aasregistry/integration_tests/aasregistry_descriptor_mask_integration_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestNestedSubmodelDescriptorChildFiltersPreserveAASSiblings)` is high'
+      - path: '^internal/aasregistry/persistence/PostgreSQLAASRegistryDatabase\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*PostgreSQLAASRegistryDatabase\)\.InsertAdministrationShellDescriptorsInTransaction|\(\*PostgreSQLAASRegistryDatabase\)\.ReplaceAdministrationShellDescriptor|\(\*PostgreSQLAASRegistryDatabase\)\.ReplaceSubmodelDescriptorForAAS|\(\*PostgreSQLAASRegistryDatabase\)\.UpsertAdministrationShellDescriptorInTransaction)` is high'
+      - path: '^internal/aasregistry/persistence/insert_error_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestAASRegistryExistenceChecksSelectPoolFromContext)` is high'
+      - path: '^internal/aasrepository/persistence/aas_database\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*AssetAdministrationShellDatabase\)\.GetAllSubmodelReferencesByAASID|\(\*AssetAdministrationShellDatabase\)\.GetAssetAdministrationShellIDsByAssetAndSubmodelSemanticIDs|\(\*AssetAdministrationShellDatabase\)\.GetAssetAdministrationShellIdentifiers|\(\*AssetAdministrationShellDatabase\)\.getAssetAdministrationShellsInTransaction|\(\*AssetAdministrationShellDatabase\)\.putAssetAdministrationShellByIDInTransactionValidated|\(\*AssetAdministrationShellDatabase\)\.readSpecificAssetIDsByAssetInformationID|buildAssetAdministrationShellFromCoreRow)` is high'
+      - path: '^internal/aasrepository/persistence/aas_database_json_utils\.go$'
+        linters: [gocognit]
+        text: 'of func `(jsonizeAssetAdministrationShellPayload)` is high'
+      - path: '^internal/aasrepository/persistence/aas_list_batch_read\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*batchedSpecificAssetState\)\.build)` is high'
+      - path: '^internal/common/WriteContextReference\.go$'
+        linters: [gocognit]
+        text: 'of func `(CreateContextReferences1ToMany)` is high'
+      - path: '^internal/common/WriteSpecificAssetId\.go$'
+        linters: [gocognit]
+        text: 'of func `(InsertSpecificAssetIDsWithPositionStart)` is high'
+      - path: '^internal/common/binarycontent/store\.go$'
+        linters: [gocognit]
+        text: 'of func `(writeTransientLargeObjectTx)` is high'
+      - path: '^internal/common/builder/field_tokenizer_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestTokenizeFieldPaths)` is high'
+      - path: '^internal/common/builder/sql_to_go_builder\.go$'
+        linters: [gocognit]
+        text: 'of func `(ParseReferencesFromRows|ParseReferredReferencesFromRows)` is high'
+      - path: '^internal/common/builder/submodel_element_builder\.go$'
+        linters: [gocognit]
+        text: 'of func `(buildOperation|getSingleReference|normalizeReferenceJsonable)` is high'
+      - path: '^internal/common/canonical_json\.go$'
+        linters: [gocognit]
+        text: 'of func `(writeCanonicalObject)` is high'
+      - path: '^internal/common/configuration_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestDelegatedOperationResponseLimitConfiguration)` is high'
+      - path: '^internal/common/database_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestValidateSchemaVersion)` is high'
+      - path: '^internal/common/descriptors/AssetAdminShellDescriptorHandler\.go$'
+        linters: [gocognit]
+        text: 'of func `(insertAdministrationShellDescriptorDetailsTx)` is high'
+      - path: '^internal/common/descriptors/CompanyDescriptorHandler\.go$'
+        linters: [gocognit]
+        text: 'of func `(InsertCompanyDescriptorTx|ListCompanyDescriptors)` is high'
+      - path: '^internal/common/descriptors/ReadEndpoint\.go$'
+        linters: [gocognit]
+        text: 'of func `(ReadEndpointsByDescriptorIDs)` is high'
+      - path: '^internal/common/descriptors/ReadReferences\.go$'
+        linters: [gocognit]
+        text: 'of func `(queryReferenceRowsByOwnerIDs|readContextReferences1ToManyByOwnerIDs)` is high'
+      - path: '^internal/common/descriptors/ReadSpecificAssetId\.go$'
+        linters: [gocognit]
+        text: 'of func `(ReadSpecificAssetIDsByDescriptorIDs)` is high'
+      - path: '^internal/common/descriptors/ReadSubmodelDescriptor\.go$'
+        linters: [gocognit]
+        text: 'of func `(assembleSubmodelDescriptors)` is high'
+      - path: '^internal/common/descriptors/SpecificAssetIdDiscovery\.go$'
+        linters: [gocognit]
+        text: 'of func `(ReadSpecificAssetIDsByAASRef)` is high'
+      - path: '^internal/common/descriptors/SubmodelDescriptorListQuery\.go$'
+        linters: [gocognit]
+        text: 'of func `(buildAuthorizedSubmodelDescriptorRows)` is high'
+      - path: '^internal/common/descriptors/WriteEndpoint\.go$'
+        linters: [gocognit]
+        text: 'of func `(CreateEndpoints)` is high'
+      - path: '^internal/common/descriptors/WriteSubmodelDescriptor\.go$'
+        linters: [gocognit]
+        text: 'of func `(createSubModelDescriptors)` is high'
+      - path: '^internal/common/descriptors/asset_admin_shell_descriptor_handler_query_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestBuildSingleStatementAASDescriptorListQueryCorrelatesMultiKeyMaskFlags)` is high'
+      - path: '^internal/common/descriptors/descriptor_update\.go$'
+        linters: [gocognit]
+        text: 'of func `(UpdateSubmodelDescriptorTx|reconcileEmbeddedSubmodelDescriptorsTx)` is high'
+      - path: '^internal/common/descriptors/postgres_bulk_create_batch_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestBulkCreateCollectorUsesOneMultiRowInsertPerTable)` is high'
+      - path: '^internal/common/descriptors/read_query_shape_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestReadSubmodelDescriptorsByAASDescriptorIDsFilterCorrelation)` is high'
+      - path: '^internal/common/descriptors/read_references_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestReadRepositorySupplementalSemanticReferencesAppliesFragmentFilter|TestReadSubmodelReferencesBindSubmodelIDFilterToOwnerAlias|TestSubmodelDescriptorChildReadersBindOwningAASDescriptor|TestSubmodelDescriptorReferenceFilterCorrelation)` is high'
+      - path: '^internal/common/eventfeed/filter_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestParseFilterQuotedDelimitersInsideValues)` is high'
+      - path: '^internal/common/eventfeed/service\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*Service\)\.collectAuthorizedEvents)` is high'
+      - path: '^internal/common/history/append\.go$'
+        linters: [gocognit]
+        text: 'of func `(appendVersionWithEvidenceStateTx)` is high'
+      - path: '^internal/common/history/binary_evidence\.go$'
+        linters: [gocognit]
+        text: 'of func `(EnsureBinaryEvidenceTx)` is high'
+      - path: '^internal/common/history/history\.go$'
+        linters: [gocognit]
+        text: 'of func `(restoreVersionChainRows)` is high'
+      - path: '^internal/common/history/mutation_verifier\.go$'
+        linters: [gocognit]
+        text: 'of func `(decodeAndValidateMutationDocument)` is high'
+      - path: '^internal/common/logging/http_middleware_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestHTTPMiddlewarePreservesOrGeneratesRequestMetadata)` is high'
+      - path: '^internal/common/model/grammar/field_column_mapping\.go$'
+        linters: [gocognit]
+        text: 'of func `(ResolveAASQLFieldToSQLColumn|resolveTerminalColumn)` is high'
+      - path: '^internal/common/model/grammar/logical_expression_simplify_backend\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(LogicalExpression\)\.SimplifyForBackendFilterWithOptions|eqCmp|evalComparisonOnly|literalClaimValueWithHint|orderedCmp)` is high'
+      - path: '^internal/common/model/grammar/logical_expression_to_sql_complex_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestLogicalExpression_ToSQL_ComplexCases)` is high'
+      - path: '^internal/common/model/grammar/logical_expression_to_sql_exists_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(argListContains)` is high'
+      - path: '^internal/common/model/grammar/logical_expression_to_sql_fragment_guard_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestLogicalExpression_EvaluateToExpressionWithNegatedFragments_NoCollector_ORsWithNegatedFragment)` is high'
+      - path: '^internal/common/model/grammar/logical_expression_to_sql_security_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestNestedCastSQLSizeIsLinear)` is high'
+      - path: '^internal/common/model/grammar/query_sme_sql_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestSMEDescendantMatchCorrelatesContainingSubmodel)` is high'
+      - path: '^internal/common/model/grammar/schema_pr88_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestAttributeItemUnmarshalAcceptsReferenceIdentifier)` is high'
+      - path: '^internal/common/model/helpers\.go$'
+        linters: [gocognit]
+        text: 'of func `(EncodeJSONResponse)` is high'
+      - path: '^internal/common/multipart_upload\.go$'
+        linters: [gocognit]
+        text: 'of func `(readMultipartUploadFields)` is high'
+      - path: '^internal/common/optional_array_payload_normalizer\.go$'
+        linters: [gocognit]
+        text: 'of func `(normalizePayloadNullFieldsIterative)` is high'
+      - path: '^internal/common/postgres_batch\.go$'
+        linters: [gocognit]
+        text: 'of func `(ExecutePostgreSQLBatchTransaction|ExecutePostgreSQLReadTransaction)` is high'
+      - path: '^internal/common/security/abac_engine\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*AccessModel\)\.AuthorizeWithFilterWithOptions)` is high'
+      - path: '^internal/common/security/abac_engine_materialization\.go$'
+        linters: [gocognit]
+        text: 'of func `(buildDefinitionIndex|materializeRule)` is high'
+      - path: '^internal/common/security/abac_engine_methods_signed_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestMapMethodAndPathToRights_SignedSubmodelWriteRoutesMatchUnsignedRights)` is high'
+      - path: '^internal/common/security/abac_engine_objects\.go$'
+        linters: [gocognit]
+        text: 'of func `(mapReferableValueToRoute)` is high'
+      - path: '^internal/common/security/abacpolicy/repository_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestPolicyValidationAndActivationRejectMandatoryFragments)` is high'
+      - path: '^internal/common/security/authorize\.go$'
+        linters: [gocognit]
+        text: 'of func `(MergeQueryFilter)` is high'
+      - path: '^internal/common/security/authorized_query\.go$'
+        linters: [gocognit]
+        text: 'of func `(WithAuthorizedQuery|buildAuthorizedProjectionFilter|semanticCoveragesForObject)` is high'
+      - path: '^internal/common/security/authorized_query_security_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestRepresentationSpecificRoutesKeepTheirSemanticFieldBoundary)` is high'
+      - path: '^internal/common/security/environment_authorization_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestEnvironmentIdentifiableGrantsStayWithinResourceType)` is high'
+      - path: '^internal/common/security/fragment_filter\.go$'
+        linters: [gocognit]
+        text: 'of func `(combineFragmentFilterPredicates)` is high'
+      - path: '^internal/common/security/oidc\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*OIDC\)\.Middleware|NewOIDC)` is high'
+      - path: '^internal/common/security/oidc_claims\.go$'
+        linters: [gocognit]
+        text: 'of func `(jsonPointerValue)` is high'
+      - path: '^internal/common/security/oidc_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestOIDCMiddleware_AppliesClaimMappingsAndTokenTypeIndicators)` is high'
+      - path: '^internal/common/swagger\.go$'
+        linters: [gocognit]
+        text: 'of func `(AddSwaggerUI|AddSwaggerUIFromFS)` is high'
+      - path: '^internal/common/telemetry/telemetry_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestConfigureRejectsInvalidExplicitConfiguration)` is high'
+      - path: '^internal/common/testenv/compose_runtime\.go$'
+        linters: [gocognit]
+        text: 'of func `(copySecurityEnv)` is high'
+      - path: '^internal/companylookupservice/api/api_company_lookup_api_service\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*CompanyLookupAPIService\)\.GetAllCompanyDescriptors)` is high'
+      - path: '^internal/conceptdescriptionrepository/persistence/ConceptDescriptionBackend\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*ConceptDescriptionBackend\)\.GetConceptDescriptions)` is high'
+      - path: '^internal/containerchecks/logging_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(assertNoLegacyLogger)` is high'
+      - path: '^internal/digitaltwinregistry/custom_discovery_service\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*CustomDiscoveryService\)\.SearchAllAssetAdministrationShellIdsByAssetLink)` is high'
+      - path: '^internal/digitaltwinregistry/custom_discovery_service_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestAuthorizedBasicDiscoveryGlobalAssetIDQueryUsesVisibleBDField)` is high'
+      - path: '^internal/digitaltwinregistry/scalability_tests/digitaltwinregistry_scalability_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(asyncBulkRunner|executeAsyncBulkLifecycle|runScenario)` is high'
+      - path: '^internal/discoveryservice/persistence/PostgreSQLDiscoveryDatabase\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*PostgreSQLDiscoveryDatabase\)\.SearchAASIDsByAssetLinks)` is high'
+      - path: '^internal/dppapiservice/integration_tests/dpp_lifecycle_integration_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(assertScalarEquals|replaceStringValue)` is high'
+      - path: '^internal/healthprobe/main\.go$'
+        linters: [gocognit]
+        text: 'of func `(parseOptions)` is high'
+      - path: '^internal/smregistry/persistence/PostgreSQLSMDatabase\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*PostgreSQLSMDatabase\)\.InsertSubmodelDescriptorsInTransaction|\(\*PostgreSQLSMDatabase\)\.ReplaceSubmodelDescriptor|\(\*PostgreSQLSMDatabase\)\.UpsertSubmodelDescriptorInTransaction)` is high'
+      - path: '^internal/submodelrepository/api/api_submodel_repository_api_service\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*SubmodelRepositoryAPIAPIService\)\.GetAllSubmodelElementsValueOnlySubmodelRepo|\(\*SubmodelRepositoryAPIAPIService\)\.GetAllSubmodelsRecentChanges|\(\*SubmodelRepositoryAPIAPIService\)\.GetFileByPathSubmodelRepo|\(\*SubmodelRepositoryAPIAPIService\)\.PatchSubmodelByID|\(\*SubmodelRepositoryAPIAPIService\)\.PatchSubmodelByIDMetadata|\(\*SubmodelRepositoryAPIAPIService\)\.PatchSubmodelElementByPathSubmodelRepo|\(\*SubmodelRepositoryAPIAPIService\)\.PutFileByPathSubmodelRepo|submodelMetadataToJSONPatch)` is high'
+      - path: '^internal/submodelrepository/api/operation_delegation\.go$'
+        linters: [gocognit]
+        text: 'of func `(toDelegatedOperationResultPayloadFromBody)` is high'
+      - path: '^internal/submodelrepository/integration_tests/delegation_operation_integration_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(startAdderMicroservice)` is high'
+      - path: '^internal/submodelrepository/path/idshort_path\.go$'
+        linters: [gocognit]
+        text: 'of func `(ParseIDShortPathSegments)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/BasicEventElementHandler\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(PostgreSQLBasicEventElementHandler\)\.GetInsertQueryPart|buildUpdateBasicEventElementRecordObject)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/EntityHandler\.go$'
+        linters: [gocognit]
+        text: 'of func `(buildUpdateEntityRecordObject)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/ListHandler\.go$'
+        linters: [gocognit]
+        text: 'of func `(buildUpdateListRecordObject)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/MultiLanguagePropertyHandler\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(PostgreSQLMultiLanguagePropertyHandler\)\.Update)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/OperationHandler\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(PostgreSQLOperationHandler\)\.GetInsertQueryPart|buildUpdateOperationRecordObject)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/PropertyHandler\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(PostgreSQLPropertyHandler\)\.Update)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/ReferenceElementHandler\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(PostgreSQLReferenceElementHandler\)\.Update)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/SMECrudHandler\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*PostgreSQLSMECrudHandler\)\.UpdateElement|\(\*PostgreSQLSMECrudHandler\)\.UpdateIdShortPaths)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/submodel_element_database\.go$'
+        linters: [gocognit]
+        text: 'of func `(insertSubmodelElements)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/submodel_element_page_read\.go$'
+        linters: [gocognit]
+        text: 'of func `(GetSubmodelElementsBySubmodelDatabaseIDsTx)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/submodel_element_read\.go$'
+        linters: [gocognit]
+        text: 'of func `(GetSubmodelElementPathsByPath|GetSubmodelElementPathsBySubmodelID|GetSubmodelElementPathsPageBySubmodelID|GetSubmodelElementReferencesBySubmodelID|attachLoadedSubmodelElementChildren|buildLoadedSubmodelElementNodes|buildSMEMaskRuntime|getReferencesFromKeyTables|getRootElementPage)` is high'
+      - path: '^internal/submodelrepository/persistence/submodelElements/submodel_element_utils\.go$'
+        linters: [gocognit]
+        text: 'of func `(CreateContextReferenceByOwnerID)` is high'
+      - path: '^internal/submodelrepository/persistence/submodel_database_json_utils\.go$'
+        linters: [gocognit]
+        text: 'of func `(jsonPayloadToInstance|jsonizeSubmodelPayload)` is high'
+      - path: '^internal/submodelrepository/persistence/submodel_history_snapshot\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*SubmodelDatabase\)\.appendChangedSubmodelElementHistoryTx)` is high'
+      - path: '^internal/submodelrepository/persistence/submodel_read_database\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*SubmodelDatabase\)\.GetSubmodelIdentifiers|\(\*SubmodelDatabase\)\.getSubmodelsWithOptionalFiltersWithQueryer)` is high'
+      - path: '^internal/submodelrepository/persistence/submodel_write_database\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*SubmodelDatabase\)\.patchSubmodelMetadataInTransaction|\(\*SubmodelDatabase\)\.reconcileExistingSubmodelForPutTx)` is high'
+      - path: '^pkg/aasrepositoryapi/go/api_asset_administration_shell_repository_api\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*AssetAdministrationShellRepositoryAPIAPIController\)\.QueryAssetAdministrationShells)` is high'
+      - path: '^pkg/dppapiservice/go/dpp_aas_builder_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestBuildAASPreservesLongIdentifierWithValidIDShort)` is high'
+      - path: '^pkg/dppapiservice/go/dpp_document\.go$'
+        linters: [gocognit]
+        text: 'of func `(rejectExpandedDataElementShape)` is high'
+      - path: '^pkg/dppapiservice/go/dpp_document_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestDecodeDPPDocumentAcceptsOptionalHeaderFields)` is high'
+      - path: '^pkg/dppapiservice/go/dpp_element_path\.go$'
+        linters: [gocognit]
+        text: 'of func `(parseDPPJSONPathQuotedSegment)` is high'
+      - path: '^pkg/dppapiservice/go/dpp_repository_service_test\.go$'
+        linters: [gocognit]
+        text: 'of func `(TestRegistrySynchronizationFlagCombinations)` is high'
+      - path: '^pkg/dppapiservice/go/dpp_semantics\.go$'
+        linters: [gocognit]
+        text: 'of func `(semanticIDsForSections)` is high'
+      - path: '^pkg/dppapiservice/go/dpp_serializer\.go$'
+        linters: [gocognit]
+        text: 'of func `(normalizeValueOnly)` is high'
+      - path: '^pkg/submodelrepositoryapi/api_submodel_repository_api\.go$'
+        linters: [gocognit]
+        text: 'of func `(\(\*SubmodelRepositoryAPIAPIController\)\.GetAllSubmodels|\(\*SubmodelRepositoryAPIAPIController\)\.QuerySubmodels)` is high'
+      - path: '^pkg/submodelrepositoryapi/routers\.go$'
+        linters: [gocognit]
+        text: 'of func `(EncodeJSONResponse)` is high'

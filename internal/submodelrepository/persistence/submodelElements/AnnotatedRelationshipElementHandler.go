@@ -58,13 +58,8 @@ type PostgreSQLAnnotatedRelationshipElementHandler struct {
 //
 // Returns:
 //   - *PostgreSQLAnnotatedRelationshipElementHandler: Configured handler instance
-//   - error: Error if handler initialization fails
-func NewPostgreSQLAnnotatedRelationshipElementHandler(db *sql.DB) (*PostgreSQLAnnotatedRelationshipElementHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLAnnotatedRelationshipElementHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLAnnotatedRelationshipElementHandler(db *sql.DB) *PostgreSQLAnnotatedRelationshipElementHandler {
+	return &PostgreSQLAnnotatedRelationshipElementHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing AnnotatedRelationshipElement identified by its idShort or path.
@@ -131,19 +126,6 @@ func (p PostgreSQLAnnotatedRelationshipElementHandler) Update(submodelID string,
 // Absent references stay untouched; annotations are applied as separate updates.
 func (p PostgreSQLAnnotatedRelationshipElementHandler) UpdateValueOnly(ctx context.Context, tx *sql.Tx, update gen.ValueOnlyUpdate) error {
 	return updateValueOnlyRelationship(ctx, tx, "annotated_relationship_element", update, "SMREPO-UPDARELVALONLY")
-}
-
-// Delete removes an AnnotatedRelationshipElement identified by its idShort or path from the database.
-// This method delegates the deletion operation to the decorated CRUD handler which handles
-// the cascading deletion of all related data and child elements.
-//
-// Parameters:
-//   - idShortOrPath: idShort or hierarchical path to the element to delete
-//
-// Returns:
-//   - error: Error if deletion fails
-func (p PostgreSQLAnnotatedRelationshipElementHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of AnnotatedRelationshipElement elements.

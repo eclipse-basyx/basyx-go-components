@@ -76,13 +76,8 @@ type PostgreSQLReferenceElementHandler struct {
 //
 // Returns:
 //   - *PostgreSQLReferenceElementHandler: Initialized handler instance
-//   - error: Any error encountered during handler initialization
-func NewPostgreSQLReferenceElementHandler(db *sql.DB) (*PostgreSQLReferenceElementHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLReferenceElementHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLReferenceElementHandler(db *sql.DB) *PostgreSQLReferenceElementHandler {
+	return &PostgreSQLReferenceElementHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing ReferenceElement identified by its idShort or full path.
@@ -168,18 +163,6 @@ func (p PostgreSQLReferenceElementHandler) UpdateValueOnly(ctx context.Context, 
 		return err
 	}
 	return execValueOnlyUpdate(ctx, tx, "reference_element", goqu.Record{"value": value}, update.ElementID, "SMREPO-UPDREFVALONLY")
-}
-
-// Delete removes a ReferenceElement identified by its idShort or full path from the database.
-// Parameters:
-//   - idShortOrPath: The idShort or full path of the ReferenceElement to delete
-//
-// Returns:
-//   - error: Any error encountered during the deletion operation
-//
-// Note: Database foreign key constraints ensure cascading deletion of related records.
-func (p PostgreSQLReferenceElementHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of ReferenceElement elements.

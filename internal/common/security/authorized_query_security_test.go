@@ -180,7 +180,7 @@ func TestGrantFormulaAndFilterRemainInTheSameAlternative(t *testing.T) {
 	guard, _, guarded, err := compileConditionVisibilityGuard(view, SemanticAccessTarget{
 		Resource: SemanticResourceSM,
 		Field:    field,
-	})
+	}, viewFormulaScope{resource: SemanticResourceSM})
 	if err != nil {
 		t.Fatalf("compile alternative guard: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestUnrestrictedAlternativeIsNotNarrowedByRestrictedAlternative(t *testing.
 	guard, _, _, err := compileConditionVisibilityGuard(view, SemanticAccessTarget{
 		Resource: SemanticResourceSM,
 		Field:    field,
-	})
+	}, viewFormulaScope{resource: SemanticResourceSM})
 	if err != nil {
 		t.Fatalf("compile alternative union: %v", err)
 	}
@@ -459,7 +459,7 @@ func TestGenericSMEFragmentMaskProtectsPathSpecificCallerField(t *testing.T) {
 			"$sme#value": NewFragmentFilterPredicate(boolExpression(false), false),
 		}},
 	}
-	guard, _, guarded, err := compileConditionVisibilityGuard(view, target)
+	guard, _, guarded, err := compileConditionVisibilityGuard(view, target, viewFormulaScope{resource: target.Resource})
 	if err != nil {
 		t.Fatalf("compile visibility guard: %v", err)
 	}
@@ -489,7 +489,7 @@ func TestStructuralSMEMaskProtectsDescendantCallerField(t *testing.T) {
 			"$sme.NewTestList": NewFragmentFilterPredicate(boolExpression(false), false),
 		}},
 	}
-	guard, _, guarded, err := compileConditionVisibilityGuard(view, target)
+	guard, _, guarded, err := compileConditionVisibilityGuard(view, target, viewFormulaScope{resource: target.Resource})
 	if err != nil {
 		t.Fatalf("compile structural SME visibility guard: %v", err)
 	}

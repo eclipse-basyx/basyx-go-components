@@ -135,7 +135,7 @@ func buildSubmodelElementPageValueQuery(
 
 	const valueAlias = "submodel_element_page_value"
 	value := goqu.T(valueAlias)
-	maskedValue := buildMaskedSMEValuePayloadExpr(valueAlias + ".value_payload")
+	maskedValue := buildMaskedSMEValuePayloadExpr(goqu.I(valueAlias + ".value_payload"))
 	query := dialect.From(values.As(valueAlias)).
 		Select(
 			value.Col("element_id"),

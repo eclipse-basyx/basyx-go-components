@@ -30,7 +30,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"testing"
 	"time"
 
@@ -252,7 +251,7 @@ func requireTemporalRepositoriesInBothTimeZones(t *testing.T) []string {
 }
 
 func temporalSecondaryRepositoryURL() string {
-	if os.Getenv("BASYX_EXTERNAL_COMPOSE") == "1" && os.Getenv("BASYX_IT_STRICT_API_PORT") == "" {
+	if !strictRepositoryAvailable() {
 		return submodelRepositoryBaseURL
 	}
 	return submodelRepositoryStrictBaseURL

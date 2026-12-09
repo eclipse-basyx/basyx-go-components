@@ -36,6 +36,20 @@ and representative data; correctness tests do not establish throughput or latenc
 equivalence. Measure item reads, filtered queries, large hierarchies, and restricted
 value updates with ABAC enabled and disabled before setting deployment capacity.
 
+An `$or` whose operands read fields of the same related table shares one
+correlated `EXISTS` only when every operand is a comparison of a single row.
+Operands containing `$not` or `$and` are evaluated on their own, so a negated
+operand holds only when no related row matches it. A query condition on a field
+of a Submodel or SubmodelElement that the caller reads through another resource,
+such as `$sme#idShort` in `/query/submodels`, applies the access view formula of
+that Submodel once per Submodel rather than per joined row. The formula is
+evaluated like a direct read, so an indeterminate comparison inside `$not`
+hides the operand. A formula that reads fields outside the Submodel and its
+elements, or a formula of another related resource, is evaluated on the joined
+row. There, `$not` is allowed only over scalar fields of that resource, which
+have one value per resource; a `$not` over a list field, a field of another
+resource, or any field of a SubmodelElement formula hides the operand.
+
 Queries and policy expressions are limited to 64 nested JSON container levels
 and 8,192 JSON tokens (including keys and delimiters), checked before recursive
 expression decoding. Query limits include all response filters together. Split
@@ -45,7 +59,8 @@ requests exceeding these limits return HTTP 400.
 Temporal cast validation uses `basyx_validated_cast_input`, installed by schema
 patch `v1.1.19`.
 The helper validates each textual cast input once; nested casts generate SQL
-whose size grows linearly with nesting depth. Its PostgreSQL function-call cost
+whose size grows linearly with nesting depth. Expression simplification resolves
+the operand of each cast once, so its time also grows linearly with nesting depth. Its PostgreSQL function-call cost
 still needs representative workload measurement.
 
 Temporal operators follow XSD and XPath and do not depend on the PostgreSQL
@@ -85,21 +100,26 @@ session TimeZone:
   timestamp range yield no match.
 - TIMESTAMPTZ fields such as `$aasdesc#createdAt` are compared as instants
   directly, so their indexes stay usable, and read as canonical `xs:dateTime`
-  text in UTC with `Z`.
+  text in UTC with `Z`, for example `2024-01-01T08:00:00Z`. String comparisons,
+  `$contains`, `$starts-with`, `$ends-with`, `$regex`, `$strCast`, and `$hexCast`
+  use that text, so they neither fail nor depend on the session TimeZone when
+  implicit casts are disabled.
+- `$contains`, `$starts-with`, and `$ends-with` compare their operands literally,
+  in constant folding and in SQL alike: `%`, `_`, and `!` in the second operand
+  match only themselves.
 - A field compared with a date-time, time, number, boolean, or hex operand is always
   cast to that type, as the query language requires, even when the simplifier's
   implicit casts are disabled.
 - `$numCast` and `$hexCast` of a date-time or time are type errors in XPath and
-  yield no match. A `$numCast` of any other value that is not a number also
+  yield no match. `$numCast` of a Boolean is `1` or `0`, and `$boolCast` of a
+  number is `false` for zero and NaN and `true` otherwise, as `fn:number` and
+  `fn:boolean` define. A `$numCast` of any other value that is not a number
   yields no match in constant folding, as it does in SQL.
 - A cast of a missing value and a `$regex` over a missing text or pattern count as
   indeterminate in ABAC rules, so a negated rule over them denies. The other
   string operations treat a missing text as a non-match. A `$regex` whose operands are all literals or
   claims is decided in Go with RE2, whose syntax differs slightly from
   PostgreSQL's.
-- With implicit casts disabled, a TIMESTAMPTZ field compared with a string or used
-  in a string operation is not cast: PostgreSQL then parses the string in the
-  session TimeZone or rejects the operation.
 - `$hexCast` trims space, tab, line feed, vertical tab, form feed, and carriage
   return, upper-cases the value, and yields no match unless it has the form
   `16#<hex digits>`, in constant folding and in SQL alike.
@@ -128,6 +148,56 @@ evaluates those an order of magnitude slower. A cast costs roughly 1 to 2 µs pe
 row on a one-million-row scan, depending on how many values are temporal text. Constant folding in Go accepts only
 temporal input whose PostgreSQL result it reproduces exactly and leaves
 everything else to the database.
+
+Numbers follow `fn:number`, which IDTA-01002 names as the definition of
+`$numCast`: they are `xs:double` values, although the casting table calls the
+target type `xs:integer`.
+
+- `$strCast` of a number yields the XPath string of an `xs:double`: decimal
+  notation for magnitudes from 0.000001 up to, but excluding, 1000000 (`100`,
+  `0.5`), and scientific notation otherwise (`1.0E6`, `-1.5E-7`). Both Go and
+  SQL use the fewest digits that read back as the same value and, of two equally
+  close candidates, the one whose last digit is even. PostgreSQL prints
+  a few doubles with more digits, such as `9.999999999999999e+22` for `1e23`, and
+  fewer digits when `extra_float_digits` is below 1. The SQL therefore derives the
+  exact decimal value from the IEEE 754 bits of the double and searches the
+  shortest neighbouring decimal that reads back as the same double, independent
+  of the session settings.
+- A number or Boolean literal inside a cast is bound as its `xs:string`, so
+  drivers that bind arguments encode it as text and a negative number cannot bind
+  tighter than the cast.
+- `$numCast` of text accepts the `xs:double` lexical space after trimming XSD
+  whitespace: decimal and scientific notation, `INF`, `+INF`, `-INF`, and `NaN`.
+  PostgreSQL spellings such as `inf`, `Infinity`, `0x10`, or `1_000` yield no
+  value. Values round to the nearest double, so `1e-400` is `0` and `1e400` is
+  `INF`.
+- `$boolCast` of text accepts only `true`, `false`, `1`, and `0` after trimming
+  XSD whitespace; PostgreSQL spellings such as `t`, `yes`, or `on` and other
+  whitespace such as a no-break space yield no value.
+- Numbers compare as XPath compares `xs:double` values: `NaN` equals no number,
+  not even itself, and is neither less nor greater than any number, so only
+  `$ne` holds. PostgreSQL treats `NaN` as equal to itself and greater than every
+  number; the generated SQL excludes it where that differs. A comparison with
+  an operand that has no value, such as a failed cast, has no value either, in
+  both operand orders and under `$not`.
+- Comparisons without fields are decided in constant folding, including those
+  of `INF`, `-INF`, and `NaN`, which stay `$numCast` expressions because they
+  have no number literal.
+- `$gt`, `$ge`, `$lt`, and `$le` order strings by Unicode code point, the XPath
+  default collation, with `COLLATE "C"` in SQL, never by the database collation.
+  Such range comparisons cannot use indexes built with another collation.
+- Hex values written `16#…` are non-negative integers in base 16, although the
+  casting table names `xs:hexBinary`, whose lexical space has no `16#` prefix.
+  `$hexCast` and `$hexVal` normalize to upper case without leading zeros, so
+  `16#0A` equals `16#A`, and ordering compares the numbers. A field compared
+  with a hex operand is cast to hex like the other typed operands.
+
+The `xs:double` cast decides values beyond the range of a double from the
+decimal exponent of the first significant digit and converts the rest through
+`numeric`, keeping the first 800 significant digits and whether a non-zero digit
+follows, which rounds like the complete decimal. An exponent of more than 18
+significant digits decides overflow or underflow by its sign alone, so the
+cast never fails on exponents too long for `numeric`.
 
 ## Quick mental model (no background required)
 

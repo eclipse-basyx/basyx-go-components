@@ -164,6 +164,19 @@ func newPostSubmodelElementByPathErrorResponse(err error) gen.ImplResponse {
 	}
 }
 
+func newDeleteSubmodelElementErrorResponse(err error, operation, fallback string) gen.ImplResponse {
+	switch {
+	case common.IsErrDenied(err):
+		return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied")
+	case common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows):
+		return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelElementNotFound")
+	case common.IsErrBadRequest(err):
+		return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest")
+	default:
+		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, fallback)
+	}
+}
+
 func submodelValueToAnyMap(value gen.SubmodelValue) map[string]any {
 	result := make(map[string]any, len(value))
 	for key, val := range value {
@@ -250,6 +263,22 @@ func deleteSubmodelElementsIfEmpty(jsonSubmodel map[string]any) {
 	}
 }
 
+func addMetadataPatchList[T types.IClass](patch map[string]any, field string, items []T) error {
+	if len(items) == 0 {
+		return nil
+	}
+	values := make([]any, 0, len(items))
+	for _, item := range items {
+		value, err := jsonization.ToJsonable(item)
+		if err != nil {
+			return err
+		}
+		values = append(values, value)
+	}
+	patch[field] = values
+	return nil
+}
+
 func submodelMetadataToJSONPatch(metadata gen.SubmodelMetadata) (map[string]any, error) {
 	patch := map[string]any{}
 	modelTypeLiteral, ok := stringification.ModelTypeToString(metadata.ModelType)
@@ -264,41 +293,17 @@ func submodelMetadataToJSONPatch(metadata gen.SubmodelMetadata) (map[string]any,
 	if metadata.Category != "" {
 		patch["category"] = metadata.Category
 	}
-	if len(metadata.Extensions) > 0 {
-		extensions := make([]any, 0, len(metadata.Extensions))
-		for _, item := range metadata.Extensions {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			extensions = append(extensions, jsonItem)
-		}
-		patch["extensions"] = extensions
+	if err := addMetadataPatchList(patch, "extensions", metadata.Extensions); err != nil {
+		return nil, err
 	}
 	if metadata.IdShort != "" {
 		patch["idShort"] = metadata.IdShort
 	}
-	if len(metadata.DisplayName) > 0 {
-		displayName := make([]any, 0, len(metadata.DisplayName))
-		for _, item := range metadata.DisplayName {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			displayName = append(displayName, jsonItem)
-		}
-		patch["displayName"] = displayName
+	if err := addMetadataPatchList(patch, "displayName", metadata.DisplayName); err != nil {
+		return nil, err
 	}
-	if len(metadata.Description) > 0 {
-		description := make([]any, 0, len(metadata.Description))
-		for _, item := range metadata.Description {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			description = append(description, jsonItem)
-		}
-		patch["description"] = description
+	if err := addMetadataPatchList(patch, "description", metadata.Description); err != nil {
+		return nil, err
 	}
 	if metadata.Administration != nil {
 		jsonAdministration, err := jsonization.ToJsonable(metadata.Administration)
@@ -307,27 +312,11 @@ func submodelMetadataToJSONPatch(metadata gen.SubmodelMetadata) (map[string]any,
 		}
 		patch["administration"] = jsonAdministration
 	}
-	if len(metadata.EmbeddedDataSpecifications) > 0 {
-		embeddedDataSpecifications := make([]any, 0, len(metadata.EmbeddedDataSpecifications))
-		for _, item := range metadata.EmbeddedDataSpecifications {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			embeddedDataSpecifications = append(embeddedDataSpecifications, jsonItem)
-		}
-		patch["embeddedDataSpecifications"] = embeddedDataSpecifications
+	if err := addMetadataPatchList(patch, "embeddedDataSpecifications", metadata.EmbeddedDataSpecifications); err != nil {
+		return nil, err
 	}
-	if len(metadata.Qualifiers) > 0 {
-		qualifiers := make([]any, 0, len(metadata.Qualifiers))
-		for _, item := range metadata.Qualifiers {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			qualifiers = append(qualifiers, jsonItem)
-		}
-		patch["qualifiers"] = qualifiers
+	if err := addMetadataPatchList(patch, "qualifiers", metadata.Qualifiers); err != nil {
+		return nil, err
 	}
 	if metadata.SemanticID != nil {
 		jsonSemanticID, err := jsonization.ToJsonable(metadata.SemanticID)
@@ -336,16 +325,8 @@ func submodelMetadataToJSONPatch(metadata gen.SubmodelMetadata) (map[string]any,
 		}
 		patch["semanticId"] = jsonSemanticID
 	}
-	if len(metadata.SupplementalSemanticIds) > 0 {
-		supplementalSemanticIds := make([]any, 0, len(metadata.SupplementalSemanticIds))
-		for _, item := range metadata.SupplementalSemanticIds {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			supplementalSemanticIds = append(supplementalSemanticIds, jsonItem)
-		}
-		patch["supplementalSemanticIds"] = supplementalSemanticIds
+	if err := addMetadataPatchList(patch, "supplementalSemanticIds", metadata.SupplementalSemanticIds); err != nil {
+		return nil, err
 	}
 	if metadata.Kind != 0 {
 		kindLiteral, ok := stringification.ModellingKindToString(metadata.Kind)
@@ -369,52 +350,20 @@ func submodelElementMetadataToJSONPatch(metadata gen.SubmodelElementMetadata) (m
 	if metadata.Category != "" {
 		patch["category"] = metadata.Category
 	}
-	if len(metadata.Extensions) > 0 {
-		extensions := make([]any, 0, len(metadata.Extensions))
-		for _, item := range metadata.Extensions {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			extensions = append(extensions, jsonItem)
-		}
-		patch["extensions"] = extensions
+	if err := addMetadataPatchList(patch, "extensions", metadata.Extensions); err != nil {
+		return nil, err
 	}
 	if metadata.IdShort != "" {
 		patch["idShort"] = metadata.IdShort
 	}
-	if len(metadata.DisplayName) > 0 {
-		displayName := make([]any, 0, len(metadata.DisplayName))
-		for _, item := range metadata.DisplayName {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			displayName = append(displayName, jsonItem)
-		}
-		patch["displayName"] = displayName
+	if err := addMetadataPatchList(patch, "displayName", metadata.DisplayName); err != nil {
+		return nil, err
 	}
-	if len(metadata.Description) > 0 {
-		description := make([]any, 0, len(metadata.Description))
-		for _, item := range metadata.Description {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			description = append(description, jsonItem)
-		}
-		patch["description"] = description
+	if err := addMetadataPatchList(patch, "description", metadata.Description); err != nil {
+		return nil, err
 	}
-	if len(metadata.EmbeddedDataSpecifications) > 0 {
-		embeddedDataSpecifications := make([]any, 0, len(metadata.EmbeddedDataSpecifications))
-		for _, item := range metadata.EmbeddedDataSpecifications {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			embeddedDataSpecifications = append(embeddedDataSpecifications, jsonItem)
-		}
-		patch["embeddedDataSpecifications"] = embeddedDataSpecifications
+	if err := addMetadataPatchList(patch, "embeddedDataSpecifications", metadata.EmbeddedDataSpecifications); err != nil {
+		return nil, err
 	}
 	if metadata.SemanticID != nil {
 		jsonSemanticID, err := jsonization.ToJsonable(metadata.SemanticID)
@@ -423,27 +372,11 @@ func submodelElementMetadataToJSONPatch(metadata gen.SubmodelElementMetadata) (m
 		}
 		patch["semanticId"] = jsonSemanticID
 	}
-	if len(metadata.SupplementalSemanticIds) > 0 {
-		supplementalSemanticIds := make([]any, 0, len(metadata.SupplementalSemanticIds))
-		for _, item := range metadata.SupplementalSemanticIds {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			supplementalSemanticIds = append(supplementalSemanticIds, jsonItem)
-		}
-		patch["supplementalSemanticIds"] = supplementalSemanticIds
+	if err := addMetadataPatchList(patch, "supplementalSemanticIds", metadata.SupplementalSemanticIds); err != nil {
+		return nil, err
 	}
-	if len(metadata.Qualifiers) > 0 {
-		qualifiers := make([]any, 0, len(metadata.Qualifiers))
-		for _, item := range metadata.Qualifiers {
-			jsonItem, err := jsonization.ToJsonable(item)
-			if err != nil {
-				return nil, err
-			}
-			qualifiers = append(qualifiers, jsonItem)
-		}
-		patch["qualifiers"] = qualifiers
+	if err := addMetadataPatchList(patch, "qualifiers", metadata.Qualifiers); err != nil {
+		return nil, err
 	}
 	if metadata.Kind != 0 {
 		kindLiteral, ok := stringification.ModellingKindToString(metadata.Kind)
@@ -532,17 +465,9 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodels(
 	if extentErr != nil {
 		return newAPIErrorResponse(extentErr, http.StatusBadRequest, operation, "InvalidExtentParameter"), nil
 	}
-	var decodedSemanticID types.IReference
-	if semanticID != "" {
-		var decodeErr error
-		decodedSemanticID, decodeErr = common.DecodeAPIReference(semanticID, 3072)
-		if decodeErr != nil {
-			return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-		}
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	sms, nextCursor, err := s.submodelBackend.GetSubmodelsWithElementsByListFilters(
@@ -557,13 +482,7 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodels(
 		normalizedExtent == extentWithBlobValue,
 	)
 	if err != nil {
-		if persistencepostgresql.IsSubmodelPageElementsError(err) {
-			if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
-				return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-			}
-			return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodelElements"), nil
-		}
-		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodels"), nil
+		return submodelPageErrorResponse(err, operation), nil
 	}
 
 	converted := make([]map[string]any, 0, len(sms))
@@ -654,16 +573,9 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsRecentChanges(
 	if decodeErr != nil {
 		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadCursor"), nil
 	}
-	var decodedSemanticID types.IReference
-	if semanticID != "" {
-		decodedSemanticID, decodeErr = common.DecodeAPIReference(semanticID, 3072)
-		if decodeErr != nil {
-			return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-		}
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	normalizedLimit, err := common.NormalizeRecentChangesLimit(limit)
@@ -934,17 +846,9 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsMetadata(
 
 	const operation = "GetAllSubmodelsMetadata"
 
-	var decodedSemanticID types.IReference
-	if semanticID != "" {
-		var decodeErr error
-		decodedSemanticID, decodeErr = common.DecodeAPIReference(semanticID, 3072)
-		if decodeErr != nil {
-			return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-		}
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	submodels, nextCursor, err := s.submodelBackend.GetSubmodelsByListFilters(ctx, limit, decodedCursor, "", "", time.Time{}, time.Time{})
@@ -993,17 +897,9 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsValueOnly(ctx context.C
 		return newAPIErrorResponse(extentErr, http.StatusBadRequest, operation, "InvalidExtentParameter"), nil
 	}
 
-	var decodedSemanticID types.IReference
-	if semanticID != "" {
-		var decodeErr error
-		decodedSemanticID, decodeErr = common.DecodeAPIReference(semanticID, 3072)
-		if decodeErr != nil {
-			return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-		}
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	sms, nextCursor, err := s.submodelBackend.GetSubmodelsWithElementsByListFilters(
@@ -1018,13 +914,7 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsValueOnly(ctx context.C
 		normalizedExtent == extentWithBlobValue,
 	)
 	if err != nil {
-		if persistencepostgresql.IsSubmodelPageElementsError(err) {
-			if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
-				return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-			}
-			return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodelElements"), nil
-		}
-		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodels"), nil
+		return submodelPageErrorResponse(err, operation), nil
 	}
 
 	valueOnlyResults := make([]map[string]any, len(sms))
@@ -1056,17 +946,9 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsReference(ctx context.C
 	_ = level
 	const operation = "GetAllSubmodelsReference"
 
-	var decodedSemanticID types.IReference
-	if semanticID != "" {
-		var decodeErr error
-		decodedSemanticID, decodeErr = common.DecodeAPIReference(semanticID, 3072)
-		if decodeErr != nil {
-			return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-		}
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	references, nextCursor, err := s.submodelBackend.GetSubmodelReferences(ctx, limit, decodedCursor, "", "")
@@ -1111,26 +993,14 @@ func (s *SubmodelRepositoryAPIAPIService) GetAllSubmodelsPath(
 	}
 
 	const operation = "GetAllSubmodelsPath"
-	if limit < 0 {
-		limitErr := common.NewErrBadRequest("SMREPO-GETALLSMPATH-BADLIMIT limit must be >= 0")
-		return newAPIErrorResponse(limitErr, http.StatusBadRequest, operation, "BadRequest"), nil
-	}
 
 	if !isLevelValid(level) {
 		return newAPIErrorResponse(errors.New("invalid level parameter"), http.StatusBadRequest, operation, "InvalidLevelParameter"), nil
 	}
 
-	var decodedSemanticID types.IReference
-	if semanticID != "" {
-		var decodeErr error
-		decodedSemanticID, decodeErr = common.DecodeAPIReference(semanticID, 3072)
-		if decodeErr != nil {
-			return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID"), nil
-		}
-	}
-	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
-	if selectorErr != nil {
-		return newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors"), selectorErr
+	ctx, selectorFailure, selectorErr := prepareSubmodelListSelectors(ctx, idShort, semanticID, operation)
+	if selectorFailure != nil {
+		return *selectorFailure, selectorErr
 	}
 
 	cursorState, cursorErr := decodeAllSubmodelsPathCursorState(decodedCursor)
@@ -1959,23 +1829,13 @@ func (s *SubmodelRepositoryAPIAPIService) PostSubmodelElementByPathSubmodelRepo(
 func (s *SubmodelRepositoryAPIAPIService) DeleteSubmodelElementByPathSubmodelRepo(ctx context.Context, submodelIdentifier string, idShortPath string) (gen.ImplResponse, error) {
 	const operation = "DeleteSubmodelElementByPathSubmodelRepo"
 
-	decodedSubmodelIdentifier, decodeErr := common.DecodeAPIIdentifier(submodelIdentifier)
-	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
+	decodedSubmodelIdentifier, response, ok := decodeSubmodelIdentifierOrAPIError(submodelIdentifier, operation)
+	if !ok {
+		return response, nil
 	}
 
-	err := s.submodelBackend.DeleteSubmodelElementByPath(ctx, decodedSubmodelIdentifier, idShortPath)
-	if err != nil {
-		if common.IsErrDenied(err) {
-			return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied"), nil
-		}
-		if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
-			return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelElementNotFound"), nil
-		}
-		if common.IsErrBadRequest(err) {
-			return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
-		}
-		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "DeleteSubmodelElementByPath"), nil
+	if err := s.submodelBackend.DeleteSubmodelElementByPath(ctx, decodedSubmodelIdentifier, idShortPath); err != nil {
+		return newDeleteSubmodelElementErrorResponse(err, operation, "DeleteSubmodelElementByPath"), nil
 	}
 
 	return gen.Response(http.StatusNoContent, nil), nil
@@ -2371,23 +2231,13 @@ func (s *SubmodelRepositoryAPIAPIService) PutFileByPathSubmodelRepo(
 func (s *SubmodelRepositoryAPIAPIService) DeleteFileByPathSubmodelRepo(ctx context.Context, submodelIdentifier string, idShortPath string) (gen.ImplResponse, error) {
 	const operation = "DeleteFileByPathSubmodelRepo"
 
-	decodedSubmodelIdentifier, decodeErr := common.DecodeAPIIdentifier(submodelIdentifier)
-	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
+	decodedSubmodelIdentifier, response, ok := decodeSubmodelIdentifierOrAPIError(submodelIdentifier, operation)
+	if !ok {
+		return response, nil
 	}
 
-	err := s.submodelBackend.DeleteFileAttachmentWithHistory(ctx, decodedSubmodelIdentifier, idShortPath)
-	if err != nil {
-		if common.IsErrDenied(err) {
-			return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied"), nil
-		}
-		if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
-			return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelElementNotFound"), nil
-		}
-		if common.IsErrBadRequest(err) {
-			return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
-		}
-		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "DeleteFileAttachment"), nil
+	if err := s.submodelBackend.DeleteFileAttachmentWithHistory(ctx, decodedSubmodelIdentifier, idShortPath); err != nil {
+		return newDeleteSubmodelElementErrorResponse(err, operation, "DeleteFileAttachment"), nil
 	}
 
 	return gen.Response(http.StatusOK, nil), nil
@@ -2888,10 +2738,41 @@ func (s *SubmodelRepositoryAPIAPIService) QuerySubmodels(
 	return gen.Response(http.StatusOK, res), nil
 }
 
+func decodeOptionalSemanticID(encoded string) (types.IReference, error) {
+	if encoded == "" {
+		return nil, nil
+	}
+	return common.DecodeAPIReference(encoded, 3072)
+}
+
 func withAuthorizedSubmodelListSelectors(ctx context.Context, idShort string, semanticID types.IReference) (context.Context, error) {
 	ctx, err := auth.WithAuthorizedStringSelectors(ctx, auth.SemanticResourceSM, auth.StringSelector{Field: "$sm#idShort", Value: idShort})
 	if err != nil {
 		return ctx, err
 	}
 	return auth.WithAuthorizedReferenceSelectors(ctx, auth.SemanticResourceSM, auth.ReferenceSelector{Field: "$sm#semanticId", Reference: semanticID})
+}
+
+func prepareSubmodelListSelectors(ctx context.Context, idShort, semanticID, operation string) (context.Context, *gen.ImplResponse, error) {
+	decodedSemanticID, decodeErr := decodeOptionalSemanticID(semanticID)
+	if decodeErr != nil {
+		response := newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "BadSemanticID")
+		return ctx, &response, nil
+	}
+	ctx, selectorErr := withAuthorizedSubmodelListSelectors(ctx, idShort, decodedSemanticID)
+	if selectorErr != nil {
+		response := newAPIErrorResponse(selectorErr, http.StatusInternalServerError, operation, "BuildAuthorizedSelectors")
+		return ctx, &response, selectorErr
+	}
+	return ctx, nil, nil
+}
+
+func submodelPageErrorResponse(err error, operation string) gen.ImplResponse {
+	if persistencepostgresql.IsSubmodelPageElementsError(err) {
+		if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
+			return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound")
+		}
+		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodelElements")
+	}
+	return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "GetSubmodels")
 }

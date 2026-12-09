@@ -55,13 +55,8 @@ type PostgreSQLEntityHandler struct {
 //
 // Returns:
 //   - *PostgreSQLEntityHandler: Configured Entity handler instance
-//   - error: Error if the decorated handler creation fails
-func NewPostgreSQLEntityHandler(db *sql.DB) (*PostgreSQLEntityHandler, error) {
-	decoratedHandler, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &PostgreSQLEntityHandler{db: db, decorated: decoratedHandler}, nil
+func NewPostgreSQLEntityHandler(db *sql.DB) *PostgreSQLEntityHandler {
+	return &PostgreSQLEntityHandler{db: db, decorated: &PostgreSQLSMECrudHandler{Db: db}}
 }
 
 // Update modifies an existing Entity element identified by its idShort or path.
@@ -145,19 +140,6 @@ func (p PostgreSQLEntityHandler) UpdateValueOnly(ctx context.Context, tx *sql.Tx
 		record["specific_asset_ids"] = specificAssetIDs
 	}
 	return execValueOnlyUpdate(ctx, tx, "entity_element", record, update.ElementID, "SMREPO-UPDENTITYVALONLY")
-}
-
-// Delete removes an Entity submodel element from the database.
-// Currently delegates to the decorated handler for base SubmodelElement deletion.
-// Entity-specific data is automatically deleted due to foreign key constraints.
-//
-// Parameters:
-//   - idShortOrPath: The idShort or path identifier of the element to delete
-//
-// Returns:
-//   - error: Error if the delete operation fails
-func (p PostgreSQLEntityHandler) Delete(idShortOrPath string) error {
-	return p.decorated.Delete(idShortOrPath)
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of Entity elements.

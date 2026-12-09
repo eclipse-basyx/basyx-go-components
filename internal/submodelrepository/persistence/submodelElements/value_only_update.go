@@ -35,6 +35,7 @@ import (
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/doug-martin/goqu/v9"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/binarycontent"
 	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	jsoniter "github.com/json-iterator/go"
 )
@@ -47,17 +48,51 @@ type ValueOnlyUpdater interface {
 
 // ApplyValueOnlyUpdates applies decoded ValueOnly updates in order within the given transaction.
 func ApplyValueOnlyUpdates(ctx context.Context, tx *sql.Tx, db *sql.DB, updates []gen.ValueOnlyUpdate) error {
+	query := queryWithContext(ctx, tx)
+	fileValues, err := changedManagedFileValues(query, updates)
+	if err != nil {
+		return err
+	}
 	updaters := make(map[types.ModelType]ValueOnlyUpdater)
 	for _, update := range updates {
-		updater, err := valueOnlyUpdaterFor(update.ModelType, db, updaters)
-		if err != nil {
-			return err
+		updater, updaterErr := valueOnlyUpdaterFor(update.ModelType, db, updaters)
+		if updaterErr != nil {
+			return updaterErr
 		}
 		if err = updater.UpdateValueOnly(ctx, tx, update); err != nil {
 			return err
 		}
 	}
-	return nil
+	_, err = clearForeignManagedFileValues(query, fileValues)
+	return err
+}
+
+// changedManagedFileValues collects the managed File paths of one request that differ from the
+// stored values, so the ownership rule runs once after all updates, independent of their order,
+// and values stored before the rule stay until a write changes them.
+func changedManagedFileValues(query managedFileValueQuery, updates []gen.ValueOnlyUpdate) (map[int64]string, error) {
+	values, err := valueOnlyFileValues(updates)
+	if err != nil || len(values) == 0 {
+		return values, err
+	}
+	return values, dropUnchangedFileValues(query, values)
+}
+
+func valueOnlyFileValues(updates []gen.ValueOnlyUpdate) (map[int64]string, error) {
+	values := make(map[int64]string)
+	for _, update := range updates {
+		if update.ModelType != types.ModelTypeFile {
+			continue
+		}
+		patch, err := valueOnlyPatchAs[gen.FileValuePatch](update)
+		if err != nil {
+			return nil, err
+		}
+		if patch.Value != nil && binarycontent.IsManagedPath(*patch.Value) {
+			values[update.ElementID] = *patch.Value
+		}
+	}
+	return values, nil
 }
 
 func valueOnlyUpdaterFor(modelType types.ModelType, db *sql.DB, cache map[types.ModelType]ValueOnlyUpdater) (ValueOnlyUpdater, error) {

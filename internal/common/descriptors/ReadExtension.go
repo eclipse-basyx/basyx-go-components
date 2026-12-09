@@ -28,34 +28,11 @@ package descriptors
 
 import (
 	"context"
-	"database/sql"
 
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/doug-martin/goqu/v9"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 )
-
-// ReadExtensionsByDescriptorID returns all extensions that belong to a single
-// descriptor identified by the given descriptorID.
-//
-// It is a convenience wrapper around ReadExtensionsByDescriptorIDs and simply
-// returns the slice mapped to the provided ID. If the descriptor exists but has
-// no extensions, the returned slice is empty. If the descriptorID does not
-// produce any rows, the returned slice is nil and no error is raised.
-//
-// The provided context is used for cancellation and deadline control of the
-// underlying database call.
-//
-// Errors originate from ReadExtensionsByDescriptorIDs (SQL build/exec/scan
-// failures or type conversion issues) and are returned verbatim.
-func ReadExtensionsByDescriptorID(
-	ctx context.Context,
-	db *sql.DB,
-	descriptorID int64,
-) ([]types.Extension, error) {
-	v, err := ReadExtensionsByDescriptorIDs(ctx, db, []int64{descriptorID})
-	return v[descriptorID], err
-}
 
 // ReadExtensionsByDescriptorIDs retrieves extensions for the provided
 // descriptorIDs in a single database round trip.

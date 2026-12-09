@@ -241,11 +241,6 @@ func ApplySubmodelSemanticIDFilter(selectDS *goqu.SelectDataset, semanticID stri
 	return selectDS.Where(goqu.Exists(semanticIDFilterDS))
 }
 
-// BuildSubmodelListSQL builds the final SQL for a masked submodel list query.
-func BuildSubmodelListSQL(selectDS *goqu.SelectDataset, dataAlias string, maskedExpressions []exp.Expression) (string, []any, error) {
-	return BuildSubmodelListSQLWithReferenceOwnerID(selectDS, dataAlias, maskedExpressions, false)
-}
-
 // BuildSubmodelListSQLWithReferenceOwnerID builds the final SQL and optionally
 // exposes reference reconstruction metadata from the inner query.
 func BuildSubmodelListSQLWithReferenceOwnerID(
@@ -280,17 +275,6 @@ func BuildSubmodelListSQLWithReferenceOwnerID(
 	return dialect.From(selectDS.As(dataAlias)).
 		Select(projections...).
 		Order(goqu.I(dataAlias + ".sort_submodel_identifier").Asc()).
-		ToSQL()
-}
-
-// BuildSubmodelCursorExistsSQL builds the cursor existence query.
-func BuildSubmodelCursorExistsSQL(cursor string) (string, []any, error) {
-	dialect := goqu.Dialect(common.Dialect)
-	return dialect.
-		From(goqu.T("submodel").As("sm")).
-		Select(goqu.L("1")).
-		Where(goqu.I("sm.submodel_identifier").Eq(cursor)).
-		Limit(1).
 		ToSQL()
 }
 

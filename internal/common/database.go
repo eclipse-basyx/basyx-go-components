@@ -44,7 +44,7 @@ import (
 )
 
 const (
-	CURRENT_DATABASE_VERSION = "v1.2.4"
+	CURRENT_DATABASE_VERSION = "v1.2.5"
 	cleanSchemaState         = "clean"
 )
 
@@ -440,19 +440,6 @@ func closePostgresAfterSchemaValidationFailure(db *sql.DB, validationErr error) 
 		"COMMON-OPENPOSTGRES-CLOSE failed to close PostgreSQL connection pool after schema validation failure: %w",
 		errors.Join(validationErr, closeErr),
 	)
-}
-
-// ValidateSchemaVersionByDSN opens a temporary database connection and validates the schema version.
-func ValidateSchemaVersionByDSN(dsn string, expectedVersion string) error {
-	db, err := NewDatabaseConnection(dsn)
-	if err != nil {
-		return fmt.Errorf("DB-CHECKVER-CONNECTFAIL failed to connect while validating version: %w", err)
-	}
-	defer func() {
-		_ = db.Close()
-	}()
-
-	return ValidateSchemaVersion(db, expectedVersion)
 }
 
 func StartTransaction(db *sql.DB) (*sql.Tx, func(*error), error) {

@@ -69,6 +69,7 @@ runtime:
             expect(submodels).to.have.length(1);
             expect(submodels[0].idShort).to.eql('PublicNameplate');
             expect(submodels[0].supplementalSemanticIds[0].keys.map((key) => key.value)).to.eql(['PUBLIC_READABLE']);
+            expect(submodels[0].submodelElements.map((element) => element.idShort)).to.eql(['ManufacturerName']);
         });
 
 settings:

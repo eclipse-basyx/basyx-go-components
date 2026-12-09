@@ -1,3 +1,5 @@
+//go:build ruleguard
+
 /*******************************************************************************
 * Copyright (C) 2026 the Eclipse BaSyx Authors and Fraunhofer IESE
 *
@@ -23,35 +25,23 @@
 * SPDX-License-Identifier: MIT
 ******************************************************************************/
 
-// Package submodelelements provides persistence handlers for various submodel element types.
-package submodelelements
+// Package gorules holds custom gocritic ruleguard checks for golangci-lint.
+package gorules
 
-import "database/sql"
+import "github.com/quasilyte/go-ruleguard/dsl"
 
-// BaseHandler provides common functionality shared by all submodel element handlers.
-// It uses the decorator pattern where type-specific handlers embed this base
-// and extend it with specialized functionality.
-//
-// This eliminates code duplication across all handler types by centralizing
-// the database connection and decorated handler initialization.
-type BaseHandler struct {
-	DB        *sql.DB
-	Decorated *PostgreSQLSMECrudHandler
-}
-
-// NewBaseHandler creates a new BaseHandler instance with the provided database connection.
-// It initializes the decorated PostgreSQLSMECrudHandler for base submodel element operations.
-//
-// Parameters:
-//   - db: A PostgreSQL database connection
-//
-// Returns:
-//   - *BaseHandler: A new handler instance
-//   - error: An error if the decorated handler initialization fails
-func NewBaseHandler(db *sql.DB) (*BaseHandler, error) {
-	decorated, err := NewPostgreSQLSMECrudHandler(db)
-	if err != nil {
-		return nil, err
-	}
-	return &BaseHandler{DB: db, Decorated: decorated}, nil
+func plainSQLQuery(m dsl.Matcher) {
+	m.Match(
+		`$db.Exec($query, $*_)`,
+		`$db.ExecContext($_, $query, $*_)`,
+		`$db.Query($query, $*_)`,
+		`$db.QueryContext($_, $query, $*_)`,
+		`$db.QueryRow($query, $*_)`,
+		`$db.QueryRowContext($_, $query, $*_)`,
+		`$db.Prepare($query)`,
+		`$db.PrepareContext($_, $query)`,
+	).
+		Where(m["query"].Const &&
+			(m["db"].Type.Is(`*sql.DB`) || m["db"].Type.Is(`*sql.Tx`) || m["db"].Type.Is(`*sql.Conn`))).
+		Report(`plain SQL string passed to $db; build the query with goqu`)
 }
