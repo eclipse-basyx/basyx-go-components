@@ -40,9 +40,9 @@ import (
 )
 
 const (
-	tokenExchangeGrantType    = "urn:ietf:params:oauth:grant-type:token-exchange"
-	tokenExchangeSubjectType  = "urn:ietf:params:oauth:token-type:access_token"
-	tokenExchangeHTTPTimeout  = 10 * time.Second
+	tokenExchangeGrantType   = "urn:ietf:params:oauth:grant-type:token-exchange" // #nosec G101: this is a standard OAuth grant type, not a secret
+	tokenExchangeSubjectType = "urn:ietf:params:oauth:token-type:access_token"   // #nosec G101: this is a standard OAuth token type, not a secret
+	tokenExchangeHTTPTimeout = 10 * time.Second
 )
 
 // tokenExchangeResponse holds the fields we need from the token endpoint response.
