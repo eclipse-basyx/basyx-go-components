@@ -679,3 +679,83 @@ func TestPatchSubmodelElementByPathSuccess(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestPutSubmodelElementRenameChecksVisibilityAtRenamedPath(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	sut := &SubmodelDatabase{db: db}
+
+	expectCapabilityRenameWrite(mock, "oldIdShort", "newIdShort")
+	expectElementVisibilityCheck(mock, "newIdShort", true)
+	expectMutatedSubmodelHistoryFallback(mock)
+	expectCurrentSubmodelSnapshotLoad(mock, "sm-1", "sm1")
+	expectSubmodelRevisionUpsert(mock, "sm-1")
+	mock.ExpectCommit()
+
+	isUpdate, err := sut.PutSubmodelElement(contextWithUpdateFormula(t, true), "sm-1", "oldIdShort", renamedCapability("newIdShort"))
+	require.NoError(t, err)
+	require.True(t, isUpdate)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPutSubmodelElementRenameDeniedAtRenamedPathRollsBack(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	sut := &SubmodelDatabase{db: db}
+
+	expectCapabilityRenameWrite(mock, "oldIdShort", "newIdShort")
+	expectElementVisibilityCheck(mock, "newIdShort", false)
+	mock.ExpectRollback()
+
+	_, err = sut.PutSubmodelElement(contextWithUpdateFormula(t, true), "sm-1", "oldIdShort", renamedCapability("newIdShort"))
+	require.Error(t, err)
+	require.Truef(t, common.IsErrDenied(err), "got %v", err)
+	require.Contains(t, err.Error(), "SMREPO-PUTSME-ABACDENIED")
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func renamedCapability(idShort string) types.ISubmodelElement {
+	element := types.NewCapability()
+	element.SetIDShort(&idShort)
+	return element
+}
+
+// expectCapabilityRenameWrite expects a formula-enforced PUT that renames an
+// existing Capability, up to the visibility check after the write.
+func expectCapabilityRenameWrite(mock sqlmock.Sqlmock, oldPath string, newPath string) {
+	mock.ExpectBegin()
+	expectSubmodelDatabaseIDLoad(mock)
+	expectElementVisibilityCheck(mock, oldPath, true)
+	expectElementVisibilityCheck(mock, oldPath, true)
+	expectSubmodelDatabaseIDLoad(mock)
+	mock.ExpectQuery(`SELECT .*model_type.*FROM .*submodel_element`).
+		WillReturnRows(sqlmock.NewRows([]string{"model_type"}).AddRow(types.ModelTypeCapability))
+	expectSubmodelDatabaseIDLoad(mock)
+	mock.ExpectQuery(`SELECT .*id.*,.*id_short.*FROM .*submodel_element`).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "id_short"}).AddRow(200, oldPath))
+	expectSubmodelDatabaseIDLoad(mock)
+	mock.ExpectQuery(`SELECT COUNT`).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectExec(`UPDATE "submodel_element" SET .*"idshort_path"='` + newPath + `'`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE "submodel_element"`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`UPDATE "submodel_element"`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`UPDATE .*submodel_element`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`INSERT INTO .*submodel_element_payload`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE "submodel_element_payload"`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM "submodel_element_supplemental_semantic_id_reference"`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM "submodel_element_semantic_id_reference"`).WillReturnResult(sqlmock.NewResult(0, 1))
+}
+
+func expectElementVisibilityCheck(mock sqlmock.Sqlmock, path string, visible bool) {
+	expectSubmodelDatabaseIDLoad(mock)
+	mock.ExpectQuery(`"idshort_path" = '` + path + `'`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(200))
+	filtered := sqlmock.NewRows([]string{"id"})
+	if visible {
+		filtered.AddRow(200)
+	}
+	mock.ExpectQuery(`"idshort_path" = '` + path + `'.*TRUE`).WillReturnRows(filtered)
+}
