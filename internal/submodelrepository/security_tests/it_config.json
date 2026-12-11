@@ -526,5 +526,50 @@
     "data": "../integration_tests/testFiles/marcus.gif",
     "headers": { "X-Upload-FileName": "userx-update.gif" },
     "expectedStatus": 204
+  },
+  {
+    "context": "POST SME seed for PUT rename check - admin",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "POST",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements",
+    "data": "bodies/post/securityRenameSource.json",
+    "expectedStatus": 201
+  },
+  {
+    "context": "PUT SME rename - userx denied if renamed element would violate formula",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "PUT",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameSource",
+    "data": "bodies/put/putSecurityRenameDenied.json",
+    "expectedStatus": 403
+  },
+  {
+    "context": "GET SME after denied rename - element kept at old path",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameSource",
+    "expectedStatus": 200
+  },
+  {
+    "context": "PUT SME rename - userx allowed if old and renamed element match formula",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "PUT",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameSource",
+    "data": "bodies/put/putSecurityRenameTarget.json",
+    "expectedStatus": 204
+  },
+  {
+    "context": "GET SME after rename - old path gone",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameSource",
+    "expectedStatus": 404
+  },
+  {
+    "context": "GET SME after rename - element at new path",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameTarget",
+    "expectedStatus": 200
   }
 ]
