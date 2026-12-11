@@ -1,6 +1,6 @@
 module github.com/eclipse-basyx/basyx-go-components
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/Azure/go-amqp v1.7.0
