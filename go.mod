@@ -10,7 +10,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.29
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.10
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.2
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/doug-martin/goqu/v9 v9.27.0
 	github.com/eclipse/paho.golang v0.24.0
