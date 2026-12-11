@@ -607,21 +607,17 @@ func buildConceptDescriptionPageQuery(
 		Order(goqu.I("id").Asc()).
 		Limit(peekLimit)
 
+	if cursor != nil {
+		var err error
+		query, err = auth.ApplyReadableCursor(ctx, query, goqu.I("concept_description.id"), strings.TrimSpace(*cursor), collector)
+		if err != nil {
+			return "", nil, common.NewInternalServerError("CDREPO-LIST-CURSOR " + err.Error())
+		}
+	}
 	if idShort != nil && strings.TrimSpace(*idShort) != "" {
 		query = query.Where(goqu.Ex{"id_short": strings.TrimSpace(*idShort)})
 	}
 	query = applyConceptDescriptionTimeFilter(query, createdFrom, updatedFrom)
-
-	if cursor != nil && strings.TrimSpace(*cursor) != "" {
-		trimmedCursor := strings.TrimSpace(*cursor)
-		cursorExists := dialect.
-			From(goqu.T("concept_description").As("cursor_cd")).
-			Select(goqu.L("1")).
-			Where(goqu.I("cursor_cd.id").Eq(trimmedCursor))
-		query = query.
-			Where(goqu.Exists(cursorExists)).
-			Where(goqu.C("id").Gte(trimmedCursor))
-	}
 
 	query, referenceErr := auth.AddReferenceSelectorQuery(ctx, query, auth.SemanticResourceCD)
 	if referenceErr != nil {

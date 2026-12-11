@@ -225,7 +225,7 @@ func (r *resolution) resolveIdentifiable(ctx context.Context, spec routeSpec) er
 		return r.resolveCreate(ctx, spec.kind)
 	}
 	if !found {
-		return nil
+		return r.resolveMissingWriteTarget(ctx, spec)
 	}
 	permission, rights := spec.relation, r.rights()
 	if spec.action == actionUpsert {
@@ -235,6 +235,7 @@ func (r *resolution) resolveIdentifiable(ctx context.Context, spec routeSpec) er
 	if err != nil || !allowed {
 		return err
 	}
+	r.bindMissingWriteTarget(spec)
 	if err = r.allowObject(spec.kind, permission, authUUID, rights); err != nil {
 		return err
 	}
@@ -244,6 +245,27 @@ func (r *resolution) resolveIdentifiable(ctx context.Context, spec routeSpec) er
 		}
 	}
 	return nil
+}
+
+func (r *resolution) resolveMissingWriteTarget(ctx context.Context, spec routeSpec) error {
+	if spec.missingWriteRight == "" {
+		return nil
+	}
+	admin, err := isRepositoryAdmin(ctx, r.db(), spec.kind, r.keys)
+	if err == nil && admin {
+		r.bindMissingWriteTarget(spec)
+	}
+	return err
+}
+
+func (r *resolution) bindMissingWriteTarget(spec routeSpec) {
+	if spec.missingWriteRight == "" {
+		return
+	}
+	kind, keys := spec.kind, r.keys
+	r.grants.AllowMissingWriteTarget(kind.Semantic, spec.missingWriteRight, func(ctx context.Context, tx *sql.Tx) (bool, error) {
+		return isRepositoryAdmin(ctx, tx, kind, keys)
+	})
 }
 
 // allowObject grants one object as a live query, together with the objects

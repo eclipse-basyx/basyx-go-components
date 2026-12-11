@@ -27,39 +27,39 @@
 package aas_repository_utils
 
 import (
+	"context"
 	"database/sql"
 
 	"github.com/doug-martin/goqu/v9"
 )
 
 // GetAssetAdministrationShellDatabaseID returns the internal database ID for a given AAS identifier.
-func GetAssetAdministrationShellDatabaseID(tx *sql.Tx, aasId string) (int64, error) {
-	return getAssetAdministrationShellDatabaseID(tx, aasId, false)
+func GetAssetAdministrationShellDatabaseID(tx *sql.Tx, aasID string) (int64, error) {
+	return scanAssetAdministrationShellDatabaseID(tx.QueryRow, aasDatabaseIDQuery(aasID))
 }
 
 // GetAssetAdministrationShellDatabaseIDForUpdate returns and locks the internal database ID for a given AAS identifier.
-func GetAssetAdministrationShellDatabaseIDForUpdate(tx *sql.Tx, aasId string) (int64, error) {
-	return getAssetAdministrationShellDatabaseID(tx, aasId, true)
+func GetAssetAdministrationShellDatabaseIDForUpdate(tx *sql.Tx, aasID string) (int64, error) {
+	return scanAssetAdministrationShellDatabaseID(tx.QueryRow, aasDatabaseIDQuery(aasID).ForUpdate(goqu.Wait))
 }
 
-func getAssetAdministrationShellDatabaseID(tx *sql.Tx, aasId string, forUpdate bool) (int64, error) {
-	var databaseID int64
-	dialect := goqu.Dialect("postgres")
-	query := dialect.Select("id").
-		From("aas").
-		Where(goqu.I("aas_id").Eq(aasId)).
-		Prepared(true)
-	if forUpdate {
-		query = query.ForUpdate(goqu.Wait)
-	}
+// GetAssetAdministrationShellDatabaseIDForUpdateContext resolves and locks the Shell row until the transaction ends.
+func GetAssetAdministrationShellDatabaseIDForUpdateContext(ctx context.Context, tx *sql.Tx, aasID string) (int64, error) {
+	return scanAssetAdministrationShellDatabaseID(func(q string, args ...any) *sql.Row {
+		return tx.QueryRowContext(ctx, q, args...)
+	}, aasDatabaseIDQuery(aasID).ForUpdate(goqu.Wait))
+}
 
-	sqlQuery, args, err := query.ToSQL()
+func aasDatabaseIDQuery(id string) *goqu.SelectDataset {
+	return goqu.Dialect("postgres").From("aas").Select("id").Where(goqu.I("aas_id").Eq(id)).Prepared(true)
+}
+
+func scanAssetAdministrationShellDatabaseID(row func(string, ...any) *sql.Row, query *goqu.SelectDataset) (int64, error) {
+	statement, args, err := query.ToSQL()
 	if err != nil {
 		return 0, err
 	}
-	err = tx.QueryRow(sqlQuery, args...).Scan(&databaseID)
-	if err != nil {
-		return 0, err
-	}
-	return databaseID, nil
+	var id int64
+	err = row(statement, args...).Scan(&id)
+	return id, err
 }

@@ -55,33 +55,38 @@ func (s *SubmodelDatabase) checkSubmodelVisibilityInTx(ctx context.Context, tx *
 		return true, true, nil
 	}
 
+	visible, err := submodelMatchesWriteFormula(ctx, tx, submodelID)
+	return true, visible, err
+}
+
+func submodelMatchesWriteFormula(ctx context.Context, tx *sql.Tx, submodelID string) (bool, error) {
 	query := submodelqueries.SelectVisibleSubmodelDataset(submodelID)
 
 	collector, collectorErr := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootSM)
 	if collectorErr != nil {
-		return false, false, common.NewInternalServerError("SMREPO-ABACCHKSM-BADCOLLECTOR " + collectorErr.Error())
+		return false, common.NewInternalServerError("SMREPO-ABACCHKSM-BADCOLLECTOR " + collectorErr.Error())
 	}
 
 	query, addFormulaErr := auth.AddFormulaQueryFromContext(ctx, query, collector)
 	if addFormulaErr != nil {
-		return false, false, common.NewInternalServerError("SMREPO-ABACCHKSM-ADDFORMULA " + addFormulaErr.Error())
+		return false, common.NewInternalServerError("SMREPO-ABACCHKSM-ADDFORMULA " + addFormulaErr.Error())
 	}
 
 	sqlQuery, args, toSQLErr := query.ToSQL()
 	if toSQLErr != nil {
-		return false, false, common.NewInternalServerError("SMREPO-ABACCHKSM-BUILDQ " + toSQLErr.Error())
+		return false, common.NewInternalServerError("SMREPO-ABACCHKSM-BUILDQ " + toSQLErr.Error())
 	}
 
 	var databaseID int64
 	scanErr := tx.QueryRowContext(ctx, sqlQuery, args...).Scan(&databaseID)
 	if scanErr == nil {
-		return true, true, nil
+		return true, nil
 	}
 	if errors.Is(scanErr, sql.ErrNoRows) {
-		return true, false, nil
+		return false, nil
 	}
 
-	return false, false, common.NewInternalServerError("SMREPO-ABACCHKSM-EXECQ " + scanErr.Error())
+	return false, common.NewInternalServerError("SMREPO-ABACCHKSM-EXECQ " + scanErr.Error())
 }
 
 func (s *SubmodelDatabase) checkSubmodelElementVisibilityInTx(ctx context.Context, tx *sql.Tx, submodelID string, idShortPath string) (bool, bool, error) {

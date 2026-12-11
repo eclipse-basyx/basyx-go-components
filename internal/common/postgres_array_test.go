@@ -79,3 +79,16 @@ func TestPostgreSQLTextArrayContainsReusesSQLShape(t *testing.T) {
 	require.Len(t, manyValuesArgs, 1)
 	require.Equal(t, `{"one","two\"quoted","three\\escaped"}`, manyValuesArgs[0])
 }
+
+func TestPostgreSQLIdentifierLocksAreOrderedAndDeduplicated(t *testing.T) {
+	query, args, err := PostgreSQLIdentifierLocks("descriptor_history", "b", " a ", "b").Prepared(true).ToSQL()
+	require.NoError(t, err)
+	require.Contains(t, query, "pg_advisory_xact_lock")
+	require.Contains(t, query, "WITH ORDINALITY")
+	require.Contains(t, query, `ORDER BY "lock_keys"."position" ASC`)
+	require.Equal(t, []any{int64(0), `{"descriptor_history:a","descriptor_history:b"}`}, args)
+	reversed, reversedArgs, err := PostgreSQLIdentifierLocks("descriptor_history", "a", "b").Prepared(true).ToSQL()
+	require.NoError(t, err)
+	require.Equal(t, query, reversed)
+	require.Equal(t, args, reversedArgs)
+}

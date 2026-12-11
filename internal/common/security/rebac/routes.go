@@ -29,6 +29,8 @@ package rebac
 import (
 	"net/http"
 	"strings"
+
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 )
 
 // Route parameters of the covered AAS API routes.
@@ -69,12 +71,13 @@ const (
 
 // routeSpec describes how ReBAC authorizes one covered route.
 type routeSpec struct {
-	target      routeTarget
-	kind        ResourceKind
-	kinds       []ResourceKind
-	action      routeAction
-	relation    string
-	aasRelation string
+	missingWriteRight grammar.RightsEnum
+	target            routeTarget
+	kind              ResourceKind
+	kinds             []ResourceKind
+	action            routeAction
+	relation          string
+	aasRelation       string
 	// plainParam names a route parameter carrying a plain identifier of kind
 	// instead of a base64url encoded one.
 	plainParam string
@@ -257,7 +260,9 @@ func addAASRoutes(matrix routeMatrix) {
 	shell := superpathShell
 	matrix.add(http.MethodGet, shell, read)
 	matrix.add(http.MethodPut, shell, resourceAction(KindAAS, actionUpsert))
-	matrix.add(http.MethodDelete, shell, resourceRoute(KindAAS, PermissionDelete))
+	shellDelete := resourceRoute(KindAAS, PermissionDelete)
+	shellDelete.missingWriteRight = grammar.RightsEnumDELETE
+	matrix.add(http.MethodDelete, shell, shellDelete)
 	for _, suffix := range []string{"/$reference", "/asset-information", "/asset-information/thumbnail", "/submodel-refs"} {
 		matrix.add(http.MethodGet, shell+suffix, read)
 	}
@@ -297,7 +302,11 @@ func addSubmodelRoutes(matrix routeMatrix, prefix string, aasRelation string) {
 		matrix.add(http.MethodGet, submodel+representation, sm(PermissionRead))
 	}
 	matrix.add(http.MethodPatch, submodel+"/$metadata", sm(PermissionUpdate))
-	matrix.add(http.MethodPatch, submodel+"/$value", sm(PermissionUpdate))
+	valuePatch := sm(PermissionUpdate)
+	if prefix == "" {
+		valuePatch.missingWriteRight = grammar.RightsEnumUPDATE
+	}
+	matrix.add(http.MethodPatch, submodel+"/$value", valuePatch)
 
 	matrix.add(http.MethodGet, elements, elementList)
 	for _, representation := range []string{"/$metadata", "/$value", "/$reference", "/$path"} {

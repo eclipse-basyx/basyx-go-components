@@ -76,6 +76,50 @@ func TestDeleteAssetAdministrationShellReturnsNotFoundFromCombinedQuery(t *testi
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestConditionalShellDeleteLocksBeforeVisibility(t *testing.T) {
+	previous := history.ActiveConfig()
+	history.Configure(history.Config{EvidenceEnabled: true})
+	t.Cleanup(func() { history.Configure(previous) })
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	tx := beginMockTransaction(t, db, mock)
+	const id = "urn:example:shell:delete"
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(history.TableAAS+":"+id, int64(0)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT "id" FROM "aas".*FOR UPDATE`).WithArgs(id).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
+	mock.ExpectQuery(`FROM "aas" AS "aas".*\$2`).WithArgs(id, false, sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	repository := &AssetAdministrationShellDatabase{}
+	err = repository.DeleteAssetAdministrationShellByIDInTransaction(contextWithRestrictedCreateAAS(t), tx, id)
+	require.Truef(t, common.IsErrDenied(err), "expected a policy denial: %v", err)
+	mock.ExpectRollback()
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestShellPrelockForNestedPutMatchesOrdinaryPut(t *testing.T) {
+	previous := history.ActiveConfig()
+	history.Configure(history.Config{EvidenceEnabled: true})
+	t.Cleanup(func() { history.Configure(previous) })
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	tx := beginMockTransaction(t, db, mock)
+	const id = "urn:example:shell:patch"
+	expectShellCreateIdentifierLock(mock, id)
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(history.TableAAS+":"+id, int64(0)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT "id" FROM "aas".*FOR UPDATE`).WithArgs(id).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
+	repository := &AssetAdministrationShellDatabase{}
+	require.NoError(t, repository.LockAssetAdministrationShellForUpdateInTransaction(t.Context(), tx, id))
+	mock.ExpectRollback()
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestLoadAASDeleteEvidenceSnapshotLocksRowBeforeRead(t *testing.T) {
 	previousHistoryConfig := history.ActiveConfig()
 	history.Configure(history.Config{Mode: history.ModeOff, EvidenceEnabled: true})
@@ -95,7 +139,7 @@ func TestLoadAASDeleteEvidenceSnapshotLocksRowBeforeRead(t *testing.T) {
 	expectExistingAASRead(mock, aasID, globalAssetID, "locked-snapshot")
 	mock.ExpectRollback()
 
-	snapshot, err := repository.loadAASDeleteHistorySnapshotTx(t.Context(), tx, aasID)
+	snapshot, err := repository.prepareAASDeleteTx(contextWithConfig(), tx, aasID)
 	require.NoError(t, err)
 	require.Equal(t, "locked-snapshot", snapshot["category"])
 	require.NoError(t, tx.Rollback())
@@ -115,6 +159,7 @@ func TestPutAssetAdministrationShellReconcilesExistingRootWithoutReplacement(t *
 	assetInformation.SetGlobalAssetID(&globalAssetID)
 	aas := types.NewAssetAdministrationShell(aasID, assetInformation)
 
+	expectShellCreateIdentifierLock(mock, aasID)
 	mock.ExpectQuery(`SELECT .*FROM "aas".*FOR UPDATE`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(42)))
 	expectExistingAASRead(mock, aasID, globalAssetID, "previous")
@@ -149,6 +194,7 @@ func TestPutAssetAdministrationShellUnchangedAppendsHistoryWithoutLiveMutation(t
 	assetInformation.SetGlobalAssetID(&globalAssetID)
 	aas := types.NewAssetAdministrationShell(aasID, assetInformation)
 
+	expectShellCreateIdentifierLock(mock, aasID)
 	mock.ExpectQuery(`SELECT .*FROM "aas".*FOR UPDATE`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(42)))
 	expectExistingAASRead(mock, aasID, globalAssetID, "")

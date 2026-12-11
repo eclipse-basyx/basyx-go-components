@@ -286,12 +286,12 @@ func TestAASIdentifierPageEmbedsInclusiveCursorValidation(t *testing.T) {
 	t.Parallel()
 
 	dialect := goqu.Dialect("postgres")
-	dataset, err := buildGetAssetAdministrationShellIdentifiersDataset(&dialect, 100, "urn:example:aas", "", nil, nil, nil)
+	dataset, err := buildGetAssetAdministrationShellIdentifiersDataset(t.Context(), &dialect, 100, "urn:example:aas", "", nil, nil, nil)
 	require.NoError(t, err)
 	query, _, err := dataset.Prepared(true).ToSQL()
 	require.NoError(t, err)
 	require.Contains(t, query, `EXISTS (SELECT`)
-	require.Contains(t, query, `SELECT 1 FROM "aas" AS "cursor_aas"`)
+	require.Contains(t, query, `SELECT 1 FROM "aas" AS "aas"`)
 	require.Contains(t, query, `"aas"."aas_id" >=`)
 	require.Contains(t, query, `ORDER BY "aas"."aas_id" ASC`)
 }
@@ -345,9 +345,9 @@ func TestAASIdentifierListUsesShellListFilters(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			dialect := goqu.Dialect("postgres")
 			assetIDs := []types.ISpecificAssetID{types.NewSpecificAssetID("serial", "4711")}
-			shells, err := buildGetAssetAdministrationShellsDataset(&dialect, 1, "urn:example:aas", "Shell", assetIDs, test.createdFrom, test.updatedFrom)
+			shells, err := buildGetAssetAdministrationShellsDataset(t.Context(), &dialect, 1, "urn:example:aas", "Shell", assetIDs, test.createdFrom, test.updatedFrom)
 			require.NoError(t, err)
-			identifiers, err := buildGetAssetAdministrationShellIdentifiersDataset(&dialect, 1, "urn:example:aas", "Shell", assetIDs, test.createdFrom, test.updatedFrom)
+			identifiers, err := buildGetAssetAdministrationShellIdentifiersDataset(t.Context(), &dialect, 1, "urn:example:aas", "Shell", assetIDs, test.createdFrom, test.updatedFrom)
 			require.NoError(t, err)
 			shellQuery, shellArgs, err := shells.Prepared(true).ToSQL()
 			require.NoError(t, err)

@@ -241,33 +241,28 @@ func ReadSpecificAssetIDsByAASRef(
 
 // ReplaceSpecificAssetIDsByAASIdentifier upserts the AAS identifier and replaces
 // all linked SpecificAssetIDs. When some of the replaced links also belong to
-// the shell descriptor, the descriptor changes too. All statements after the
-// upsert run in one round trip.
+// the shell descriptor, the descriptor changes too. The replacement writes run in one batch.
 func ReplaceSpecificAssetIDsByAASIdentifier(
 	ctx context.Context,
 	db *sql.DB,
 	aasID string,
 	specificAssetIDs []types.ISpecificAssetID,
 ) error {
-	return WithTx(ctx, db, func(tx *sql.Tx) error {
-		aasRef, err := ensureDiscoveryEntryTx(ctx, tx, aasID)
-		if err != nil {
-			return err
-		}
+	return writeDiscoveryLinks(ctx, db, aasID, false, func(tx *sql.Tx, aasRef int64) error {
 		d := goqu.Dialect(common.Dialect)
 		ownedLinks := d.From(common.TblSpecificAssetID).Select(goqu.L("1")).Where(
 			goqu.C(common.ColAASRef).Eq(aasRef), goqu.C(common.ColDescriptorID).IsNotNull(),
 		)
 		batch := &common.PostgreSQLBatch{}
-		if err = batch.AppendDataset(conditional.RevisionUpsertIfDataset(
+		if err := batch.AppendDataset(conditional.RevisionUpsertIfDataset(
 			conditional.Ref(conditional.KindAASDescriptor, aasID), goqu.Exists(ownedLinks),
 		)); err != nil {
 			return common.NewInternalServerError("DISC-REPLACESPECASSETIDS-BUILDREVISION " + err.Error())
 		}
-		if err = batch.AppendDataset(d.Delete(common.TblSpecificAssetID).Where(goqu.C(common.ColAASRef).Eq(aasRef))); err != nil {
+		if err := batch.AppendDataset(d.Delete(common.TblSpecificAssetID).Where(goqu.C(common.ColAASRef).Eq(aasRef))); err != nil {
 			return common.NewInternalServerError("DISC-REPLACESPECASSETIDS-BUILDDELETE " + err.Error())
 		}
-		if err = batch.AppendSpecificAssetIDs(nil, aasRef, specificAssetIDs); err != nil {
+		if err := batch.AppendSpecificAssetIDs(nil, aasRef, specificAssetIDs); err != nil {
 			return common.NewInternalServerError("DISC-REPLACESPECASSETIDS-BUILDINSERT " + err.Error())
 		}
 		return common.ExecutePostgreSQLBatchInTransaction(ctx, tx, batch.Statements())
@@ -276,24 +271,14 @@ func ReplaceSpecificAssetIDsByAASIdentifier(
 
 // AddSpecificAssetIDsByAASIdentifier upserts aas_identifier and adds only
 // missing name/value specific asset ids for the linked aasRef. Links are also
-// attached to an existing shell descriptor, which then changes too. All
-// statements after the upsert run in one round trip.
+// attached to an existing shell descriptor, which then changes too. The added links are written in one batch.
 func AddSpecificAssetIDsByAASIdentifier(
 	ctx context.Context,
 	db *sql.DB,
 	aasID string,
 	specificAssetIDs []types.ISpecificAssetID,
 ) error {
-	return WithTx(ctx, db, func(tx *sql.Tx) error {
-		if len(specificAssetIDs) == 0 {
-			return nil
-		}
-
-		aasRef, err := ensureDiscoveryEntryTx(ctx, tx, aasID)
-		if err != nil {
-			return err
-		}
-
+	return writeDiscoveryLinks(ctx, db, aasID, len(specificAssetIDs) == 0, func(tx *sql.Tx, aasRef int64) error {
 		batch := &common.PostgreSQLBatch{}
 		descriptorID, err := appendLinkedDescriptorRevision(ctx, batch, aasID)
 		if err != nil {
@@ -324,16 +309,6 @@ func appendLinkedDescriptorRevision(ctx context.Context, batch *common.PostgreSQ
 	return descriptor, nil
 }
 
-// ensureDiscoveryEntryTx upserts the discovery entry of aasID for a
-// discovery write; a caller creating the entry becomes its owner.
-func ensureDiscoveryEntryTx(ctx context.Context, tx *sql.Tx, aasID string) (int64, error) {
-	aasRef, err := ensureAASIdentifierTx(ctx, tx, aasID)
-	if err != nil {
-		return 0, err
-	}
-	return aasRef, auth.RecordReBACResourceCreated(ctx, tx, auth.SemanticResourceBD, aasID)
-}
-
 // ensureIntegratedDiscoveryEntryTx upserts the discovery entry that the
 // discovery integration maintains for a shell descriptor. A new entry
 // inherits the access of the descriptor.
@@ -347,6 +322,14 @@ func ensureIntegratedDiscoveryEntryTx(ctx context.Context, tx *sql.Tx, aasID str
 }
 
 func ensureAASIdentifierTx(ctx context.Context, tx *sql.Tx, aasID string) (int64, error) {
+	aasRef, op, err := upsertAASIdentifierTx(ctx, tx, aasID)
+	if err != nil {
+		return 0, err
+	}
+	return aasRef, TouchDiscoveryEntryTx(ctx, tx, aasID, op)
+}
+
+func upsertAASIdentifierTx(ctx context.Context, tx *sql.Tx, aasID string) (int64, conditional.Operation, error) {
 	var aasRef int64
 	d := goqu.Dialect(common.Dialect)
 	tAASIdentifier := goqu.T(common.TblAASIdentifier)
@@ -362,15 +345,15 @@ func ensureAASIdentifierTx(ctx context.Context, tx *sql.Tx, aasID string) (int64
 		Returning(tAASIdentifier.Col(common.ColID), goqu.L("(xmax = 0)")).
 		ToSQL()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	var inserted bool
 	if err := tx.QueryRowContext(ctx, sqlStr, args...).Scan(&aasRef, &inserted); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	op := conditional.OpUpdate
 	if inserted {
 		op = conditional.OpCreate
 	}
-	return aasRef, TouchDiscoveryEntryTx(ctx, tx, aasID, op)
+	return aasRef, op, nil
 }

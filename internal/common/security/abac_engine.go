@@ -320,6 +320,7 @@ func (m *AccessModel) AuthorizeWithFilterWithOptions(in EvalInput, opts grammar.
 		})
 		grantAlternatives = append(grantAlternatives, CompiledGrantAlternative{
 			ruleID:    r.id,
+			rights:    acl.RIGHTS,
 			formula:   adapted,
 			filters:   fragments,
 			coverages: accessWithOptinalFilter.coverages,
@@ -331,7 +332,12 @@ func (m *AccessModel) AuthorizeWithFilterWithOptions(in EvalInput, opts grammar.
 	}
 
 	combined := grammar.LogicalExpression{Or: []grammar.LogicalExpression{}}
-	combinedFragments := mergeRuleFragmentFilters(ruleExprs, allFragments)
+	completeRead := len(ruleExprs) > 1 && len(relevantRights) == 1 && relevantRights[0] == grammar.RightsEnumREAD
+	var startPath string
+	if completeRead && len(allFragments) > 0 {
+		startPath = readElementStartPath(in.Path, m.basePath)
+	}
+	combinedFragments := mergeRuleFragmentFilters(ruleExprs, allFragments, completeRead, startPath)
 	for _, qfr := range ruleExprs {
 		combined.Or = append(combined.Or, *qfr.Formula)
 	}
@@ -438,38 +444,118 @@ type fragmentShapeGroup struct {
 	fragments []grammar.FragmentStringPattern
 }
 
+func readElementStartPath(route, base string) string {
+	if i := strings.LastIndexByte(route, '/'); i >= 0 {
+		if _, ok := semanticRepresentation(route[i+1:]); ok {
+			route = route[:i]
+		}
+	}
+	scope, _ := parseMountedSemanticSubmodelRoute(route, base)
+	return scope.submodelElementPath
+}
+
 func mergeRuleFragmentFilters(
 	ruleExprs []QueryFilter,
 	allFragments map[grammar.FragmentStringPattern]struct{},
+	completeRead bool,
+	startPath string,
 ) FragmentFilters {
 	combined := make(FragmentFilters)
-	for _, group := range groupFragmentsByShape(allFragments) {
-		alternatives := make([]FragmentFilterPredicate, 0, len(ruleExprs))
-		for _, ruleExpr := range ruleExprs {
-			alternative := []FragmentFilterPredicate{newGlobalFragmentFilterPredicate(*ruleExpr.Formula)}
-			for _, fragment := range group.fragments {
-				if predicate, ok := ruleExpr.Filters[fragment]; ok {
-					alternative = append(alternative, scopeFragmentFilterPredicate(predicate, fragment))
-				}
-			}
-			alternatives = append(alternatives, AndFragmentFilterPredicates(alternative...))
+	groups := groupFragmentsByShape(allFragments, completeRead)
+	rulesByFragment := make(map[grammar.FragmentStringPattern][]int, len(allFragments))
+	for i, rule := range ruleExprs {
+		for fragment := range rule.Filters {
+			rulesByFragment[fragment] = append(rulesByFragment[fragment], i)
 		}
-		predicate := OrFragmentFilterPredicates(alternatives...)
+	}
+	for _, target := range groups {
+		candidates := groups
+		if !completeRead {
+			candidates = []fragmentShapeGroup{target}
+		}
+		var sources []readFragmentSource
+		for _, candidate := range candidates {
+			sources = append(sources, fragmentSourcesForTarget(candidate, target, completeRead, startPath)...)
+		}
+		predicate := combineFragmentGrants(ruleExprs, rulesByFragment, sources)
 		if unrestricted, constant := predicate.globalBooleanValue(); constant && unrestricted {
 			continue
 		}
-		combined[group.fragment] = predicate
+		combined[target.fragment] = predicate
 	}
 	return combined
 }
 
-func groupFragmentsByShape(fragments map[grammar.FragmentStringPattern]struct{}) []fragmentShapeGroup {
+type readFragmentSource struct {
+	fragment      grammar.FragmentStringPattern
+	ancestorStart *string
+}
+
+func combineFragmentGrants(rules []QueryFilter, rulesByFragment map[grammar.FragmentStringPattern][]int, sources []readFragmentSource) FragmentFilterPredicate {
+	conditions := make([][]FragmentFilterPredicate, len(rules))
+	for i, rule := range rules {
+		conditions[i] = []FragmentFilterPredicate{newGlobalFragmentFilterPredicate(*rule.Formula)}
+	}
+	for _, source := range sources {
+		for _, i := range rulesByFragment[source.fragment] {
+			scoped := scopeFragmentFilterPredicate(rules[i].Filters[source.fragment], source.fragment)
+			if source.ancestorStart != nil {
+				scoped.ancestor = &ancestorFragmentScope{fragment: source.fragment, start: *source.ancestorStart}
+			}
+			conditions[i] = append(conditions[i], scoped)
+		}
+	}
+	alternatives := make([]FragmentFilterPredicate, len(conditions))
+	for i, parts := range conditions {
+		alternatives[i] = AndFragmentFilterPredicates(parts...)
+	}
+	return OrFragmentFilterPredicates(alternatives...)
+}
+
+// IsSMEValueField reports whether a field shares the stored SME value projection.
+func IsSMEValueField(field string) bool {
+	return field == "value" || field == "valueType" || field == "language"
+}
+
+func readFragmentScopes(candidate, target grammar.FragmentStringPattern, completeRead bool, startPath string) (bool, *string) {
+	if !completeRead || !fragmentRootsEqual(candidate, target) {
+		return candidate == target, nil
+	}
+	if fragmentRoot(candidate) == "$sme" {
+		sourceField := submodelElementFragment(grammar.ModelStringPattern(candidate))
+		targetField := submodelElementFragment(grammar.ModelStringPattern(target))
+		switch {
+		case sourceField == "":
+			wholeTree := ""
+			return true, &wholeTree
+		case IsSMEValueField(sourceField):
+			return IsSMEValueField(targetField), &startPath
+		}
+	}
+	return fragmentCoversSemanticField(candidate, target), nil
+}
+
+func fragmentSourcesForTarget(candidate, target fragmentShapeGroup, completeRead bool, startPath string) []readFragmentSource {
+	current, ancestorStart := readFragmentScopes(candidate.fragment, target.fragment, completeRead, startPath)
+	var sources []readFragmentSource
+	for _, fragment := range candidate.fragments {
+		if current {
+			sources = append(sources, readFragmentSource{fragment: fragment})
+		}
+		if ancestorStart != nil {
+			sources = append(sources, readFragmentSource{fragment: fragment, ancestorStart: ancestorStart})
+		}
+	}
+	return sources
+}
+
+func groupFragmentsByShape(fragments map[grammar.FragmentStringPattern]struct{}, completeRead bool) []fragmentShapeGroup {
 	groupsByShape := make(map[string]*fragmentShapeGroup)
 	for fragment := range fragments {
-		shape := fragmentShapeKey(fragment)
+		shape := fragmentShapeKey(fragmentGroupTarget(fragment, completeRead))
 		group, ok := groupsByShape[shape]
 		if !ok {
-			group = &fragmentShapeGroup{fragment: wildcardFragment(fragment)}
+			group = &fragmentShapeGroup{}
 			groupsByShape[shape] = group
 		}
 		group.fragments = append(group.fragments, fragment)
@@ -492,9 +578,19 @@ func groupFragmentsByShape(fragments map[grammar.FragmentStringPattern]struct{})
 			}
 			return group.fragments[i] < group.fragments[j]
 		})
+		group.fragment = wildcardFragment(fragmentGroupTarget(group.fragments[0], completeRead))
 		groups = append(groups, *group)
 	}
 	return groups
+}
+
+// Combined READ grants apply one structural predicate to each SME row. Its
+// leaves retain the original path and index of every contributing rule.
+func fragmentGroupTarget(fragment grammar.FragmentStringPattern, completeRead bool) grammar.FragmentStringPattern {
+	if completeRead && fragmentRoot(fragment) == "$sme" && !strings.Contains(string(fragment), "#") {
+		return "$sme"
+	}
+	return fragment
 }
 
 func indexedFragmentTokenCount(fragment grammar.FragmentStringPattern) int {

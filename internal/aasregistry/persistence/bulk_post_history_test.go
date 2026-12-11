@@ -61,6 +61,7 @@ func TestBulkAASInsertSkipsReadbackWhenHistoryIsOff(t *testing.T) {
 	}
 
 	mock.ExpectBegin()
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(history.TableDescriptor+":aas-1", int64(0)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`SELECT nextval`).
 		WillReturnRows(sqlmock.NewRows([]string{"nextval"}).AddRow(int64(11)))
 	mock.ExpectExec(`INSERT INTO "descriptor"`).

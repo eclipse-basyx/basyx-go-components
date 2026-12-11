@@ -140,7 +140,6 @@ func buildSingleStatementAASDescriptorListQuery(
 	if err != nil {
 		return nil, err
 	}
-	page = requireAASDescriptorCursorExists(page, cursor)
 
 	const (
 		pageAlias = "aas_page"
@@ -810,6 +809,19 @@ func buildReferenceArraySubquery(
 		)), nil
 }
 
+// OrderedReferenceKeysJSON aggregates projected key rows in stored reference order.
+func OrderedReferenceKeysJSON(keyAlias string) exp.Expression {
+	key := goqu.T(keyAlias)
+	return jsonArrayAggregate(
+		goqu.Func("jsonb_build_object",
+			common.PostgreSQLTextLiteral("type"), buildKeyTypeStringExpression(key.Col(common.ColType)),
+			common.PostgreSQLTextLiteral("value"), key.Col(common.ColValue),
+		),
+		key.Col(common.ColPosition),
+		key.Col(common.ColID),
+	)
+}
+
 func buildReferenceJSON(
 	ctx context.Context,
 	dialect goqu.DialectWrapper,
@@ -822,14 +834,7 @@ func buildReferenceJSON(
 ) (exp.Expression, error) {
 	key := goqu.T(table + "_key").As(keyAlias)
 	keys := dialect.From(key).
-		Select(jsonArrayAggregate(
-			goqu.Func("jsonb_build_object",
-				common.PostgreSQLTextLiteral("type"), buildKeyTypeStringExpression(key.Col(common.ColType)),
-				common.PostgreSQLTextLiteral("value"), key.Col(common.ColValue),
-			),
-			key.Col(common.ColPosition),
-			key.Col(common.ColID),
-		)).
+		Select(OrderedReferenceKeysJSON(keyAlias)).
 		Where(key.Col(common.ColReferenceID).Eq(reference.Col(common.ColID)))
 	keys, err := auth.AddCorrelatedFilterQueryFromContext(ctx, keys, keyFragment, collector)
 	if err != nil {

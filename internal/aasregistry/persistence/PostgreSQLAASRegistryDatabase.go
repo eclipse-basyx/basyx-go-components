@@ -35,7 +35,6 @@ package aasregistrydatabase
 import (
 	"context"
 	"database/sql"
-	"slices"
 	"time"
 
 	"github.com/doug-martin/goqu/v9"
@@ -366,7 +365,7 @@ func (p *PostgreSQLAASRegistryDatabase) InsertAdministrationShellDescriptorsInTr
 	for _, descriptor := range aasDescriptors {
 		identifiers = append(identifiers, descriptor.Id)
 	}
-	if err := history.LockMutationsTx(ctx, tx, history.TableDescriptor, identifiers); err != nil {
+	if err := descriptors.LockAdministrationShellDescriptorsTx(ctx, tx, identifiers...); err != nil {
 		return 0, err
 	}
 
@@ -504,21 +503,7 @@ func (p *PostgreSQLAASRegistryDatabase) DeleteAssetAdministrationShellDescriptor
 	aasIdentifier string,
 ) error {
 	return common.ExecuteInTransaction(p.writerDB, "AASREG-DELAASDESC-STARTTX", "AASREG-DELAASDESC-COMMIT", func(tx *sql.Tx) error {
-		if !history.MutationRecordingEnabled() && descriptors.CanSkipDeleteReadback(ctx) {
-			return descriptors.DeleteAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasIdentifier)
-		}
-		previousSnapshot, err := loadDescriptorHistorySnapshotBeforeMutationTx(ctx, tx, aasIdentifier)
-		if err != nil {
-			return err
-		}
-		existing, err := descriptors.GetAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasIdentifier)
-		if err != nil {
-			return err
-		}
-		if err := descriptors.DeleteAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasIdentifier); err != nil {
-			return err
-		}
-		return appendDescriptorHistoryTx(ctx, tx, existing, previousSnapshot, history.ChangeDeleted, true)
+		return p.DeleteAssetAdministrationShellDescriptorByIDInTransaction(ctx, tx, aasIdentifier)
 	})
 }
 
@@ -603,7 +588,7 @@ func (p *PostgreSQLAASRegistryDatabase) ReplaceAdministrationShellDescriptor(
 		if snapshotErr != nil {
 			return snapshotErr
 		}
-		descriptorID, err := descriptors.LockExistingAdministrationShellDescriptorForUpdateTx(ctx, tx, aasd.Id)
+		descriptorID, err := descriptors.LockAdministrationShellDescriptorForUpdateTx(ctx, tx, aasd.Id)
 		if err != nil {
 			return err
 		}
@@ -658,17 +643,7 @@ func (p *PostgreSQLAASRegistryDatabase) LockAdministrationShellDescriptorUpserts
 	if tx == nil {
 		return common.NewInternalServerError("AASREG-LOCKAASDESCUPSERTS-NILTX transaction must not be nil")
 	}
-	ordered := slices.Clone(aasIDs)
-	slices.Sort(ordered)
-	for _, aasID := range slices.Compact(ordered) {
-		if err := history.LockMutationTx(ctx, tx, history.TableDescriptor, aasID); err != nil {
-			return err
-		}
-		if err := descriptors.LockAdministrationShellDescriptorUpsertTx(ctx, tx, aasID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return descriptors.LockAdministrationShellDescriptorsTx(ctx, tx, aasIDs...)
 }
 
 // UpsertAdministrationShellDescriptorInTransaction replaces an existing AAS
@@ -745,6 +720,9 @@ func (p *PostgreSQLAASRegistryDatabase) DeleteAssetAdministrationShellDescriptor
 	if tx == nil {
 		return common.NewInternalServerError("AASREG-DELAASDESC-NILTX transaction must not be nil")
 	}
+	if err := descriptors.LockAdministrationShellDescriptorsTx(ctx, tx, aasIdentifier); err != nil {
+		return err
+	}
 	if !history.MutationRecordingEnabled() && descriptors.CanSkipDeleteReadback(ctx) {
 		return descriptors.DeleteAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasIdentifier)
 	}
@@ -787,7 +765,7 @@ func (p *PostgreSQLAASRegistryDatabase) DeleteAssetAdministrationShellDescriptor
 	if len(aasIdentifiers) == 0 {
 		return -1, nil
 	}
-	if err := history.LockMutationsTx(ctx, tx, history.TableDescriptor, aasIdentifiers); err != nil {
+	if err := descriptors.LockAdministrationShellDescriptorsTx(ctx, tx, aasIdentifiers...); err != nil {
 		return 0, err
 	}
 
@@ -989,19 +967,19 @@ func (p *PostgreSQLAASRegistryDatabase) DeleteSubmodelDescriptorForAASByID(
 	submodelID string,
 ) error {
 	return common.ExecuteInTransaction(p.writerDB, "AASREG-DELSMDESCFORAAS-STARTTX", "AASREG-DELSMDESCFORAAS-COMMIT", func(tx *sql.Tx) error {
-		previousSnapshot, snapshotErr := loadAuthorizedEmbeddedDescriptorEvidenceSnapshotTx(
-			ctx, tx, aasID, submodelID, descriptors.CanSkipDeleteReadback(ctx),
-		)
-		if snapshotErr != nil {
-			return snapshotErr
+		var previousSnapshot map[string]any
+		var beforeDelete func() error
+		if history.ActiveConfig().EvidenceEnabled {
+			if err := history.LockMutationTx(ctx, tx, history.TableDescriptor, aasID); err != nil {
+				return err
+			}
+			beforeDelete = func() error {
+				var err error
+				previousSnapshot, err = loadDescriptorHistorySnapshotAfterMutationLockTx(ctx, tx, aasID)
+				return err
+			}
 		}
-		if _, lockErr := descriptors.LockAdministrationShellDescriptorForUpdateTx(ctx, tx, aasID); lockErr != nil {
-			return lockErr
-		}
-		if _, err := descriptors.GetSubmodelDescriptorForAASByID(ctx, tx, aasID, submodelID); err != nil {
-			return err
-		}
-		if err := descriptors.DeleteSubmodelDescriptorForAASByIDTx(ctx, tx, aasID, submodelID); err != nil {
+		if err := descriptors.DeleteSubmodelDescriptorForAASByIDTx(ctx, tx, aasID, submodelID, beforeDelete); err != nil {
 			return err
 		}
 		return p.appendRemovedSubmodelDescriptorHistoryTx(ctx, tx, aasID, previousSnapshot, submodelID)

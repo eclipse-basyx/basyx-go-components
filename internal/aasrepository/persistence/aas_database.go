@@ -413,35 +413,46 @@ func (s *AssetAdministrationShellDatabase) checkAASVisibilityInTx(ctx context.Co
 		return true, true, nil
 	}
 
+	visible, err := aasMatchesWriteFormula(ctx, tx, aasIdentifier)
+	return true, visible, err
+}
+
+func aasMatchesWriteFormula(ctx context.Context, tx *sql.Tx, aasIdentifier string) (bool, error) {
 	dialect := goqu.Dialect("postgres")
 	ds := buildGetAssetAdministrationShellDBIDByIdentifierDataset(&dialect, aasIdentifier)
 
 	collector, collectorErr := buildAASCollector(ctx)
 	if collectorErr != nil {
-		return false, false, collectorErr
+		return false, collectorErr
 	}
 
 	ds, addFormulaErr := auth.AddFormulaQueryFromContext(ctx, ds, collector)
 	if addFormulaErr != nil {
-		return false, false, common.NewInternalServerError("AASREPO-ABACCHKAAS-ADDFORMULA " + addFormulaErr.Error())
+		return false, common.NewInternalServerError("AASREPO-ABACCHKAAS-ADDFORMULA " + addFormulaErr.Error())
 	}
 
 	sqlQuery, args, toSQLErr := ds.Prepared(true).ToSQL()
 	if toSQLErr != nil {
-		return false, false, common.NewInternalServerError("AASREPO-ABACCHKAAS-BUILDSQL " + toSQLErr.Error())
+		return false, common.NewInternalServerError("AASREPO-ABACCHKAAS-BUILDSQL " + toSQLErr.Error())
 	}
 
 	var aasDBID int64
 	scanErr := tx.QueryRowContext(ctx, sqlQuery, args...).Scan(&aasDBID)
 	if scanErr == nil {
-		return true, true, nil
+		return true, nil
 	}
 	if errors.Is(scanErr, sql.ErrNoRows) {
-		return true, false, nil
+		return false, nil
 	}
 
-	return false, false, common.NewInternalServerError("AASREPO-ABACCHKAAS-EXECSQL " + scanErr.Error())
+	return false, common.NewInternalServerError("AASREPO-ABACCHKAAS-EXECSQL " + scanErr.Error())
 }
+
+const (
+	aasDeleteDenied       = "AASREPO-DELAAS-ABACDENIED deleting this AAS is not allowed"
+	aasCreateDenied       = "AASREPO-NEWAAS-ABACDENIED Shell creation is not permitted"
+	referenceCreateDenied = "AASREPO-NEWSMREFINAAS-ABACDENIED Submodel reference creation is not permitted"
+)
 
 func (s *AssetAdministrationShellDatabase) ensureVisibleAASCreateDoesNotExist(ctx context.Context, tx *sql.Tx, aasIdentifier string) error {
 	if createprecheck.CanSkipExistenceCheck(ctx) {
@@ -468,13 +479,61 @@ func (s *AssetAdministrationShellDatabase) ensureVisibleAASCreateDoesNotExist(ct
 				return common.NewErrNotFound("AASREPO-NEWAAS-CHKDUP-NOTFOUND existing AAS not found")
 			}
 			if !visible {
-				return common.NewErrDenied("AASREPO-NEWAAS-CHKDUP-ABACDENIED existing AAS is not accessible under ABAC constraints")
+				return common.NewErrDenied(aasCreateDenied)
 			}
 			return nil
 		},
 		"AASREPO-NEWAAS-CONFLICT AAS with given id already exists",
-		"AASREPO-NEWAAS-CHKDUP-ABACDENIED existing AAS is not accessible under ABAC constraints",
+		aasCreateDenied,
 	)
+}
+
+type shellCreateLocksKey struct{}
+
+type shellCreateLocks struct {
+	tx  *sql.Tx
+	ids map[string]struct{}
+}
+
+// LockShellCreateIdentifiersTx locks the identifiers of an import before its
+// history, descriptor and content locks. The returned context lets Shell writes
+// in the same transaction reuse those locks.
+func LockShellCreateIdentifiersTx(ctx context.Context, tx *sql.Tx, identifiers []string) (context.Context, error) {
+	if len(identifiers) == 0 {
+		return ctx, nil
+	}
+	if err := acquireShellCreateLocks(ctx, tx, identifiers...); err != nil {
+		return nil, err
+	}
+	locks := shellCreateLocks{tx: tx, ids: make(map[string]struct{}, len(identifiers))}
+	for _, id := range identifiers {
+		locks.ids[id] = struct{}{}
+	}
+	return context.WithValue(ctx, shellCreateLocksKey{}, locks), nil
+}
+
+func acquireShellCreateLocks(ctx context.Context, tx *sql.Tx, identifiers ...string) error {
+	if tx == nil {
+		return common.NewInternalServerError("AASREPO-LOCKCREATE-NILTX transaction must not be nil")
+	}
+	query, args, err := common.PostgreSQLIdentifierLocks("aas_create", identifiers...).Prepared(true).ToSQL()
+	if err != nil {
+		return common.NewInternalServerError("AASREPO-LOCKCREATE-BUILDSQL " + err.Error())
+	}
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return common.NewInternalServerError("AASREPO-LOCKCREATE-EXECSQL " + err.Error())
+	}
+	return nil
+}
+
+func lockAASForCreateOrPut(ctx context.Context, tx *sql.Tx, id string) error {
+	locks, _ := ctx.Value(shellCreateLocksKey{}).(shellCreateLocks)
+	if _, held := locks.ids[id]; !held || locks.tx != tx {
+		if err := acquireShellCreateLocks(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	return history.LockMutationTx(ctx, tx, history.TableAAS, id)
 }
 
 // CreateAssetAdministrationShell persists a new AAS and performs an ABAC re-check before commit when enabled.
@@ -498,7 +557,7 @@ func (s *AssetAdministrationShellDatabase) CreateAssetAdministrationShellInTrans
 	if err := s.verifyAssetAdministrationShell(aas, "AASREPO-NEWAAS"); err != nil {
 		return err
 	}
-	if err := history.LockMutationTx(ctx, tx, history.TableAAS, aas.ID()); err != nil {
+	if err := lockAASForCreateOrPut(ctx, tx, aas.ID()); err != nil {
 		return err
 	}
 
@@ -523,10 +582,13 @@ func (s *AssetAdministrationShellDatabase) CreateAssetAdministrationShellInTrans
 			return common.NewInternalServerError("AASREPO-NEWAAS-ABACCHECKMISSING created AAS not found before commit")
 		}
 		if !visible {
-			return common.NewErrDenied("AASREPO-NEWAAS-ABACDENIED created AAS is not accessible under ABAC constraints")
+			return common.NewErrDenied(aasCreateDenied)
 		}
 	}
 
+	if err := touchAAS(ctx, tx, aas.ID(), conditional.OpCreate); err != nil {
+		return err
+	}
 	return s.appendCurrentAASHistoryTx(ctx, tx, aas.ID(), nil, history.ChangeCreated)
 }
 
@@ -586,7 +648,7 @@ func (s *AssetAdministrationShellDatabase) createAssetAdministrationShellInTrans
 	if err = auth.RecordReBACResourceCreated(ctx, tx, auth.SemanticResourceAAS, aas.ID()); err != nil {
 		return common.NewInternalServerError("AASREPO-NEWAAS-CREATE-REBACOWNER " + err.Error())
 	}
-	return touchAAS(ctx, tx, aas.ID(), conditional.OpCreate)
+	return nil
 }
 
 func appendAASCreateRoot(batch *common.PostgreSQLBatch, dialect goqu.DialectWrapper, aas types.IAssetAdministrationShell) error {
@@ -739,10 +801,10 @@ func (s *AssetAdministrationShellDatabase) createSubmodelReferenceInAssetAdminis
 	if err = appendSubmodelReferenceInAssetAdministrationShellTx(ctx, tx, aasDBID, submodelRef); err != nil {
 		return err
 	}
-	if err = touchAAS(ctx, tx, aasIdentifier, conditional.OpUpdate); err != nil {
+	if err = s.ensureWrittenAASVisibleTx(ctx, tx, aasIdentifier, shouldEnforce); err != nil {
 		return err
 	}
-	if err = s.ensureWrittenAASVisibleTx(ctx, tx, aasIdentifier, shouldEnforce); err != nil {
+	if err = touchAAS(ctx, tx, aasIdentifier, conditional.OpUpdate); err != nil {
 		return err
 	}
 	return s.appendAddedSubmodelReferenceHistoryTx(ctx, tx, aasIdentifier, previousSnapshot, submodelRef)
@@ -762,7 +824,7 @@ func (s *AssetAdministrationShellDatabase) ensureWrittenAASVisibleTx(ctx context
 		return common.NewInternalServerError("AASREPO-NEWSMREFINAAS-ABACCHECKMISSING AAS not found before commit")
 	}
 	if !visible {
-		return common.NewErrDenied("AASREPO-NEWSMREFINAAS-ABACDENIED written AAS is not accessible under ABAC constraints")
+		return common.NewErrDenied(referenceCreateDenied)
 	}
 	return nil
 }
@@ -785,7 +847,6 @@ func (s *AssetAdministrationShellDatabase) ensureVisibleSubmodelReferenceCreateD
 	}
 
 	conflictMessage := "AASREPO-NEWSMREFINAAS-CONFLICT Submodel reference to Submodel with ID '" + submodelIdentifier + "' already exists in Asset Administration Shell with ID '" + aasIdentifier + "'"
-	deniedMessage := "AASREPO-NEWSMREFINAAS-CHKDUP-ABACDENIED existing Submodel reference is not accessible under ABAC constraints"
 	return createprecheck.EnsureVisibleDuplicate(
 		ctx,
 		exists,
@@ -798,12 +859,12 @@ func (s *AssetAdministrationShellDatabase) ensureVisibleSubmodelReferenceCreateD
 				return common.NewErrNotFound("AASREPO-NEWSMREFINAAS-CHKDUP-NOTFOUND existing AAS not found")
 			}
 			if !visible {
-				return common.NewErrDenied(deniedMessage)
+				return common.NewErrDenied(referenceCreateDenied)
 			}
 			return nil
 		},
 		conflictMessage,
-		deniedMessage,
+		referenceCreateDenied,
 	)
 }
 
@@ -969,7 +1030,7 @@ func (s *AssetAdministrationShellDatabase) getAssetAdministrationShellsInTransac
 	if limit < 0 {
 		return nil, "", common.NewErrBadRequest("AASREPO-GETAASLIST-BADLIMIT Limit " + strconv.FormatInt(int64(limit), 10) + " too small")
 	}
-	selectDS, err := buildGetAssetAdministrationShellsDataset(&dialect, limit, cursor, idShort, specificAssetIDs, createdFrom, updatedFrom)
+	selectDS, err := buildGetAssetAdministrationShellsDataset(ctx, &dialect, limit, cursor, idShort, specificAssetIDs, createdFrom, updatedFrom)
 	if err != nil {
 		return nil, "", common.NewInternalServerError("AASREPO-GETAASLIST-BUILDSQL " + err.Error())
 	}
@@ -1342,7 +1403,7 @@ func (s *AssetAdministrationShellDatabase) PutAssetAdministrationShellByIDInTran
 }
 
 func (s *AssetAdministrationShellDatabase) putAssetAdministrationShellByIDInTransactionValidated(ctx context.Context, tx *sql.Tx, aasIdentifier string, aas types.IAssetAdministrationShell) (PutAssetAdministrationShellResult, error) {
-	if err := history.LockMutationTx(ctx, tx, history.TableAAS, aasIdentifier); err != nil {
+	if err := lockAASForCreateOrPut(ctx, tx, aasIdentifier); err != nil {
 		return PutAssetAdministrationShellResult{}, err
 	}
 	isUpdate := true
@@ -1398,6 +1459,9 @@ func (s *AssetAdministrationShellDatabase) putAssetAdministrationShellByIDInTran
 		}
 	} else {
 		if err := s.createAssetAdministrationShellInTransaction(ctx, tx, aas); err != nil {
+			return PutAssetAdministrationShellResult{}, err
+		}
+		if err := touchAAS(ctx, tx, aasIdentifier, conditional.OpCreate); err != nil {
 			return PutAssetAdministrationShellResult{}, err
 		}
 	}
@@ -1488,24 +1552,7 @@ func (s *AssetAdministrationShellDatabase) DeleteAssetAdministrationShellByIDInT
 		return err
 	}
 
-	shouldEnforce, enforceErr := shouldEnforceFormula(ctx, "AASREPO-DELAAS-SHOULDENFORCE")
-	if enforceErr != nil {
-		return enforceErr
-	}
-	if shouldEnforce {
-		exists, visible, visErr := s.checkAASVisibilityInTx(ctx, tx, aasIdentifier)
-		if visErr != nil {
-			return visErr
-		}
-		if !exists {
-			return common.NewErrNotFound("AASREPO-DELAAS-AASNOTFOUND Asset Administration Shell with ID '" + aasIdentifier + "' not found")
-		}
-		if !visible {
-			return common.NewErrDenied("AASREPO-DELAAS-ABACDENIED deleting this AAS is not allowed")
-		}
-	}
-
-	previousSnapshot, err := s.loadAASDeleteHistorySnapshotTx(ctx, tx, aasIdentifier)
+	previousSnapshot, err := s.prepareAASDeleteTx(ctx, tx, aasIdentifier)
 	if err != nil {
 		return err
 	}
@@ -1528,16 +1575,30 @@ func (s *AssetAdministrationShellDatabase) DeleteAssetAdministrationShellByIDInT
 	return history.AppendVersionTx(ctx, tx, history.TableAAS, aasIdentifier, history.ChangeDeleted, previousSnapshot, map[string]any{"id": aasIdentifier}, true)
 }
 
-func (s *AssetAdministrationShellDatabase) loadAASDeleteHistorySnapshotTx(ctx context.Context, tx *sql.Tx, aasIdentifier string) (map[string]any, error) {
-	if !history.LiveSnapshotRequired() {
-		return nil, nil
+func (s *AssetAdministrationShellDatabase) prepareAASDeleteTx(ctx context.Context, tx *sql.Tx, id string) (map[string]any, error) {
+	enforce, err := shouldEnforceFormula(ctx, "AASREPO-DELAAS-SHOULDENFORCE")
+	if err != nil || (!enforce && !history.LiveSnapshotRequired()) {
+		return nil, err
 	}
-	aasDBID, err := persistenceutils.GetAssetAdministrationShellDatabaseIDForUpdate(tx, aasIdentifier)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, common.NewErrNotFound("AASREPO-DELAAS-AASNOTFOUND Asset Administration Shell with ID '" + aasIdentifier + "' not found")
+	aasDBID, err := persistenceutils.GetAssetAdministrationShellDatabaseIDForUpdateContext(ctx, tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		missing := common.NewErrNotFound("AASREPO-DELAAS-AASNOTFOUND Asset Administration Shell with ID '" + id + "' not found")
+		if enforce {
+			return nil, auth.MissingWriteTargetError(ctx, tx, auth.SemanticResourceAAS, grammar.RightsEnumDELETE, missing, common.NewErrDenied(aasDeleteDenied))
 		}
+		return nil, missing
+	}
+	if err != nil {
 		return nil, common.NewInternalServerError("AASREPO-DELAAS-LOCKAAS " + err.Error())
+	}
+	if enforce {
+		visible, err := aasMatchesWriteFormula(ctx, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !visible {
+			return nil, common.NewErrDenied(aasDeleteDenied)
+		}
 	}
 	return s.loadAASHistorySnapshotByDBIDBeforeMutationTx(ctx, tx, aasDBID)
 }
@@ -1575,7 +1636,7 @@ func (s *AssetAdministrationShellDatabase) GetAssetAdministrationShellIdentifier
 		return nil, "", common.NewErrBadRequest("AASREPO-GETAASIDS-BADLIMIT Limit " + strconv.FormatInt(int64(limit), 10) + " too small")
 	}
 	dialect := goqu.Dialect(common.Dialect)
-	queryDS, err := buildGetAssetAdministrationShellIdentifiersDataset(&dialect, limit, cursor, idShort, specificAssetIDs, createdFrom, updatedFrom)
+	queryDS, err := buildGetAssetAdministrationShellIdentifiersDataset(ctx, &dialect, limit, cursor, idShort, specificAssetIDs, createdFrom, updatedFrom)
 	if err != nil {
 		return nil, "", common.NewInternalServerError("AASREPO-GETAASIDS-BUILDSQL " + err.Error())
 	}
@@ -2180,22 +2241,12 @@ func (s *AssetAdministrationShellDatabase) GetAllSubmodelReferencesByAASID(ctx c
 		}
 		return nil, "", common.NewInternalServerError("AASREPO-GETSMREFS-EXECAASSQL " + queryErr.Error())
 	}
-	if cursorID > 0 {
-		cursorExists, cursorErr := submodelReferenceCursorExists(ctx, tx, &dialect, aasDBID, cursorID)
-		if cursorErr != nil {
-			return nil, "", cursorErr
-		}
-		if !cursorExists {
-			return []types.IReference{}, "", nil
-		}
-	}
-
-	sqlQuery, args, buildErr := buildGetAllSubmodelReferencesByAASIDQuery(&dialect, aasDBID, limit, cursorID)
+	sqlQuery, args, buildErr := buildGetAllSubmodelReferencesByAASIDQuery(ctx, &dialect, aasDBID, limit, cursorID)
 	if buildErr != nil {
 		return nil, "", common.NewInternalServerError("AASREPO-GETSMREFS-BUILDSQL " + buildErr.Error())
 	}
 
-	rows, queryErr := tx.Query(sqlQuery, args...)
+	rows, queryErr := tx.QueryContext(ctx, sqlQuery, args...)
 	if queryErr != nil {
 		return nil, "", common.NewInternalServerError("AASREPO-GETSMREFS-EXECSQL " + queryErr.Error())
 	}
@@ -2307,31 +2358,6 @@ func listAASIdentifiersBySubmodelIDs(ctx context.Context, queryer aasIdentifierQ
 	return aasIDs, nil
 }
 
-func submodelReferenceCursorExists(ctx context.Context, tx *sql.Tx, dialect *goqu.DialectWrapper, aasDBID int64, cursorID int64) (bool, error) {
-	query, args, buildErr := dialect.
-		From(goqu.T("aas_submodel_reference").As("r")).
-		Select(goqu.L("1")).
-		Where(
-			goqu.I("r.id").Eq(cursorID),
-			goqu.I("r.aas_id").Eq(aasDBID),
-		).
-		Limit(1).
-		Prepared(true).
-		ToSQL()
-	if buildErr != nil {
-		return false, common.NewInternalServerError("AASREPO-CHECKSMREFCURSOR-BUILDSQL " + buildErr.Error())
-	}
-
-	var one int
-	if queryErr := tx.QueryRowContext(ctx, query, args...).Scan(&one); queryErr != nil {
-		if errors.Is(queryErr, sql.ErrNoRows) {
-			return false, nil
-		}
-		return false, common.NewInternalServerError("AASREPO-CHECKSMREFCURSOR-EXECSQL " + queryErr.Error())
-	}
-	return true, nil
-}
-
 // DeleteSubmodelReferenceInAssetAdministrationShell removes a submodel reference and checks ABAC visibility.
 func (s *AssetAdministrationShellDatabase) DeleteSubmodelReferenceInAssetAdministrationShell(ctx context.Context, aasIdentifier string, submodelIdentifier string) error {
 	return s.deleteSubmodelReferenceInAssetAdministrationShellWithTransaction(ctx, nil, aasIdentifier, submodelIdentifier)
@@ -2394,7 +2420,10 @@ func (s *AssetAdministrationShellDatabase) deleteSubmodelReferenceInAssetAdminis
 // LockAssetAdministrationShellForUpdateInTransaction locks an existing AAS
 // for a mutation in tx and fails with not found when it does not exist.
 func (s *AssetAdministrationShellDatabase) LockAssetAdministrationShellForUpdateInTransaction(ctx context.Context, tx *sql.Tx, aasIdentifier string) error {
-	_, err := lockAssetAdministrationShellMutationTx(ctx, tx, aasIdentifier, "AASREPO-LOCKAAS")
+	if err := lockAASForCreateOrPut(ctx, tx, aasIdentifier); err != nil {
+		return err
+	}
+	_, err := lockExistingAASRow(ctx, tx, aasIdentifier, "AASREPO-LOCKAAS")
 	return err
 }
 
@@ -2402,7 +2431,11 @@ func lockAssetAdministrationShellMutationTx(ctx context.Context, tx *sql.Tx, aas
 	if err := history.LockMutationTx(ctx, tx, history.TableAAS, aasIdentifier); err != nil {
 		return 0, err
 	}
-	aasDBID, err := persistenceutils.GetAssetAdministrationShellDatabaseIDForUpdate(tx, aasIdentifier)
+	return lockExistingAASRow(ctx, tx, aasIdentifier, errorPrefix)
+}
+
+func lockExistingAASRow(ctx context.Context, tx *sql.Tx, aasIdentifier string, errorPrefix string) (int64, error) {
+	aasDBID, err := persistenceutils.GetAssetAdministrationShellDatabaseIDForUpdateContext(ctx, tx, aasIdentifier)
 	if err == nil {
 		return aasDBID, nil
 	}

@@ -33,9 +33,11 @@ import (
 	"time"
 
 	"github.com/doug-martin/goqu/v9"
+	"github.com/doug-martin/goqu/v9/exp"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/conditional"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 )
 
@@ -71,15 +73,14 @@ func ListSubmodelDescriptorsForAAS(
 	limit int32,
 	cursor string,
 ) ([]model.SubmodelDescriptor, string, error) {
-	d := goqu.Dialect(common.Dialect)
-	aas := goqu.T(common.TblAASDescriptor).As("aas")
+	return listSubmodelDescriptorsForOwner(ctx, db, aasID, limit, cursor, true)
+}
 
-	ds := d.
-		From(aas).
-		Select(aas.Col(common.ColDescriptorID)).
-		Where(aas.Col(common.ColAASID).Eq(aasID)).
-		Limit(1)
-
+func listSubmodelDescriptorsForOwner(ctx context.Context, db DBQueryer, aasID string, limit int32, cursor string, checkParent bool) ([]model.SubmodelDescriptor, string, error) {
+	ds, err := embeddedDescriptorOwnerQuery(ctx, aasID, checkParent)
+	if err != nil {
+		return nil, "", common.NewInternalServerError("AASREG-LISTSMDESC-PARENTFORMULA " + err.Error())
+	}
 	sqlStr, args, buildErr := ds.Prepared(true).ToSQL()
 	if buildErr != nil {
 		return nil, "", common.NewInternalServerError("AASREG-LISTSMDESC-BUILDPARENT " + buildErr.Error())
@@ -93,6 +94,30 @@ func ListSubmodelDescriptorsForAAS(
 		return nil, "", common.NewInternalServerError("AASREG-LISTSMDESC-QUERYPARENT " + err.Error())
 	}
 	return listSubmodelDescriptorsForAASSingleStatement(ctx, db, descID, limit, cursor)
+}
+
+func embeddedDescriptorOwnerQuery(ctx context.Context, aasID string, checkParent bool) (*goqu.SelectDataset, error) {
+	aas := goqu.T(common.TblAASDescriptor).As("aas")
+	ds := goqu.Dialect(common.Dialect).From(aas).
+		Select(aas.Col(common.ColDescriptorID)).
+		Where(aas.Col(common.ColAASID).Eq(aasID)).
+		Limit(1)
+	if !checkParent {
+		return ds, nil
+	}
+	enforce, err := auth.ShouldEnforceFormula(ctx)
+	if err != nil || !enforce {
+		return ds, err
+	}
+	collector, err := newAASDescriptorJSONCollector(common.TblAASDescriptor, common.ColDescriptorID, common.TblAASDescriptor)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := buildListAASDescriptorPageQuery(ctx, 1, "", "", "", aasID, time.Time{}, time.Time{}, collector)
+	if err != nil {
+		return nil, err
+	}
+	return visible.Select(common.TDescriptor.Col(common.ColID)), nil
 }
 
 // InsertSubmodelDescriptorForAASTx inserts a submodel descriptor for an AAS
@@ -160,7 +185,7 @@ func GetSubmodelDescriptorForAASByID(
 	aasID string,
 	submodelID string,
 ) (model.SubmodelDescriptor, error) {
-	smdescs, _, err := ListSubmodelDescriptorsForAAS(ctx, db, aasID, 0, "")
+	smdescs, _, err := listSubmodelDescriptorsForOwner(ctx, db, aasID, 0, "", false)
 	if err != nil {
 		return model.SubmodelDescriptor{}, err
 	}
@@ -180,7 +205,7 @@ func getSubmodelDescriptorForAASByIDOrDenied(
 	aasID string,
 	submodelID string,
 ) (model.SubmodelDescriptor, error) {
-	smdescs, _, err := ListSubmodelDescriptorsForAAS(ctx, db, aasID, 0, "")
+	smdescs, _, err := listSubmodelDescriptorsForOwner(ctx, db, aasID, 0, "", false)
 	if err != nil {
 		return model.SubmodelDescriptor{}, err
 	}
@@ -193,64 +218,73 @@ func getSubmodelDescriptorForAASByIDOrDenied(
 	return model.SubmodelDescriptor{}, common.NewErrDenied("Submodel Descriptor access not allowed")
 }
 
-// DeleteSubmodelDescriptorForAASByIDTx deletes a submodel descriptor for an AAS
-// using the provided transaction.
-func DeleteSubmodelDescriptorForAASByIDTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	aasID string,
-	submodelID string,
-) error {
-	return deleteSubmodelDescriptorForAASByIDTx(ctx, tx, aasID, submodelID)
-}
-
-// deleteSubmodelDescriptorForAASByIDTx deletes the submodel descriptor under the
-// given AAS within an existing transaction. The function locates the base
-// descriptor id by joining the AAS and submodel tables and then deletes the row
-// from the base descriptor table. ON DELETE CASCADE in the schema cleans up
-// related rows.
-func deleteSubmodelDescriptorForAASByIDTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	aasID string,
-	submodelID string,
-) error {
-	d := goqu.Dialect(common.Dialect)
-	aas := goqu.T(common.TblAASDescriptor).As("aas")
-	smd := goqu.T(common.TblSubmodelDescriptor).As("smd")
-
-	ds := d.
-		From(smd).
-		InnerJoin(aas, goqu.On(smd.Col(common.ColAASDescriptorID).Eq(aas.Col(common.ColDescriptorID)))).
-		Select(smd.Col(common.ColDescriptorID)).
-		Where(
-			goqu.And(
-				aas.Col(common.ColAASID).Eq(aasID),
-				smd.Col(common.ColAASID).Eq(submodelID),
-			),
-		).
-		Limit(1)
-
-	sqlStr, args, buildErr := ds.ToSQL()
-	if buildErr != nil {
-		return common.NewInternalServerError("Failed to build submodel lookup query. See server logs for details.")
+// DeleteSubmodelDescriptorForAASByIDTx locks the owner and authorizes the exact
+// child before capturing any requested pre-image and deleting the row.
+func DeleteSubmodelDescriptorForAASByIDTx(ctx context.Context, tx *sql.Tx, aasID, submodelID string, beforeDelete func() error) error {
+	parentID, err := LockAdministrationShellDescriptorForUpdateTx(ctx, tx, aasID)
+	if err != nil {
+		return err
 	}
-	var descID int64
-	if err := tx.QueryRowContext(ctx, sqlStr, args...).Scan(&descID); err != nil {
+	target, err := authorizedEmbeddedDescriptorDeleteTarget(ctx, parentID, submodelID)
+	if err != nil {
+		return err
+	}
+	query, args, err := target.Prepared(true).ToSQL()
+	if err != nil {
+		return common.NewInternalServerError("AASREG-DELSMDESC-BUILDTARGET " + err.Error())
+	}
+	var childID int64
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&childID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return common.NewErrNotFound("Submodel Descriptor not found")
 		}
-		return common.NewInternalServerError("Failed to query submodel descriptor id. See server logs for details.")
+		return common.NewInternalServerError("AASREG-DELSMDESC-LOCKTARGET " + err.Error())
+	}
+	if beforeDelete != nil {
+		if err := beforeDelete(); err != nil {
+			return err
+		}
 	}
 
-	delSQL, delArgs, delErr := d.Delete(common.TblDescriptor).Where(goqu.C(common.ColID).Eq(descID)).ToSQL()
-	if delErr != nil {
-		return delErr
+	query, args, err = goqu.Dialect(common.Dialect).Delete(common.TblDescriptor).
+		Where(goqu.C(common.ColID).Eq(childID)).Prepared(true).ToSQL()
+	if err != nil {
+		return common.NewInternalServerError("AASREG-DELSMDESC-BUILDDELETE " + err.Error())
 	}
-	if _, err := tx.Exec(delSQL, delArgs...); err != nil {
-		return err
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return common.NewInternalServerError("AASREG-DELSMDESC-DELETE " + err.Error())
 	}
 	return TouchAdministrationShellDescriptorTx(ctx, tx, aasID, conditional.OpUpdate)
+}
+
+func authorizedEmbeddedDescriptorDeleteTarget(ctx context.Context, parentID int64, submodelID string) (*goqu.SelectDataset, error) {
+	dialect := goqu.Dialect(common.Dialect)
+	child := goqu.T(common.TblSubmodelDescriptor)
+	id := child.Col(common.ColDescriptorID)
+	candidate := dialect.From(child).Select(id).
+		Where(child.Col(common.ColAASDescriptorID).Eq(parentID), child.Col(common.ColAASID).Eq(submodelID)).
+		Order(id.Asc()).Limit(1)
+	target := dialect.From(child).
+		InnerJoin(common.TAASDescriptor, goqu.On(common.TAASDescriptor.Col(common.ColDescriptorID).Eq(child.Col(common.ColAASDescriptorID)))).
+		InnerJoin(common.TDescriptor, goqu.On(common.TDescriptor.Col(common.ColID).Eq(child.Col(common.ColAASDescriptorID)))).
+		Select(id).Where(id.Eq(candidate)).ForUpdate(exp.Wait, child)
+	enforce, err := auth.ShouldEnforceFormula(ctx)
+	if err != nil {
+		return nil, common.NewInternalServerError("AASREG-DELSMDESC-CHECKFORMULA " + err.Error())
+	}
+	if !enforce {
+		return target, nil
+	}
+	collector, err := grammar.NewResolvedFieldPathCollectorForNestedSMDesc()
+	if err != nil {
+		return nil, common.NewInternalServerError("AASREG-DELSMDESC-COLLECTOR " + err.Error())
+	}
+	collector.AllowInlineAliases(common.TblAASDescriptor, common.TblSubmodelDescriptor, common.TblDescriptor)
+	target, err = auth.AddFormulaQueryFromContext(ctx, target, collector)
+	if err != nil {
+		return nil, common.NewInternalServerError("AASREG-DELSMDESC-AUTHORIZE " + err.Error())
+	}
+	return target, nil
 }
 
 // ExistsSubmodelForAAS performs a lightweight existence check for a submodel

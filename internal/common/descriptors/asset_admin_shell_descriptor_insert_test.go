@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 )
 
@@ -122,18 +123,18 @@ func TestBuildAASDescriptorUpdateRecord_DoesNotWriteCreatedAt(t *testing.T) {
 	}
 }
 
-func TestBuildAASDescriptorUpsertLockSQLUsesPostgresPlaceholders(t *testing.T) {
+func TestAASDescriptorUsesHistoryMutationLock(t *testing.T) {
 	t.Parallel()
 
-	query, args, err := buildAASDescriptorUpsertLockSQL("aas-1")
+	query, args, err := common.PostgreSQLIdentifierLocks(history.TableDescriptor, "aas-1").Prepared(true).ToSQL()
 
 	if err != nil {
-		t.Fatalf("buildAASDescriptorUpsertLockSQL returned error: %v", err)
+		t.Fatalf("rendering the descriptor lock returned an error: %v", err)
 	}
 	if query != "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))" {
 		t.Fatalf("unexpected query: %s", query)
 	}
-	if len(args) != 2 || args[0] != "aas_descriptor:aas-1" || args[1] != int64(0) {
+	if len(args) != 2 || args[0] != history.TableDescriptor+":aas-1" || args[1] != int64(0) {
 		t.Fatalf("unexpected args: %#v", args)
 	}
 }

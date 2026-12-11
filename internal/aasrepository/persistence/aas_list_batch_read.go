@@ -254,7 +254,7 @@ func buildAASListSelectedDataset(
 	createdFrom *common.PreciseDateTime,
 	updatedFrom *common.PreciseDateTime,
 ) (*goqu.SelectDataset, error) {
-	dataset, err := buildGetAssetAdministrationShellsDataset(&dialect, limit, cursor, idShort, specificAssetIDs, createdFrom, updatedFrom)
+	dataset, err := buildGetAssetAdministrationShellsDataset(ctx, &dialect, limit, cursor, idShort, specificAssetIDs, createdFrom, updatedFrom)
 	if err != nil {
 		return nil, common.NewInternalServerError("AASREPO-GETAASLIST-BUILDPAGE " + err.Error())
 	}
@@ -361,17 +361,9 @@ func buildAASListCombinedReferenceDataset(
 		InnerJoin(page, goqu.On(page.Col("database_id").Eq(reference.Col("aas_id")))).
 		LeftJoin(payload, goqu.On(payload.Col("reference_id").Eq(reference.Col("id")))).
 		LeftJoin(key, goqu.On(key.Col("reference_id").Eq(reference.Col("id"))))
-	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootAAS)
+	dataset, err := filterAASSubmodelReferenceRows(ctx, dataset)
 	if err != nil {
-		return nil, common.NewInternalServerError("AASREPO-GETAASLIST-REFCOLLECTOR " + err.Error())
-	}
-	collector.AllowInlineAliases("aas_submodel_reference", "aas_submodel_reference_key")
-	collector.SetRootJoinKey("aas_submodel_reference", "aas_id")
-	for _, fragment := range []grammar.FragmentStringPattern{"$aas#submodels[]", "$aas#submodels[].keys[]"} {
-		dataset, err = auth.AddCorrelatedFilterQueryFromContext(ctx, dataset, fragment, collector)
-		if err != nil {
-			return nil, common.NewInternalServerError("AASREPO-GETAASLIST-REFFILTER " + err.Error())
-		}
+		return nil, err
 	}
 	columns := combinedAASListSortColumns(
 		page.Col("page_position"), aasListSubmodelReferenceRow,
@@ -680,6 +672,22 @@ func buildAASListMaterializationStatements(
 	return statements, nil
 }
 
+func filterAASSubmodelReferenceRows(ctx context.Context, dataset *goqu.SelectDataset) (*goqu.SelectDataset, error) {
+	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootAAS)
+	if err != nil {
+		return nil, common.NewInternalServerError("AASREPO-GETAASLIST-REFCOLLECTOR " + err.Error())
+	}
+	collector.AllowInlineAliases("aas_submodel_reference", "aas_submodel_reference_key")
+	collector.SetRootJoinKey("aas_submodel_reference", "aas_id")
+	for _, fragment := range []grammar.FragmentStringPattern{"$aas#submodels[]", "$aas#submodels[].keys[]"} {
+		dataset, err = auth.AddCorrelatedFilterQueryFromContext(ctx, dataset, fragment, collector)
+		if err != nil {
+			return nil, common.NewInternalServerError("AASREPO-GETAASLIST-REFFILTER " + err.Error())
+		}
+	}
+	return dataset, nil
+}
+
 func buildBatchedAASSubmodelReferenceQuery(
 	ctx context.Context,
 	dialect goqu.DialectWrapper,
@@ -708,17 +716,9 @@ func buildBatchedAASSubmodelReferenceQuery(
 			key.Col("position").Asc(),
 			key.Col("id").Asc(),
 		)
-	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootAAS)
+	dataset, err := filterAASSubmodelReferenceRows(ctx, dataset)
 	if err != nil {
-		return "", nil, common.NewInternalServerError("AASREPO-GETAASLIST-REFCOLLECTOR " + err.Error())
-	}
-	collector.AllowInlineAliases("aas_submodel_reference", "aas_submodel_reference_key")
-	collector.SetRootJoinKey("aas_submodel_reference", "aas_id")
-	for _, fragment := range []grammar.FragmentStringPattern{"$aas#submodels[]", "$aas#submodels[].keys[]"} {
-		dataset, err = auth.AddCorrelatedFilterQueryFromContext(ctx, dataset, fragment, collector)
-		if err != nil {
-			return "", nil, common.NewInternalServerError("AASREPO-GETAASLIST-REFFILTER " + err.Error())
-		}
+		return "", nil, err
 	}
 	query, args, err := dataset.Prepared(true).ToSQL()
 	if err != nil {

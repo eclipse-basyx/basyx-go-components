@@ -505,6 +505,42 @@ func TestStructuralSMEMaskProtectsDescendantCallerField(t *testing.T) {
 	}
 }
 
+func TestConditionOperandUsesStoredSMEValueProjection(t *testing.T) {
+	t.Parallel()
+
+	for _, field := range []string{"value", "valueType", "language"} {
+		fragment := grammar.FragmentStringPattern("$sme.List[0]#" + field)
+		view := SemanticAccessView{
+			resource: SemanticResourceSME,
+			decision: AccessViewRestricted,
+			alternatives: []CompiledGrantAlternative{{
+				formula: boolExpression(true),
+				filters: FragmentFilters{fragment: NewFragmentFilterPredicate(boolExpression(false), false)},
+			}},
+		}
+		for _, tc := range []struct {
+			operand grammar.ModelStringPattern
+			masked  bool
+		}{
+			{"$sme.List[0]#value", true},
+			{"$sme.List[0]#valueType", true},
+			{"$sme.List[0]#language", true},
+			{"$sme.List[0]#semanticId", false},
+			{"$sme.List[1]#value", false},
+		} {
+			target := SemanticAccessTarget{Resource: SemanticResourceSME, Field: tc.operand}
+			guard, _, _, err := compileConditionVisibilityGuard(view, target, viewFormulaScope{resource: target.Resource})
+			if err != nil {
+				t.Fatalf("compile %s for %s: %v", fragment, tc.operand, err)
+			}
+			sql, _, err := goqu.Dialect("postgres").Select(guard).ToSQL()
+			if err != nil || strings.Contains(sql, "FALSE::boolean") != tc.masked {
+				t.Fatalf("%s observing %s: expected masked=%t, got %s (%v)", fragment, tc.operand, tc.masked, sql, err)
+			}
+		}
+	}
+}
+
 func TestSMEArrayMaskOverlapRespectsFixedAndWildcardIndexes(t *testing.T) {
 	t.Parallel()
 

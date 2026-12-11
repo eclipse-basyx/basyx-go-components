@@ -223,25 +223,10 @@ func (s *SubmodelDatabase) GetSubmodelIdentifiers(ctx context.Context, limit int
 	if limit == 0 {
 		limit = common.DefaultPageLimit(ctx)
 	}
-	selectDS := submodelqueries.SelectSubmodelIdentifierDataset(idShort, limit, cursor)
-	selectDS = submodelqueries.ApplySubmodelSemanticIDFilter(selectDS, semanticID)
-	selectDS, referenceErr := auth.AddReferenceSelectorQuery(ctx, selectDS, auth.SemanticResourceSM)
-	if referenceErr != nil {
-		return nil, "", common.NewInternalServerError("SMREPO-GETSMIDS-REFERENCE " + referenceErr.Error())
+	selectDS, err := visibleSubmodelIdentifierPage(ctx, idShort, semanticID, limit, cursor)
+	if err != nil {
+		return nil, "", err
 	}
-
-	queryFilter := auth.GetQueryFilter(ctx)
-	if queryFilter != nil && queryFilter.Formula != nil {
-		collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootSM)
-		if err != nil {
-			return nil, "", common.NewInternalServerError("SMREPO-GETSMIDS-BADCOLLECTOR " + err.Error())
-		}
-		selectDS, err = auth.AddFormulaQueryFromContext(ctx, selectDS, collector)
-		if err != nil {
-			return nil, "", common.NewInternalServerError("SMREPO-GETSMIDS-ABACFORMULA " + err.Error())
-		}
-	}
-
 	query, args, err := selectDS.Prepared(true).ToSQL()
 	if err != nil {
 		return nil, "", common.NewInternalServerError("SMREPO-GETSMIDS-BUILDQ " + err.Error())
@@ -270,6 +255,35 @@ func (s *SubmodelDatabase) GetSubmodelIdentifiers(ctx context.Context, limit int
 	}
 
 	return identifiers, nextCursor, nil
+}
+
+func visibleSubmodelIdentifierPage(ctx context.Context, idShort, semanticID string, limit int32, cursor string) (*goqu.SelectDataset, error) {
+	selectDS, err := submodelqueries.ApplyReadableSubmodelCursor(ctx, submodelqueries.SelectSubmodelIdentifierDataset(limit), cursor)
+	if err != nil {
+		return nil, err
+	}
+	if idShort != "" {
+		selectDS = selectDS.Where(goqu.Ex{"submodel.id_short": idShort})
+	}
+	selectDS = submodelqueries.ApplySubmodelSemanticIDFilter(selectDS, semanticID)
+	selectDS, referenceErr := auth.AddReferenceSelectorQuery(ctx, selectDS, auth.SemanticResourceSM)
+	if referenceErr != nil {
+		return nil, common.NewInternalServerError("SMREPO-GETSMIDS-REFERENCE " + referenceErr.Error())
+	}
+
+	queryFilter := auth.GetQueryFilter(ctx)
+	if queryFilter != nil && queryFilter.Formula != nil {
+		collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootSM)
+		if err != nil {
+			return nil, common.NewInternalServerError("SMREPO-GETSMIDS-BADCOLLECTOR " + err.Error())
+		}
+		selectDS, err = auth.AddFormulaQueryFromContext(ctx, selectDS, collector)
+		if err != nil {
+			return nil, common.NewInternalServerError("SMREPO-GETSMIDS-ABACFORMULA " + err.Error())
+		}
+	}
+
+	return selectDS, nil
 }
 
 // GetSubmodelReference retrieves the model reference for a single submodel
@@ -321,6 +335,10 @@ func (s *SubmodelDatabase) GetAllSubmodelPathsPage(
 			goqu.I("submodel.id").As("submodel_id"),
 			goqu.I("submodel.submodel_identifier").As("submodel_identifier"),
 		)
+	visibleSubmodels, err := submodelqueries.ApplyReadableSubmodelCursor(ctx, visibleSubmodels, submodelCursor)
+	if err != nil {
+		return submodelelements.SubmodelPathPage{}, err
+	}
 	if idShort != "" {
 		visibleSubmodels = visibleSubmodels.Where(goqu.Ex{"submodel.id_short": idShort})
 	}
@@ -328,16 +346,6 @@ func (s *SubmodelDatabase) GetAllSubmodelPathsPage(
 	visibleSubmodels, referenceErr := auth.AddReferenceSelectorQuery(ctx, visibleSubmodels, auth.SemanticResourceSM)
 	if referenceErr != nil {
 		return submodelelements.SubmodelPathPage{}, common.NewInternalServerError("SMREPO-PATHPAGE-REFERENCE " + referenceErr.Error())
-	}
-
-	if submodelCursor != "" {
-		cursorExists := dialect.From(goqu.T("submodel").As("cursor_submodel")).
-			Select(goqu.L("1")).
-			Where(goqu.I("cursor_submodel.submodel_identifier").Eq(submodelCursor))
-		visibleSubmodels = visibleSubmodels.Where(
-			goqu.Exists(cursorExists),
-			goqu.I("submodel.submodel_identifier").Gte(submodelCursor),
-		)
 	}
 
 	queryFilter := auth.GetQueryFilter(ctx)
@@ -353,7 +361,7 @@ func (s *SubmodelDatabase) GetAllSubmodelPathsPage(
 	}
 
 	var result submodelelements.SubmodelPathPage
-	err := common.ExecuteInReadTransaction(
+	err = common.ExecuteInReadTransaction(
 		ctx,
 		s.readDB(ctx),
 		"SMREPO-GETALLSMPATH-STARTTX",
@@ -430,7 +438,7 @@ func (s *SubmodelDatabase) getVisibleSubmodelMetadataByIDInTransaction(ctx conte
 
 func (s *SubmodelDatabase) getSubmodelMetadataByIDInTransaction(ctx context.Context, tx *sql.Tx, submodelIdentifier string) (types.ISubmodel, error) {
 	limit := int32(1)
-	selectDS, err := submodelqueries.SelectSubmodelDataset(&submodelIdentifier, nil, &limit, nil, time.Time{}, time.Time{}, nil)
+	selectDS, err := submodelqueries.SelectSubmodelDataset(ctx, &submodelIdentifier, nil, &limit, nil, time.Time{}, time.Time{}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -582,7 +590,7 @@ func (s *SubmodelDatabase) getSubmodelsWithOptionalFiltersWithQueryer(ctx contex
 		additionalProjections = append(additionalProjections, goqu.I("submodel.id").As("page_submodel_id"))
 		*databaseIDs = (*databaseIDs)[:0]
 	}
-	selectDS, err := submodelqueries.SelectSubmodelDataset(submodelIdentifierFilter, idShortFilter, limitFilter, cursorFilter, createdFrom, updatedFrom, additionalProjections)
+	selectDS, err := submodelqueries.SelectSubmodelDataset(ctx, submodelIdentifierFilter, idShortFilter, limitFilter, cursorFilter, createdFrom, updatedFrom, additionalProjections)
 	if err != nil {
 		return nil, "", err
 	}

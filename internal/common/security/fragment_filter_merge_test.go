@@ -28,6 +28,7 @@ package auth
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -140,6 +141,127 @@ func TestAuthorizeMultipleABACRulesEquivalentFragmentsDoNotExposeRestrictedIndex
 	}
 }
 
+func TestSMEValueFieldsShareReadProjection(t *testing.T) {
+	const start = "Group"
+	valueFields := []string{"value", "valueType", "language"}
+	for _, field := range valueFields {
+		source := grammar.FragmentStringPattern("$sme.Group#" + field)
+		for _, targetField := range []string{"", "semanticId", "value", "valueType", "language"} {
+			target := grammar.FragmentStringPattern("$sme.Group.Reading")
+			if targetField != "" {
+				target += grammar.FragmentStringPattern("#" + targetField)
+			}
+			current, ancestor := readFragmentScopes(source, target, true, start)
+			if current != IsSMEValueField(targetField) || ancestor == nil || *ancestor != start {
+				t.Fatalf("%s to %s: got same-row=%t, ancestor=%v", source, target, current, ancestor)
+			}
+			current, ancestor = readFragmentScopes(source, target, false, start)
+			if current || ancestor != nil {
+				t.Fatalf("read-path scopes applied outside a combined READ for %s to %s", source, target)
+			}
+		}
+	}
+}
+
+func TestReadElementStartPathUsesMountedRequest(t *testing.T) {
+	const route = "/submodels/aWQ/submodel-elements/Group.Inner/$value"
+	for _, tt := range []struct{ path, base, want string }{
+		{route, "", "Group.Inner"},
+		{"/api" + route, "/api", "Group.Inner"},
+		{"/api" + route, "/api/", "Group.Inner"},
+		{"/api2" + route, "/api", ""},
+		{"/api/api" + route, "/api", ""},
+	} {
+		if got := readElementStartPath(tt.path, tt.base); got != tt.want {
+			t.Errorf("readElementStartPath(%q, %q) = %q, want %q", tt.path, tt.base, got, tt.want)
+		}
+	}
+}
+
+func TestReadFragmentPathRequiresOneGrant(t *testing.T) {
+	fields := [][2]grammar.FragmentStringPattern{
+		{"$aasdesc#specificAssetIds[]", "$aasdesc#specificAssetIds[].externalSubjectId"},
+		{"$aasdesc#submodelDescriptors[]", "$aasdesc#submodelDescriptors[].semanticId"},
+		{"$aas#assetInformation.specificAssetIds[].externalSubjectId", "$aas#assetInformation.specificAssetIds[].externalSubjectId.keys[]"},
+		{"$aas#submodels[]", "$aas#submodels[].keys[]"},
+	}
+	for _, pair := range fields {
+		t.Run(string(pair[1]), func(t *testing.T) {
+			parent, child := pair[0], pair[1]
+			fields := map[grammar.FragmentStringPattern]struct{}{parent: {}, child: {}}
+			allow := boolExpression(true)
+			mask := NewFragmentFilterPredicate(boolExpression(false), false)
+			rules := []QueryFilter{{Formula: &allow, Filters: FragmentFilters{parent: mask}}, {Formula: &allow, Filters: FragmentFilters{child: mask}}}
+			for _, test := range []struct {
+				name    string
+				rules   []QueryFilter
+				visible bool
+			}{
+				{"partial grants", rules, false},
+				{"reversed grants", []QueryFilter{rules[1], rules[0]}, false},
+				{"complete grant", append(rules, QueryFilter{Formula: &allow}), true},
+			} {
+				filter := QueryFilter{Filters: mergeRuleFragmentFilters(test.rules, fields, true, "")}
+				visible, constant := constantFragmentFilterEntriesValue(filter.FilterPredicateEntriesFor(child), child)
+				if !constant || visible != test.visible {
+					t.Fatalf("%s: child visibility %t, constant %t", test.name, visible, constant)
+				}
+				visible, constant = constantFragmentFilterEntriesValue(filter.FilterPredicateEntriesFor(parent), parent)
+				if !constant || !visible {
+					t.Fatalf("%s: expected visible parent", test.name)
+				}
+			}
+		})
+	}
+}
+
+func TestCompleteReadCompilesNamedStructuralMasksOnce(t *testing.T) {
+	const count = 250
+	allow := boolExpression(true)
+	mask := NewFragmentFilterPredicate(boolExpression(false), false)
+	fragments := make(map[grammar.FragmentStringPattern]struct{}, count+3)
+	rules := make([]QueryFilter, 2)
+	for i := range rules {
+		rules[i] = QueryFilter{Formula: &allow, Filters: make(FragmentFilters, count+3)}
+	}
+	for i := range count + 3 {
+		name := fmt.Sprintf("$sme.Property%d", i)
+		if i >= count {
+			name = []string{"$sme.Group", "$sme.Group.Items[]", "$sme.Group.Items[2].Child"}[i-count]
+		}
+		fragment := grammar.FragmentStringPattern(name)
+		fragments[fragment] = struct{}{}
+		for _, rule := range rules {
+			rule.Filters[fragment] = mask
+		}
+	}
+	filter := mergeRuleFragmentFilters(rules, fragments, true, "")
+	predicate, exists := filter["$sme"]
+	if len(filter) != 1 || !exists {
+		t.Fatalf("got %d structural masks, want one generic predicate", len(filter))
+	}
+	seen := map[grammar.FragmentStringPattern]bool{}
+	leaves := countNamedFragmentLeaves(predicate, seen)
+	if len(seen) != len(fragments) || leaves > 4*len(fragments) {
+		t.Fatalf("compiled %d leaves covering %d of %d scopes", leaves, len(seen), len(fragments))
+	}
+}
+
+func countNamedFragmentLeaves(predicate FragmentFilterPredicate, seen map[grammar.FragmentStringPattern]bool) int {
+	if predicate.fragment != nil {
+		seen[*predicate.fragment] = true
+		return 1
+	}
+	leaves := 0
+	for _, child := range predicate.And {
+		leaves += countNamedFragmentLeaves(child, seen)
+	}
+	for _, child := range predicate.Or {
+		leaves += countNamedFragmentLeaves(child, seen)
+	}
+	return leaves
+}
+
 func TestCloneQueryFilterPreservesIndeterminateMarkers(t *testing.T) {
 	t.Parallel()
 
@@ -216,7 +338,7 @@ func constantFragmentFilterChildrenValue(
 }
 
 func fragmentScopeAppliesToTarget(scope grammar.FragmentStringPattern, target grammar.FragmentStringPattern) bool {
-	if !fragmentPathMatches(scope, target) {
+	if !fragmentCoversSemanticField(scope, target) {
 		return false
 	}
 	scopeTokens := builder.TokenizeField(string(scope))

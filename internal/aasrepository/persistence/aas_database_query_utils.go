@@ -26,6 +26,7 @@
 package persistence
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -35,6 +36,8 @@ import (
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/descriptors"
+	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 	jsoniter "github.com/json-iterator/go"
 )
 
@@ -161,7 +164,7 @@ func buildDeleteSubmodelReferenceByIDQuery(dialect *goqu.DialectWrapper, submode
 	return dialect.Delete("aas_submodel_reference").Where(goqu.I("id").Eq(submodelReferenceDBID)).ToSQL()
 }
 
-func buildGetAssetAdministrationShellsDataset(dialect *goqu.DialectWrapper, limit int32, cursor string, idShort string, specificAssetIDs []types.ISpecificAssetID, createdFrom, updatedFrom *common.PreciseDateTime) (*goqu.SelectDataset, error) {
+func buildGetAssetAdministrationShellsDataset(ctx context.Context, dialect *goqu.DialectWrapper, limit int32, cursor string, idShort string, specificAssetIDs []types.ISpecificAssetID, createdFrom, updatedFrom *common.PreciseDateTime) (*goqu.SelectDataset, error) {
 	ds := dialect.
 		From(goqu.T("aas").As("aas")).
 		LeftJoin(goqu.T("asset_information").As("asset_information"), goqu.On(goqu.I("asset_information.asset_information_id").Eq(goqu.I("aas.id")))).
@@ -178,13 +181,14 @@ func buildGetAssetAdministrationShellsDataset(dialect *goqu.DialectWrapper, limi
 	}
 
 	if cursor != "" {
-		cursorExists := dialect.From(goqu.T("aas").As("cursor_aas")).
-			Select(goqu.L("1")).
-			Where(goqu.I("cursor_aas.aas_id").Eq(cursor))
-		ds = ds.Where(
-			goqu.Exists(cursorExists),
-			goqu.I("aas.aas_id").Gte(cursor),
-		)
+		collector, err := buildAASCollector(ctx)
+		if err != nil {
+			return nil, err
+		}
+		ds, err = auth.ApplyReadableCursor(ctx, ds, goqu.I("aas.aas_id"), cursor, collector)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if idShort != "" {
@@ -235,6 +239,7 @@ func buildAASPreciseTimestampMatch(dialect *goqu.DialectWrapper, field string, c
 }
 
 func buildGetAssetAdministrationShellIdentifiersDataset(
+	ctx context.Context,
 	dialect *goqu.DialectWrapper,
 	limit int32,
 	cursor string,
@@ -243,7 +248,7 @@ func buildGetAssetAdministrationShellIdentifiersDataset(
 	createdFrom *common.PreciseDateTime,
 	updatedFrom *common.PreciseDateTime,
 ) (*goqu.SelectDataset, error) {
-	ds, err := buildGetAssetAdministrationShellsDataset(dialect, limit, cursor, idShort, specificAssetIDs, createdFrom, updatedFrom)
+	ds, err := buildGetAssetAdministrationShellsDataset(ctx, dialect, limit, cursor, idShort, specificAssetIDs, createdFrom, updatedFrom)
 	if err != nil {
 		return nil, err
 	}
@@ -489,28 +494,38 @@ func buildCleanupAndDeleteAssetAdministrationShellQuery(dialect *goqu.DialectWra
 		ToSQL()
 }
 
-func buildGetAllSubmodelReferencesByAASIDQuery(dialect *goqu.DialectWrapper, aasDBID int64, limit int32, cursorID int64) (string, []any, error) {
-	ds := dialect.
-		From(goqu.T("aas_submodel_reference").As("r")).
-		InnerJoin(goqu.T("aas_submodel_reference_payload").As("rp"), goqu.On(goqu.I("rp.reference_id").Eq(goqu.I("r.id")))).
-		Select(goqu.I("r.id"), goqu.I("rp.parent_reference_payload")).
-		Where(goqu.I("r.aas_id").Eq(aasDBID)).
-		Order(goqu.I("r.id").Asc())
-
+func buildGetAllSubmodelReferencesByAASIDQuery(ctx context.Context, dialect *goqu.DialectWrapper, aasDBID int64, limit int32, cursorID int64) (string, []any, error) {
+	ref := goqu.T("aas_submodel_reference")
+	const keyTable = "aas_submodel_reference_key"
+	key := goqu.T(keyTable)
+	payload := goqu.I("rp.parent_reference_payload")
+	base := dialect.From(ref).
+		InnerJoin(goqu.T("aas_submodel_reference_payload").As("rp"), goqu.On(goqu.I("rp.reference_id").Eq(ref.Col("id")))).
+		Select(ref.Col("id"), payload)
+	visible, err := filterAASSubmodelReferenceRows(ctx, base)
+	if err != nil {
+		return "", nil, err
+	}
+	if visible.GetClauses().Where() != nil {
+		// Project the ordered surviving keys from this reference before limiting references.
+		keys := descriptors.OrderedReferenceKeysJSON(keyTable)
+		visible = visible.InnerJoin(key, goqu.On(key.Col("reference_id").Eq(ref.Col("id")))).
+			Select(ref.Col("id"), goqu.Func("jsonb_set", payload, goqu.L("'{keys}'"), keys)).
+			GroupBy(ref.Col("id"), payload)
+	}
+	visible = visible.Where(ref.Col("aas_id").Eq(aasDBID))
+	if cursorID > 0 {
+		cursorRow := visible.Select(goqu.L("1")).Where(ref.Col("id").Eq(cursorID))
+		visible = visible.Where(goqu.Exists(cursorRow), ref.Col("id").Gte(cursorID))
+	}
 	if limit > 0 {
-		pageLimitPlusOne, err := buildPageLimitPlusOne(limit)
+		pageLimit, err := buildPageLimitPlusOne(limit)
 		if err != nil {
 			return "", nil, err
 		}
-
-		ds = ds.Limit(pageLimitPlusOne)
+		visible = visible.Limit(pageLimit)
 	}
-
-	if cursorID > 0 {
-		ds = ds.Where(goqu.I("r.id").Gte(cursorID))
-	}
-
-	return ds.Prepared(true).ToSQL()
+	return visible.Order(ref.Col("id").Asc()).Prepared(true).ToSQL()
 }
 
 func buildListAASIdentifiersBySubmodelIdentifierQuery(dialect *goqu.DialectWrapper, submodelIdentifiers []string) (string, []any, error) {

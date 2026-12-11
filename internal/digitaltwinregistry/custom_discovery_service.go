@@ -35,9 +35,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/descriptors"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
@@ -46,24 +46,17 @@ import (
 
 const customDiscoveryComponentName = "DTRDISC"
 
-type aasExistenceChecker interface {
-	ExistsAASByID(ctx context.Context, aasID string) (bool, error)
-}
-
 // CustomDiscoveryService wraps the default discovery service to allow custom logic.
 type CustomDiscoveryService struct {
 	*discoveryapiinternal.AssetAdministrationShellBasicDiscoveryAPIAPIService
-	aasChecker aasExistenceChecker
 }
 
 // NewCustomDiscoveryService constructs a custom discovery service wrapper.
 func NewCustomDiscoveryService(
 	base *discoveryapiinternal.AssetAdministrationShellBasicDiscoveryAPIAPIService,
-	checker aasExistenceChecker,
 ) *CustomDiscoveryService {
 	return &CustomDiscoveryService{
 		AssetAdministrationShellBasicDiscoveryAPIAPIService: base,
-		aasChecker: baseCheckerOrFallback(checker),
 	}
 }
 
@@ -198,19 +191,6 @@ func omitEmptySearchResultForDTR(res model.ImplResponse) model.ImplResponse {
 	}
 }
 
-func baseCheckerOrFallback(checker aasExistenceChecker) aasExistenceChecker {
-	if checker != nil {
-		return checker
-	}
-	return noopAASChecker{}
-}
-
-type noopAASChecker struct{}
-
-func (noopAASChecker) ExistsAASByID(_ context.Context, _ string) (bool, error) {
-	return true, nil
-}
-
 // PostAllAssetLinksByID Custom logic for /lookup/shells/{aasIdentifier}
 // in DTR: update/merge instead of replace semantics.
 func (s *CustomDiscoveryService) PostAllAssetLinksByID(
@@ -231,18 +211,8 @@ func (s *CustomDiscoveryService) PostAllAssetLinksByID(
 	}
 
 	aasID := string(decoded)
-	exists, existsErr := s.aasChecker.ExistsAASByID(common.WithWriterPostgresReads(ctx), aasID)
-	if existsErr != nil {
-		slog.ErrorContext(ctx, "Error PostAllAssetLinksById: existence check failed", "error.code", "DIGITALTWINREGISTRY-POSTALLASSETLINKSBYID-CHECKEXISTS", "error", existsErr, "custom_discovery_component_name", customDiscoveryComponentName, "aas_id", aasID)
-		return common.NewErrorResponse(
-			existsErr,
-			http.StatusInternalServerError,
-			customDiscoveryComponentName,
-			"PostAllAssetLinksById",
-			"AAS-ExistenceCheck",
-		), existsErr
-	}
-	if !exists {
+	resp, err := s.AddAllAssetLinksByID(descriptors.WithRequiredDiscoveryDescriptor(ctx), aasIdentifier, specificAssetID)
+	if err == nil && resp.Code == http.StatusNotFound {
 		notFoundErr := common.NewErrNotFound(fmt.Sprintf("Shell for identifier %s not found", aasID))
 		return common.NewErrorResponse(
 			notFoundErr,
@@ -253,38 +223,7 @@ func (s *CustomDiscoveryService) PostAllAssetLinksByID(
 		), nil
 	}
 
-	persistResp, persistErr := s.AddAllAssetLinksByID(ctx, aasIdentifier, specificAssetID)
-	if persistErr != nil {
-		return persistResp, persistErr
-	}
-	if persistResp.Code < http.StatusOK || persistResp.Code >= http.StatusMultipleChoices {
-		return persistResp, nil
-	}
-
-	jsonableIncoming, convErr := specificAssetIDsToJSONable(specificAssetID)
-	if convErr != nil {
-		slog.ErrorContext(ctx, "Error PostAllAssetLinksById: convert incoming links failed", "error.code", "DIGITALTWINREGISTRY-POSTALLASSETLINKSBYID-EXECUTE", "error", convErr, "custom_discovery_component_name", customDiscoveryComponentName, "aas_id", aasID)
-		return common.NewErrorResponse(
-			convErr,
-			http.StatusInternalServerError,
-			customDiscoveryComponentName,
-			"PostAllAssetLinksById",
-			"JsonConversion",
-		), convErr
-	}
-	return model.Response(http.StatusCreated, jsonableIncoming), nil
-}
-
-func specificAssetIDsToJSONable(specificAssetIDs []types.ISpecificAssetID) ([]map[string]any, error) {
-	out := make([]map[string]any, 0, len(specificAssetIDs))
-	for _, link := range specificAssetIDs {
-		jsonableLink, err := jsonization.ToJsonable(link)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, jsonableLink)
-	}
-	return out, nil
+	return resp, err
 }
 
 // buildEdcBpnClaimEqualsHeaderExpression creates a logical expression that checks

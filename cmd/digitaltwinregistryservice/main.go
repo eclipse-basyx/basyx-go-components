@@ -143,10 +143,7 @@ func runServer(ctx context.Context, configPath string) error {
 		registryapiinternal.NewAssetAdministrationShellRegistryAPIAPIService(*registryDatabase),
 		discoveryBaseSvc,
 	)
-	discoverySvc := digitaltwinregistry.NewCustomDiscoveryService(
-		discoveryBaseSvc,
-		registryDatabase,
-	)
+	discoverySvc := digitaltwinregistry.NewCustomDiscoveryService(discoveryBaseSvc)
 
 	registryCtrl := registryapi.NewAssetAdministrationShellRegistryAPIAPIController(registrySvc, cfg.Server.ContextPath)
 	bulkManager, err := asyncjob.NewPostgresManager(ctx, sharedDB, "DTR-BULK", 0)

@@ -28,6 +28,7 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"strings"
@@ -45,8 +46,45 @@ type reBACGrantsContextKey struct{}
 // kind and rights, so a grant never widens another table touched by the same
 // request. Build the set completely before publishing it with WithReBACGrants.
 type ReBACGrantSet struct {
-	defaultRights []grammar.RightsEnum
-	entries       []reBACGrantEntry
+	defaultRights      []grammar.RightsEnum
+	entries            []reBACGrantEntry
+	missingWriteTarget *missingWriteTargetGrant
+}
+
+type missingWriteTargetGrant struct {
+	resource SemanticResourceKind
+	right    grammar.RightsEnum
+	check    func(context.Context, *sql.Tx) (bool, error)
+}
+
+// AllowMissingWriteTarget records how to verify repository authority when a
+// write finds no target. This grant never adds rows to a mutation query.
+func (s *ReBACGrantSet) AllowMissingWriteTarget(kind SemanticResourceKind, right grammar.RightsEnum, check func(context.Context, *sql.Tx) (bool, error)) {
+	s.missingWriteTarget = &missingWriteTargetGrant{kind, right, check}
+}
+
+// MissingWriteTargetError preserves the usual not-found response only when
+// the right can be established without consulting the missing resource.
+func MissingWriteTargetError(ctx context.Context, tx *sql.Tx, kind SemanticResourceKind, right grammar.RightsEnum, missing, denied error) error {
+	if HasUnrestrictedFormulaForRight(ctx, right) {
+		return missing
+	}
+	grants := ReBACGrantsFromContext(ctx)
+	if grants == nil || grants.missingWriteTarget == nil {
+		return denied
+	}
+	grant := grants.missingWriteTarget
+	if grant.resource != kind || grant.right != right {
+		return denied
+	}
+	allowed, err := grant.check(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if allowed {
+		return missing
+	}
+	return denied
 }
 
 type reBACGrantEntry struct {
@@ -149,7 +187,7 @@ func (s *ReBACGrantSet) AllowQueriedSubmodelElements(query *goqu.SelectDataset, 
 
 // IsEmpty reports whether the set grants nothing.
 func (s *ReBACGrantSet) IsEmpty() bool {
-	return s == nil || len(s.entries) == 0
+	return s == nil || (len(s.entries) == 0 && s.missingWriteTarget == nil)
 }
 
 // DefaultRights returns the route rights the set was created for.
@@ -165,8 +203,9 @@ func (s *ReBACGrantSet) clone() *ReBACGrantSet {
 		return nil
 	}
 	cloned := &ReBACGrantSet{
-		defaultRights: slices.Clone(s.defaultRights),
-		entries:       make([]reBACGrantEntry, len(s.entries)),
+		defaultRights:      slices.Clone(s.defaultRights),
+		missingWriteTarget: s.missingWriteTarget,
+		entries:            make([]reBACGrantEntry, len(s.entries)),
 	}
 	for index, entry := range s.entries {
 		entry.authUUIDs = slices.Clone(entry.authUUIDs)
@@ -300,6 +339,23 @@ func identifiableGrantPredicate(rootKey exp.IdentifierExpression, table string, 
 		alternatives = append(alternatives, rootKey.In(authUUIDRowIDs(table, authUUIDs)))
 	}
 	return orAlternatives(alternatives)
+}
+
+// GrantedSubmodelElementExists reports whether a Submodel owns an element
+// covered by an independent subtree grant for this request's active right.
+func GrantedSubmodelElementExists(ctx context.Context, parentID exp.IdentifierExpression) (exp.Expression, bool) {
+	grants := ReBACGrantsFromContext(ctx)
+	if grants.IsEmpty() {
+		return nil, false
+	}
+	const alias = "granted_child"
+	predicate, ok := submodelElementGrantPredicate(alias, nil, grants.entriesFor(SemanticResourceSME, activeReBACRights(ctx, grants)))
+	if !ok {
+		return nil, false
+	}
+	element := goqu.T("submodel_element").As(alias)
+	return goqu.Exists(goqu.Dialect("postgres").From(element).Select(goqu.L("1")).
+		Where(element.Col("submodel_id").Eq(parentID), predicate)), true
 }
 
 func submodelElementGrantPredicate(

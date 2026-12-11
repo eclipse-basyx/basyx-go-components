@@ -133,6 +133,9 @@ func (p *PostgreSQLDiscoveryDatabase) GetAllAssetLinks(ctx context.Context, aasI
 // an ErrNotFound error is returned.
 func (p *PostgreSQLDiscoveryDatabase) DeleteAllAssetLinks(ctx context.Context, aasID string) error {
 	err := descriptors.WithTx(ctx, p.writerDB, func(tx *sql.Tx) error {
+		if err := descriptors.AuthorizeDiscoveryDeleteTx(ctx, tx, aasID); err != nil {
+			return err
+		}
 		if reBACErr := auth.RecordReBACResourceDeleted(ctx, tx, auth.SemanticResourceBD, aasID); reBACErr != nil {
 			return reBACErr
 		}
@@ -154,7 +157,7 @@ func (p *PostgreSQLDiscoveryDatabase) DeleteAllAssetLinks(ctx context.Context, a
 // discoveryWriteError keeps errors that determine the response status and
 // hides all other errors behind a generic message.
 func discoveryWriteError(ctx context.Context, err error, code string, message string) error {
-	if common.IsErrNotFound(err) || conditional.IsPreconditionError(err) {
+	if common.IsErrDenied(err) || common.IsErrNotFound(err) || conditional.IsPreconditionError(err) {
 		return err
 	}
 	slog.ErrorContext(ctx, "discovery write failed", "error.code", code, "error", err)
@@ -247,14 +250,15 @@ func (p *PostgreSQLDiscoveryDatabase) SearchAASIDsByAssetLinks(
 			goqu.On(ad.Col(common.ColAASID).Eq(ai.Col("aasid"))),
 		).
 		Select(ai.Col("aasid"))
-	if cursor != "" {
-		cursorExists := d.
-			From(goqu.T("aas_identifier").As("cursor_ai")).
-			Select(goqu.L("1")).
-			Where(goqu.I("cursor_ai.aasid").Eq(cursor))
-		ds = ds.
-			Where(goqu.Exists(cursorExists)).
-			Where(ai.Col("aasid").Gte(cursor))
+	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootBD)
+	if err != nil {
+		slog.ErrorContext(ctx, "query field collector creation failed", "error.code", "DISCOVERY-SEARCH-CREATECOLLECTOR", "error", err)
+		return nil, "", common.NewInternalServerError("Failed to build query filters. See server logs for details.")
+	}
+
+	ds, err = auth.ApplyReadableCursor(ctx, ds, ai.Col("aasid"), cursor, collector)
+	if err != nil {
+		return nil, "", common.NewInternalServerError("DISCOVERY-SEARCH-CURSOR " + err.Error())
 	}
 
 	uniqueLinks := uniqueAssetLinks(links)
@@ -282,12 +286,6 @@ func (p *PostgreSQLDiscoveryDatabase) SearchAASIDsByAssetLinks(
 	ds = ds.
 		Order(ai.Col("aasid").Asc()).
 		Limit(uint(peekLimit))
-
-	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootBD)
-	if err != nil {
-		slog.ErrorContext(ctx, "query field collector creation failed", "error.code", "DISCOVERY-SEARCH-CREATECOLLECTOR", "error", err)
-		return nil, "", common.NewInternalServerError("Failed to build query filters. See server logs for details.")
-	}
 
 	ds, err = auth.AddFormulaQueryFromContext(ctx, ds, collector)
 	if err != nil {

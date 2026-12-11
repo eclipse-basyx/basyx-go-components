@@ -134,6 +134,7 @@ func TestDPPLifecycleWithDockerCompose(t *testing.T) {
 	assertDPPSectionPathEquals(t, readBody, lifecycleCarbonFootprintSpec, "PcfCo2eq", json.Number("4180.75"))
 
 	createdVersionDate := latestDPPHistoryTimestamp(t, databasePort, dppID)
+	assertNoDPPHistoryAt(t, client, historyURL(baseURL, encodedDPPID, time.Time{}, "compressed"))
 	createdVersionBody := doJSON(t, client, http.MethodGet, historyURL(baseURL, encodedDPPID, createdVersionDate, "compressed"), nil, http.StatusOK)
 	assertDPPSectionPathEquals(t, createdVersionBody, lifecycleTechnicalDataSpec, "manufacturerName", "Acme GmbH")
 	assertDPPSectionPathEquals(t, createdVersionBody, lifecycleTechnicalDataSpec, "manual.url", "https://example.test/manual.pdf")
@@ -885,6 +886,22 @@ func dppElementJSONPath(sectionName string, elementNames ...string) string {
 
 func jsonPathMember(value string) string {
 	return "['" + strings.ReplaceAll(value, "'", "\\'") + "']"
+}
+
+func assertNoDPPHistoryAt(t *testing.T, client *http.Client, target string) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Do(request) //nolint:gosec
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusNotFound || response.Header.Get("ETag") != "" {
+		t.Fatalf("missing DPP history: status %d, ETag %q", response.StatusCode, response.Header.Get("ETag"))
+	}
 }
 
 func historyURL(baseURL string, encodedDPPID string, date time.Time, representation string) string {

@@ -275,7 +275,7 @@ func TestSubmodelDescriptorListCursorExistenceUsesSQLLiteral(t *testing.T) {
 	require.NoError(t, err)
 	query, _, err := dataset.Prepared(true).ToSQL()
 	require.NoError(t, err)
-	require.Contains(t, query, `FROM "submodel_descriptor" AS "submodel_descriptor_cursor"`)
+	require.Contains(t, query, `EXISTS (SELECT 1 FROM "submodel_descriptor"`)
 	require.NotContains(t, query, `SELECT 1 FROM "authorized_submodel_descriptors"`)
 }
 

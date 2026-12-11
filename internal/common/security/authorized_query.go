@@ -87,6 +87,7 @@ const (
 // request's policy snapshot.
 type CompiledGrantAlternative struct {
 	ruleID    string
+	rights    []grammar.RightsEnum
 	formula   grammar.LogicalExpression
 	filters   FragmentFilters
 	coverages []semanticObjectCoverage
@@ -434,6 +435,10 @@ func semanticSubmodelRouteCoverage(
 }
 
 func parseSemanticSubmodelRoute(route string, basePath string) (semanticRouteScope, bool) {
+	return parseMountedSemanticSubmodelRoute(joinBasePath(basePath, route), basePath)
+}
+
+func parseMountedSemanticSubmodelRoute(route string, basePath string) (semanticRouteScope, bool) {
 	normalized, mounted := semanticRouteWithinBasePath(route, basePath)
 	if !mounted {
 		return semanticRouteScope{}, false
@@ -458,7 +463,7 @@ func parseSemanticSubmodelRoute(route string, basePath string) (semanticRouteSco
 }
 
 func semanticRouteWithinBasePath(route string, basePath string) (string, bool) {
-	mountedRoute := normalizeRoutePath(joinBasePath(basePath, route))
+	mountedRoute := normalizeRoutePath(route)
 	base := normalizeRoutePath(common.NormalizeBasePath(basePath))
 	if base == "/" {
 		return mountedRoute, true
@@ -1172,6 +1177,7 @@ func cloneGrantAlternatives(alternatives []CompiledGrantAlternative) []CompiledG
 		}
 		cloned = append(cloned, CompiledGrantAlternative{
 			ruleID:    strings.TrimSpace(alternative.ruleID),
+			rights:    append([]grammar.RightsEnum(nil), alternative.rights...),
 			formula:   *queryFilter.Formula,
 			filters:   queryFilter.Filters,
 			coverages: cloneSemanticObjectCoverages(alternative.coverages),
