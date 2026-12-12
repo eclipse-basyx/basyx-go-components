@@ -41,19 +41,11 @@ import (
 
 func TestPublishDeadlineWithBlockedConnectionClose(t *testing.T) {
 	p, peer := publisherWithBlockedPeer(t)
-	routing, err := Routing("test")
-	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	started := time.Now()
-	err = p.Publish(ctx, routing, []byte(`{}`))
-	elapsed := time.Since(started)
-	require.ErrorContains(t, err, "AMQP-PUBLISH-DELIVERY")
-	require.Less(t, elapsed, time.Second, "closing a blocked connection must not extend the publish deadline")
-	require.False(t, p.Connected())
-	retry, cancelRetry := context.WithTimeout(t.Context(), time.Second)
-	defer cancelRetry()
-	require.ErrorContains(t, p.Publish(retry, routing, []byte(`{}`)), "AMQP-PUBLISH-CONNECT")
+	conn := p.conn
+	for range 2 {
+		requireTimedOutPublish(t, p)
+		require.True(t, conn.active(), "a delivery timeout must keep the shared connection")
+	}
 	stop, cancelStop := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancelStop()
 	require.ErrorContains(t, p.Stop(stop), "AMQP-PUBLISHER-STOP")
@@ -62,6 +54,47 @@ func TestPublishDeadlineWithBlockedConnectionClose(t *testing.T) {
 	defer cancelFinished()
 	require.NoError(t, p.Stop(finished))
 	require.NoError(t, p.Stop(finished))
+}
+
+func TestPublishReconnectsWithBackoffAfterPeerCloses(t *testing.T) {
+	p, peer := publisherWithBlockedPeer(t)
+	conn := p.conn
+	requireTimedOutPublish(t, p)
+	require.NoError(t, peer.Close())
+	select {
+	case <-conn.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection did not notice the closed peer")
+	}
+	routing, err := Routing("test")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	require.ErrorContains(t, p.Publish(ctx, routing, []byte(`{}`)), "AMQP-PUBLISH-CONNECT")
+	require.ErrorContains(t, p.Publish(ctx, routing, []byte(`{}`)), "AMQP-PUBLISH-BACKOFF")
+}
+
+func TestSuccessfulSenderResetsBackoff(t *testing.T) {
+	p, _ := publisherWithBlockedPeer(t)
+	p.connectFailures = 3
+	p.nextConnect.Store(time.Now().Add(time.Minute).UnixNano())
+	_, sender, err := p.sender(t.Context(), "test")
+	require.NoError(t, err)
+	require.NotNil(t, sender)
+	require.Zero(t, p.RetryAfter())
+	require.Zero(t, p.connectFailures)
+}
+
+func requireTimedOutPublish(t *testing.T, p *Publisher) {
+	t.Helper()
+	routing, err := Routing("test")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	err = p.Publish(ctx, routing, []byte(`{}`))
+	require.ErrorContains(t, err, "AMQP-PUBLISH-TIMEOUT")
+	require.Less(t, time.Since(started), time.Second, "a blocked peer must not extend the publish deadline")
 }
 
 func publisherWithBlockedPeer(t *testing.T) (*Publisher, net.Conn) {

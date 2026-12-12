@@ -1,0 +1,13 @@
+kind: fixed
+body: >-
+  The AMQP publisher now backs off between failed connection attempts, starting
+  at one second and growing to at most one minute, and the outbox workers of the
+  sink wait meanwhile instead of spending delivery attempts. A delivery that is
+  not confirmed in time no longer closes the connection shared by the other
+  workers. Previously every failed delivery closed it, and the broker was dialed
+  again on every attempt while it was unavailable.
+time: 2026-12-12T12:00:00+01:00
+custom:
+    Impact: Low
+    PullRequest: 993
+    SecurityImpact: None.
