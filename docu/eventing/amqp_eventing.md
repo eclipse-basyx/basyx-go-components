@@ -104,7 +104,13 @@ require suitable durable queues and broker replication for your durability needs
 Connection establishment is bounded to five seconds and delivery attempts to ten
 seconds, or an earlier caller deadline. Invalid local settings fail startup;
 broker outages do not prevent startup or model writes. Failed connections are
-recreated on retry. Each sink uses independent existing outbox workers.
+recreated with exponential backoff and jitter, starting at one second and capped
+at one minute; the sink's outbox workers wait meanwhile instead of spending
+delivery attempts. A delivery that is not confirmed in time keeps the shared
+connection open. Closed or silent connections are detected by the AMQP client's
+one-minute idle timeout and five-second write timeout, then recreated. A timed-out
+delivery may still have reached the broker, so its retry can produce a duplicate.
+Each sink uses independent existing outbox workers.
 
 Pending events stay in PostgreSQL without expiry and retry indefinitely. Allow
 capacity for the expected outage; a failed event delays later events for the same

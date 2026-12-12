@@ -28,6 +28,9 @@ package amqp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,4 +74,76 @@ func TestPublisherStartsOfflineAndStops(t *testing.T) {
 	require.NoError(t, p.Stop(stop))
 	require.NoError(t, p.Stop(stop))
 	require.Error(t, p.Publish(t.Context(), routing, []byte(`{}`)))
+}
+
+func TestPublisherBacksOffBetweenFailedConnections(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	var accepted atomic.Int64
+	go func() {
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			accepted.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	p, err := NewPublisher(t.Context(), Config{Broker: "amqp://" + listener.Addr().String(), Address: "test", SinkID: "amqp"})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		stop, cancelStop := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
+		defer cancelStop()
+		require.NoError(t, p.Stop(stop))
+	})
+	clock := time.Now()
+	p.now = func() time.Time { return clock }
+	routing, err := Routing("test")
+	require.NoError(t, err)
+	publish := func() error { return p.Publish(t.Context(), routing, []byte(`{}`)) }
+
+	require.ErrorContains(t, publish(), "AMQP-PUBLISH-CONNECT")
+	require.EqualValues(t, 1, accepted.Load())
+	first := p.RetryAfter()
+	require.GreaterOrEqual(t, first, time.Second)
+	require.LessOrEqual(t, first, 1500*time.Millisecond)
+
+	require.ErrorContains(t, publish(), "AMQP-PUBLISH-BACKOFF")
+	require.EqualValues(t, 1, accepted.Load(), "a deferred attempt must not dial")
+
+	clock = clock.Add(first)
+	require.Zero(t, p.RetryAfter())
+	require.ErrorContains(t, publish(), "AMQP-PUBLISH-CONNECT")
+	require.EqualValues(t, 2, accepted.Load())
+	second := p.RetryAfter()
+	require.GreaterOrEqual(t, second, 2*time.Second)
+	require.LessOrEqual(t, second, 3*time.Second)
+}
+
+func TestClassifyDeliveryError(t *testing.T) {
+	cases := []struct {
+		name                     string
+		err                      error
+		active                   bool
+		dropConnection, dropLink bool
+	}{
+		{"connection closed", &wire.ConnError{}, true, true, false},
+		{"session closed", &wire.SessionError{}, true, true, false},
+		{"link detached", &wire.LinkError{}, true, false, true},
+		{"wrapped link detached", fmt.Errorf("send: %w", &wire.LinkError{}), true, false, true},
+		{"deadline", context.DeadlineExceeded, true, false, false},
+		{"cancelled", context.Canceled, true, false, false},
+		{"no credit", &wire.Error{Condition: wire.ErrCondTransferLimitExceeded}, true, false, false},
+		{"deadline on closed connection", context.DeadlineExceeded, false, true, false},
+		{"link detached on closed connection", &wire.LinkError{}, false, true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dropConnection, dropLink := classifyDeliveryError(c.err, c.active)
+			require.Equal(t, c.dropConnection, dropConnection)
+			require.Equal(t, c.dropLink, dropLink)
+		})
+	}
 }
