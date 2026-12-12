@@ -670,6 +670,36 @@ This means a query can narrow a result but can never use QL to widen access
 granted by the policy. If ABAC is disabled, the query condition and request
 fragment filters are applied on their own.
 
+#### Submodel Element paths in logical `$match`
+
+When the terms of a logical `$match` read more than one Submodel Element
+idShort path, the shared scope follows the list wildcards of those paths.
+Nested `$match` terms count as terms of the enclosing `$match`.
+
+1. Terms on the same idShort path read the same Submodel Element. A `$match`
+   with at most one idShort path is translated as one shared row, as before.
+2. A path prefix that ends in a list wildcard `[]` and is shared by at least
+   two different paths is a list item scope. The terms of those paths must
+   hold for the same item of that list. For example,
+   `$sme.Batches[].id#value` and `$sme.Batches[].status#value` must both hold
+   inside one item `Batches[i]`. Scopes nest: with `A[].B[].x`, `A[].B[].y`
+   and `A[].z`, `x` and `y` must hold in one item of `A[].B[]`, and that item
+   and `z` must belong to one item of `A[]`. A path equal to the scope path
+   reads the list item itself.
+3. Paths without a shared list wildcard, such as `A` and `B`, `X[].a` and
+   `Y[].b`, or a concrete index and a wildcard such as `Batches[0].id` and
+   `Batches[].status`, only share the evaluated resource: each is evaluated
+   on its own. Terms without an idShort path, such as `$sm` fields, are
+   evaluated the same way.
+
+The SQL translation selects the list item in an `EXISTS` subquery and
+evaluates each path in its own `EXISTS` over the descendants of that item.
+`$not` of such a `$match` is its exact negation, including unknown terms of
+ABAC conditions. These scopes apply where Submodel Element fields are
+translated into correlated subqueries: query conditions and ABAC formulas.
+Fragment filter conditions and row-local reads keep evaluating all terms on
+the current row.
+
 ### Explicit row-local fragment matching
 
 Fragment filters use parent-level existential evaluation by default. A condition

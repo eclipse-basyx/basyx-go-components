@@ -1468,7 +1468,54 @@ func buildInlineExistsExpression(resolved []ResolvedFieldPath, predicate exp.Exp
 	if err != nil {
 		return nil, err
 	}
+	ds, err := buildExistsJoinDataset(plan)
+	if err != nil {
+		return nil, err
+	}
 
+	groupKey, err := cfg.GroupKeyForBase(plan.BaseAlias)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.RootJoinKey == nil {
+		return nil, fmt.Errorf("missing root join key for EXISTS")
+	}
+	rootKey := cfg.RootJoinKey()
+	rootAlias := ""
+	if cfg.RootJoinKeyAlias != nil {
+		rootAlias = strings.TrimSpace(cfg.RootJoinKeyAlias())
+	}
+	aliasCollision := false
+	if rootAlias != "" {
+		for _, a := range plan.ExpandedAliases {
+			if a == rootAlias {
+				aliasCollision = true
+				break
+			}
+		}
+	}
+
+	whereExpr := andBindingsForResolvedFieldPaths(resolved, predicate)
+	matchExists, err := renderInlineExistsExpression(
+		ds,
+		plan,
+		groupKey,
+		rootKey,
+		whereExpr,
+		correlationMode,
+		collector,
+		aliasCollision,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return matchExists, nil
+}
+
+// buildExistsJoinDataset selects 1 from the base table of plan and joins every
+// expanded alias after its dependencies.
+func buildExistsJoinDataset(plan existsJoinPlan) (*goqu.SelectDataset, error) {
 	d := goqu.Dialect("postgres")
 	ds := d.From(goqu.T(plan.BaseTable).As(plan.BaseAlias)).Select(goqu.L("1"))
 
@@ -1511,44 +1558,7 @@ func buildInlineExistsExpression(resolved []ResolvedFieldPath, predicate exp.Exp
 		}
 	}
 
-	groupKey, err := cfg.GroupKeyForBase(plan.BaseAlias)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.RootJoinKey == nil {
-		return nil, fmt.Errorf("missing root join key for EXISTS")
-	}
-	rootKey := cfg.RootJoinKey()
-	rootAlias := ""
-	if cfg.RootJoinKeyAlias != nil {
-		rootAlias = strings.TrimSpace(cfg.RootJoinKeyAlias())
-	}
-	aliasCollision := false
-	if rootAlias != "" {
-		for _, a := range plan.ExpandedAliases {
-			if a == rootAlias {
-				aliasCollision = true
-				break
-			}
-		}
-	}
-
-	whereExpr := andBindingsForResolvedFieldPaths(resolved, predicate)
-	matchExists, err := renderInlineExistsExpression(
-		ds,
-		plan,
-		groupKey,
-		rootKey,
-		whereExpr,
-		correlationMode,
-		collector,
-		aliasCollision,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	return matchExists, nil
+	return ds, nil
 }
 
 func visibilityWitnessForResolved(resolved []ResolvedFieldPath) exp.Expression {
@@ -2632,10 +2642,7 @@ func resolvedPredicateExists(
 	if err != nil {
 		return nil, err
 	}
-	return goqu.Case().
-		When(match, goqu.L("TRUE")).
-		When(unknown, goqu.L("NULL::boolean")).
-		Else(goqu.L("FALSE")), nil
+	return threeValuedExists(match, unknown), nil
 }
 
 func evaluateStandaloneBoolCast(
@@ -2715,11 +2722,7 @@ func (le *LogicalExpression) EvaluateToExpression(collector *ResolvedFieldPathCo
 	}
 
 	if len(le.Match) > 0 {
-		predicate, err := evaluateMatchExpressions(le.Match, collector)
-		if err != nil {
-			return nil, nil, err
-		}
-		return predicate.apply(collector)
+		return evaluateLogicalMatch(le.Match, collector)
 	}
 
 	if le.BoolCast != nil {

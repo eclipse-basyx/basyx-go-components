@@ -525,3 +525,139 @@ func referenceWithKeys(values ...string) map[string]any {
 		"keys": keys,
 	}
 }
+
+const siblingMatchSubmodelID = "urn:basyx:integration:query-match:siblings"
+
+// TestQueryMatchCorrelatesSiblingListElements covers logical $match terms
+// that read different elements of the same list item.
+func TestQueryMatchCorrelatesSiblingListElements(t *testing.T) {
+	endpoint := fmt.Sprintf("%s/submodels/%s", submodelRepositoryBaseURL, base64.RawURLEncoding.EncodeToString([]byte(siblingMatchSubmodelID)))
+	_, _, _ = requestJSON(http.MethodDelete, endpoint, nil)
+	statusCode, body, err := requestJSON(http.MethodPost, submodelRepositoryBaseURL+"/submodels", siblingMatchSubmodel())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, statusCode, "response=%s", string(body))
+	t.Cleanup(func() {
+		deleteStatus, deleteBody, deleteErr := requestJSON(http.MethodDelete, endpoint, nil)
+		assert.NoError(t, deleteErr)
+		assert.Equal(t, http.StatusNoContent, deleteStatus, "response=%s", string(deleteBody))
+	})
+
+	match := func(terms ...map[string]any) map[string]any {
+		return map[string]any{"$match": terms}
+	}
+	batch := func(id string, status string) map[string]any {
+		return match(equalsCondition("$sme.Batches[].id#value", id), equalsCondition("$sme.Batches[].status#value", status))
+	}
+	tests := []struct {
+		name      string
+		condition map[string]any
+		returned  bool
+	}{
+		{name: "SameItemSatisfiesAllTerms", condition: batch("B-17", "ready"), returned: true},
+		{name: "TermsOnlyHoldOnDifferentItems", condition: batch("B-18", "ready"), returned: false},
+		{name: "ConjunctionAcceptsDifferentItems", condition: map[string]any{"$and": []any{
+			equalsCondition("$sme.Batches[].id#value", "B-18"),
+			equalsCondition("$sme.Batches[].status#value", "ready"),
+		}}, returned: true},
+		{name: "NegatedMatchOfDifferentItems", condition: map[string]any{"$not": batch("B-18", "ready")}, returned: true},
+		{name: "NegatedMatchOfSameItem", condition: map[string]any{"$not": batch("B-17", "ready")}, returned: false},
+		{name: "NestedListTermsOnlyHoldInAnotherLot", condition: match(
+			equalsCondition("$sme.Lots[].lotNo#value", "L1"),
+			equalsCondition("$sme.Lots[].Parts[].serial#value", "S2"),
+			equalsCondition("$sme.Lots[].Parts[].state#value", "ok"),
+		), returned: false},
+		{name: "NestedListTermsHoldInOnePart", condition: match(
+			equalsCondition("$sme.Lots[].lotNo#value", "L2"),
+			equalsCondition("$sme.Lots[].Parts[].serial#value", "S2"),
+			equalsCondition("$sme.Lots[].Parts[].state#value", "ok"),
+		), returned: true},
+		{name: "NestedListPartOfAnotherLot", condition: match(
+			equalsCondition("$sme.Lots[].lotNo#value", "L1"),
+			equalsCondition("$sme.Lots[].Parts[].serial#value", "S3"),
+		), returned: false},
+		{name: "NoSharedWildcardOnlySharesTheSubmodel", condition: match(
+			equalsCondition("$sme.Info#value", "plant-1"),
+			equalsCondition("$sme.Batches[].status#value", "ready"),
+		), returned: true},
+		{name: "ConcreteIndexDoesNotShareTheWildcardItem", condition: match(
+			equalsCondition("$sme.Batches[1].id#value", "B-18"),
+			equalsCondition("$sme.Batches[].status#value", "ready"),
+		), returned: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ids := querySubmodelIDs(t, map[string]any{"$and": []any{
+				equalsCondition("$sm#id", siblingMatchSubmodelID),
+				test.condition,
+			}})
+			if test.returned {
+				assert.Equal(t, []string{siblingMatchSubmodelID}, ids)
+				return
+			}
+			assert.Empty(t, ids)
+		})
+	}
+}
+
+func querySubmodelIDs(t *testing.T, condition map[string]any) []string {
+	t.Helper()
+
+	statusCode, body, err := requestJSON(http.MethodPost, submodelRepositoryBaseURL+"/query/submodels", map[string]any{"$condition": condition})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, statusCode, "response=%s", string(body))
+	var response struct {
+		Result []map[string]any `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal(body, &response), "response=%s", string(body))
+	ids := make([]string, 0, len(response.Result))
+	for _, submodel := range response.Result {
+		id, ok := submodel["id"].(string)
+		require.True(t, ok, "submodel id is not a string: %#v", submodel["id"])
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// siblingMatchSubmodel is the Submodel of eclipse-basyx/basyx-go-components#964
+// with a nested list and an element outside the lists.
+func siblingMatchSubmodel() map[string]any {
+	return map[string]any{
+		"id":        siblingMatchSubmodelID,
+		"idShort":   "MatchRepro",
+		"modelType": "Submodel",
+		"submodelElements": []any{
+			property("Info", "plant-1", nil),
+			siblingMatchList("Batches",
+				siblingMatchItem(property("id", "B-17", nil), property("status", "ready", nil)),
+				siblingMatchItem(property("id", "B-18", nil), property("status", "inProduction", nil)),
+			),
+			siblingMatchList("Lots",
+				siblingMatchItem(property("lotNo", "L1", nil), siblingMatchList("Parts",
+					siblingMatchItem(property("serial", "S1", nil), property("state", "ok", nil)),
+					siblingMatchItem(property("serial", "S2", nil), property("state", "bad", nil)),
+				)),
+				siblingMatchItem(property("lotNo", "L2", nil), siblingMatchList("Parts",
+					siblingMatchItem(property("serial", "S2", nil), property("state", "ok", nil)),
+					siblingMatchItem(property("serial", "S3", nil), property("state", "ok", nil)),
+				)),
+			),
+		},
+	}
+}
+
+func siblingMatchList(idShort string, items ...any) map[string]any {
+	return map[string]any{
+		"idShort":              idShort,
+		"modelType":            "SubmodelElementList",
+		"orderRelevant":        true,
+		"typeValueListElement": "SubmodelElementCollection",
+		"value":                items,
+	}
+}
+
+func siblingMatchItem(elements ...any) map[string]any {
+	return map[string]any{
+		"modelType": "SubmodelElementCollection",
+		"value":     elements,
+	}
+}
