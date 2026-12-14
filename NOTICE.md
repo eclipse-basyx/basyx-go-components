@@ -155,7 +155,7 @@ the services ship a NOTICE file:
   https://github.com/aws/smithy-go
 * Prometheus client_golang, client_model, common and procfs (procfs only on
   Linux) (Apache-2.0), used by the OpenTelemetry autoexport: "Copyright
-  2012-2015 The Prometheus Authors" (procfs: 2014-2015). "This product
+  2012-2015 The Prometheus Authors" (common: 2015, procfs: 2014-2015). "This product
   includes software developed at SoundCloud Ltd. (http://soundcloud.com/)."
   client_golang also includes perks (Copyright
   2013-2015 Blake Mizerany, Björn Rabenstein) and Go support for Protocol
