@@ -54,3 +54,7 @@ logs/
 internal/aasenvironment/integration_tests/testdata_results/
 
 .cache/
+
+# Locally built example binaries
+examples/BaSyxDelegatedOperationsExample/delegated-operation-service/delegated-operation-service
+examples/BaSyxOryHydraExample/consent-bridge/consent-bridge

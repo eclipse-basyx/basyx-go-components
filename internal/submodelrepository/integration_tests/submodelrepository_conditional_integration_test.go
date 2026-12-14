@@ -378,11 +378,11 @@ func TestWildcardsOfAttachmentUploadsReferToTheAttachment(t *testing.T) {
 	added := testenv.DoHTTP(t, http.MethodPost, submodel.endpoint+"/submodel-elements", file, nil)
 	require.Equal(t, http.StatusCreated, added.Status, string(added.Body))
 
-	image, err := os.ReadFile("testFiles/marcus.gif")
+	image, err := os.ReadFile("testFiles/thumbnail.gif")
 	require.NoError(t, err)
 	attachmentURL := submodel.endpoint + "/submodel-elements/Document/attachment"
 	upload := func(headers map[string]string) int {
-		return testenv.DoMultipartUpload(t, attachmentURL, "marcus.gif", image, headers).Status
+		return testenv.DoMultipartUpload(t, attachmentURL, "thumbnail.gif", image, headers).Status
 	}
 	require.Equal(t, http.StatusPreconditionFailed, upload(map[string]string{"If-Match": "*"}), "If-Match: * requires the attachment, not only its Submodel")
 	require.Equal(t, http.StatusNoContent, upload(map[string]string{"If-None-Match": "*"}))
