@@ -1,0 +1,8 @@
+The files under this license are not licensed under the MIT License of
+Eclipse BaSyx.
+
+They belong to the owners named in REUSE.toml and are included as test data
+with their permission.
+
+No other rights are granted. Ask the owner before you use, copy, change or
+distribute them outside of this project.

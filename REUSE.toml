@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 the Eclipse BaSyx Authors
+#
+# SPDX-License-Identifier: MIT
+
+version = 1
+
+# Files that do not carry a license header: Markdown, YAML and .conf files
+# (AGENTS.md asks not to add one), JSON, test data, binaries and images. A
+# header in the file itself takes precedence over this entry. Source code
+# (Go, SQL, shell, Python, Dockerfiles) is not covered here and needs the
+# license header of the repository.
+[[annotations]]
+path = [
+  "**/*.md",
+  "**/*.yml",
+  "**/*.yaml",
+  "**/*.conf",
+  "**/*.json",
+  "**/*.golden",
+  "**/*.txt",
+  "**/*.xml",
+  "**/*.aasx",
+  "**/*.gif",
+  "**/*.svg",
+  "**/*.pem",
+  "**/*.alloy",
+  "**/*.env.example",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2025 the Eclipse BaSyx Authors"
+SPDX-License-Identifier = "MIT"
+
+# Tool configuration and module metadata. go mod tidy does not keep a comment
+# in go.mod, and go.sum can not carry one.
+[[annotations]]
+path = [
+  "**/.gitignore",
+  ".dockerignore",
+  ".editorconfig",
+  ".gitattributes",
+  "**/go.mod",
+  "go.sum",
+  "examples/CatenaXample/bruno_collection/.generated-by-postman-to-bruno",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2025 the Eclipse BaSyx Authors"
+SPDX-License-Identifier = "MIT"
+
+# Third-party content. See NOTICE.md.
+
+# The OpenAPI specifications of the IDTA "Specification of the Asset
+# Administration Shell" Part 1 and Part 2, adapted by BaSyx.
+[[annotations]]
+path = [
+  "cmd/aasenvironmentservice/openapi.yaml",
+  "cmd/aasregistryservice/openapi.yaml",
+  "cmd/aasrepositoryservice/openapi.yaml",
+  "cmd/aasxfileserverservice/openapi.yaml",
+  "cmd/conceptdescriptionrepositoryservice/openapi.yaml",
+  "cmd/digitaltwinregistryservice/openapi.yaml",
+  "cmd/discoveryservice/openapi.yaml",
+  "cmd/submodelregistryservice/openapi.yaml",
+  "cmd/submodelrepositoryservice/openapi.yaml",
+  "internal/common/swagger_part1_schemas/**",
+  "internal/common/swagger_part2_schemas/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "Industrial Digital Twin Association e.V. (IDTA)",
+  "2025 the Eclipse BaSyx Authors",
+]
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# IDTA Submodel Templates, used as test data.
+[[annotations]]
+path = "internal/submodelrepository/integration_tests/bodies/post/smt/*.json"
+precedence = "override"
+SPDX-FileCopyrightText = "Industrial Digital Twin Association e.V. (IDTA)"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# A product AAS of HARTING, used as test data with permission.
+[[annotations]]
+path = "internal/aasenvironment/integration_tests/testdata/HARTING_AAS_09140009950.aasx"
+precedence = "override"
+SPDX-FileCopyrightText = "HARTING Technology Group"
+SPDX-License-Identifier = "LicenseRef-UsedWithPermission"
