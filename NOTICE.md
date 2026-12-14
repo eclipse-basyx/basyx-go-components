@@ -145,8 +145,10 @@ golang.org/x/net and golang.org/x/sync (BSD-3-Clause):
 * https://cs.opensource.google/go/x/net
 * https://cs.opensource.google/go/x/sync
 
-The indirect dependencies are listed in [go.mod](go.mod). These indirect
-dependencies built into the services ship a NOTICE file:
+The indirect dependencies are listed in [go.mod](go.mod). The service images
+contain the license and notice files of Go and of every module built into
+them under `/licenses/third-party`. These indirect dependencies built into
+the services ship a NOTICE file:
 
 * smithy-go (Apache-2.0), used by the AWS SDK:
   "Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved."

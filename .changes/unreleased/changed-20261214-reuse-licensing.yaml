@@ -1,5 +1,5 @@
 kind: changed
-body: "The repository follows the REUSE specification and has NOTICE.md, SECURITY.md, CONTRIBUTING.md and CODE_OF_CONDUCT.md. The license of every file is given in REUSE.toml or its header, and the IDTA specifications and Submodel Templates keep CC-BY-4.0. The service images contain LICENSE and NOTICE.md under /licenses. The OpenAPI document of the DPP API now declares MIT instead of Apache-2.0."
+body: "The repository follows the REUSE specification and has NOTICE.md, SECURITY.md, CONTRIBUTING.md and CODE_OF_CONDUCT.md. The license of every file is given in REUSE.toml or its header, and the IDTA specifications and Submodel Templates keep CC-BY-4.0. The service images contain LICENSE and NOTICE.md under /licenses, and the license and notice files of Go and the modules built into them under /licenses/third-party. The OpenAPI document of the DPP API now declares MIT instead of Apache-2.0."
 time: 2026-12-14T14:00:00+01:00
 custom:
   Impact: Low

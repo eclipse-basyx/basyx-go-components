@@ -58,12 +58,17 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOARM=${TARGETVARIANT#v} go build -trimpath \
     -o healthprobe ./internal/healthprobe
 
+COPY scripts/collect-licenses.sh ./scripts/collect-licenses.sh
+RUN --mount=type=cache,target=/go/pkg/mod \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} sh scripts/collect-licenses.sh /app/third-party-licenses ./cmd/companylookupservice ./internal/healthprobe
+
 # Stage 2: Distroless runtime image
 FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 WORKDIR /app
 
 COPY LICENSE NOTICE.md /licenses/
+COPY --from=builder /app/third-party-licenses /licenses/third-party
 
 # Copy runtime artifacts
 COPY --from=builder /app/companylookupservice /app/companylookupservice
