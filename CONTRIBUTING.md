@@ -12,15 +12,17 @@ commits. The `eclipsefdn/eca` check on each pull request verifies this.
 
 ## Running the Checks Locally
 
-Run the linter and the tests before you open a pull request:
+Run the linter and the tests of the packages you changed before you open a
+pull request:
 
 ```bash
 bash scripts/lint.sh
-go test ./...
+go test ./internal/<package>
 go test -v ./internal/<component>/integration_tests
 ```
 
-The integration tests start their dependencies with Docker Compose. See
+The integration tests start their dependencies with Docker Compose, so run
+them one component at a time. See
 [docu/developer/linter.md](docu/developer/linter.md) for the linter version
 and the project rules it enforces, and
 [docu/developer/integration_tests.md](docu/developer/integration_tests.md) for

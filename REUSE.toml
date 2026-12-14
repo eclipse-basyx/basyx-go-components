@@ -78,6 +78,17 @@ precedence = "override"
 SPDX-FileCopyrightText = "Industrial Digital Twin Association e.V. (IDTA)"
 SPDX-License-Identifier = "CC-BY-4.0"
 
+# An AAS by the Eclipse BaSyx Authors with the "Infra-Bridge" IFC sample
+# of the buildingSMART Certification datasets.
+[[annotations]]
+path = "internal/aasenvironment/integration_tests/testdata/combined_example/IFCShell.aasx"
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "buildingSMART International Ltd.",
+  "2026 the Eclipse BaSyx Authors",
+]
+SPDX-License-Identifier = "CC-BY-4.0 AND MIT"
+
 # A product AAS of HARTING, used as test data with permission.
 [[annotations]]
 path = "internal/aasenvironment/integration_tests/testdata/HARTING_AAS_09140009950.aasx"

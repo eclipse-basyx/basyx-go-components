@@ -55,6 +55,8 @@ FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb3
 
 WORKDIR /app
 
+COPY LICENSE NOTICE.md /licenses/
+
 COPY --from=builder /app/aasenvironmentservice /app/aasenvironmentservice
 COPY --from=builder /app/cmd/aasenvironmentservice/config.yaml /config/config.yaml
 

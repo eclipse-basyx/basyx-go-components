@@ -57,6 +57,8 @@ FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb3
 
 WORKDIR /app
 
+COPY LICENSE NOTICE.md /licenses/
+
 COPY --from=builder /app/dppapiservice /app/dppapiservice
 COPY --from=builder /app/cmd/dppapiservice/config.yaml /config/config.yaml
 

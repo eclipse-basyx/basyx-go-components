@@ -8,6 +8,10 @@ This content is produced and maintained by the Eclipse BaSyx project.
 
 Eclipse BaSyx is a trademark of the Eclipse Foundation.
 
+The example and test AAS packages contain the logos of the
+Fraunhofer-Gesellschaft and the Industrial Digital Twin Association (IDTA).
+They are trademarks of their owners.
+
 ## Copyright
 
 All content is the property of the respective authors or their employers.
@@ -49,6 +53,12 @@ Copyright Industrial Digital Twin Association e.V. (IDTA), are used as test
 data.
 
 * https://github.com/admin-shell-io/submodel-templates
+
+`internal/aasenvironment/integration_tests/testdata/combined_example/IFCShell.aasx`
+contains the "Infra-Bridge" IFC sample of the buildingSMART Certification
+datasets (CC-BY-4.0), (C) buildingSMART International Ltd.
+
+* https://github.com/buildingSMART/Certification-datasets
 
 `internal/aasenvironment/integration_tests/testdata/HARTING_AAS_09140009950.aasx`
 is a product AAS of the HARTING Technology Group, used as test data with
