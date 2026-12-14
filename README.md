@@ -47,6 +47,7 @@ See the [changelog](CHANGELOG.md) for release changes and upgrade considerations
   - [Database Schema](#database-schema)
   - [Frequently Asked Questions](#frequently-asked-questions)
   - [Further Reading](#further-reading)
+  - [License](#license)
 
 ---
 
@@ -361,17 +362,9 @@ See [structure.md](docu/developer/structure.md) and related files for details on
 
 ## 9. Contribution Guidelines
 
-- Fork the repository and create a feature branch
-- Write clear commit messages and PR descriptions
-- Add/update GoDoc comments for all exported code
-- Run tests and linter before submitting
-- Cover new features with integration tests
-- Document public APIs in OpenAPI YAML files
-- Add a changelog fragment for every notable user-visible or security-related
-  change. Open a draft PR to obtain its number, install the CI version with
-  `go install github.com/miniscruff/changie@v1.26.0`, then run `changie new`.
-- Do not edit `CHANGELOG.md` directly. It is generated from the reviewed files
-  under `.changes/` during a release.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the Eclipse Contributor Agreement,
+the checks to run, changelog fragments and licensing. Everyone taking part
+follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## 10. Repository Automation
 
@@ -394,7 +387,7 @@ must have permission to push the generated release commit to the default branch.
 
 ## 11. Security & Supply Chain Verification
 
-- Security reporting policy: [Eclipse BaSyx SECURITY.md](https://github.com/eclipse-basyx/.github/blob/main/SECURITY.md)
+- Security reporting policy: [SECURITY.md](SECURITY.md)
 - Supply-chain trust model, signing, attestations, and SBOM verification: [docu/security/SUPPLY_CHAIN_SECURITY.md](docu/security/SUPPLY_CHAIN_SECURITY.md)
 - Security guides for administrators and API users: [docu/security/README.md](docu/security/README.md)
 - Runtime security architecture (OIDC + ABAC): [docu/developer/security_architecture.md](docu/developer/security_architecture.md)
@@ -451,3 +444,9 @@ See [docu/developer/database/](docu/developer/database/) and [sql_examples](sql_
 ---
 
 For any questions, open an issue or contact the maintainers.
+
+## License
+
+BaSyx Go Components is licensed under the [MIT License](LICENSE). Third-party
+content and dependencies are listed in [NOTICE.md](NOTICE.md), and
+[REUSE.toml](REUSE.toml) gives the license of each file.
