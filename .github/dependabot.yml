@@ -11,6 +11,16 @@ updates:
       - "dependencies"
       - "go"
       - "no-changelog"
+    groups:
+      aws-sdk:
+        patterns:
+          - "github.com/aws/*"
+      opentelemetry:
+        patterns:
+          - "go.opentelemetry.io/*"
+      golang-x:
+        patterns:
+          - "golang.org/x/*"
   - package-ecosystem: "docker"
     directories:
       - "/cmd/*"
