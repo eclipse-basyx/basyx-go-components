@@ -119,10 +119,6 @@ json-iterator (MIT):
 
 * https://github.com/json-iterator/go
 
-jsonschema (Apache-2.0), which validates JSON against schemas:
-
-* https://github.com/santhosh-tekuri/jsonschema
-
 Model Context Protocol Go SDK (Apache-2.0 AND MIT), for the MCP endpoint.
 The project is moving from MIT to Apache-2.0; contributions whose authors
 have not agreed to relicense stay MIT:
@@ -133,13 +129,14 @@ Viper (MIT), which reads the configuration:
 
 * https://github.com/spf13/viper
 
-OpenTelemetry Go and its autoexport exporter (Apache-2.0):
+OpenTelemetry Go and its autoexport exporter (Apache-2.0 AND BSD-3-Clause;
+parts are taken from the Go standard library):
 
 * https://github.com/open-telemetry/opentelemetry-go
 * https://github.com/open-telemetry/opentelemetry-go-contrib
 
-go.yaml.in/yaml/v3 and gopkg.in/yaml.v3 (MIT AND Apache-2.0). Their NOTICE
-file says: "Copyright 2011-2016 Canonical Ltd."
+go.yaml.in/yaml/v3 (MIT AND Apache-2.0). Its NOTICE file says: "Copyright
+2011-2016 Canonical Ltd."
 
 * https://github.com/yaml/go-yaml
 
@@ -173,6 +170,9 @@ These are not part of the service binaries.
 * testify (MIT): https://github.com/stretchr/testify
 * go-sqlmock (BSD-3-Clause): https://github.com/DATA-DOG/go-sqlmock
 * go-ruleguard DSL (BSD-3-Clause): https://github.com/quasilyte/go-ruleguard
+* jsonschema (Apache-2.0): https://github.com/santhosh-tekuri/jsonschema
+* gopkg.in/yaml.v3 (MIT AND Apache-2.0, "Copyright 2011-2016 Canonical
+  Ltd."): https://github.com/go-yaml/yaml
 
 ## Cryptography
 
