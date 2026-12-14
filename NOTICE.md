@@ -153,7 +153,8 @@ the services ship a NOTICE file:
 * smithy-go (Apache-2.0), used by the AWS SDK:
   "Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved."
   https://github.com/aws/smithy-go
-* Prometheus client_golang, client_model and common (Apache-2.0), used by the
+* Prometheus client_golang, client_model, common and procfs (procfs only on
+  Linux) (Apache-2.0), used by the
   OpenTelemetry autoexport: "Copyright 2012-2015 The Prometheus
   Authors. This product includes software developed at SoundCloud Ltd.
   (http://soundcloud.com/)." client_golang also includes perks (Copyright
@@ -161,7 +162,8 @@ the services ship a NOTICE file:
   Buffers (Copyright 2010 The Go Authors).
   https://github.com/prometheus/client_golang,
   https://github.com/prometheus/client_model,
-  https://github.com/prometheus/common
+  https://github.com/prometheus/common,
+  https://github.com/prometheus/procfs
 * gRPC-Go (Apache-2.0), used by the OpenTelemetry OTLP exporters:
   "Copyright 2014 gRPC authors." https://github.com/grpc/grpc-go
 

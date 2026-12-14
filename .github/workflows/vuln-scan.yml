@@ -9,6 +9,7 @@ on:
       - 'internal/**'
       - 'database/**'
       - 'go.mod'
+      - 'scripts/collect-licenses.sh'
       - 'go.sum'
       - '.github/workflows/vuln-scan.yml'
       - '.github/workflows/docker-release.yml'
