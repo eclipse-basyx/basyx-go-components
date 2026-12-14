@@ -33,7 +33,10 @@ shift
 mkdir -p "$out/go"
 cp "$(go env GOROOT)/LICENSE" "$out/go/LICENSE"
 
-go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' "$@" | sort -u |
+# go list runs outside the pipe, so that set -e stops on its errors.
+modules=$(go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' "$@")
+
+printf '%s\n' "$modules" | sort -u |
 	while read -r path dir; do
 		mkdir -p "$out/$path"
 		find "$dir" -maxdepth 1 -type f \( -iname 'LICENSE*' -o -iname 'LICENCE*' -o -iname 'NOTICE*' -o -iname 'COPYING*' \) \
