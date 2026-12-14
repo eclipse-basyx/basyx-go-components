@@ -486,7 +486,7 @@
     "token": { "user": "userx", "password": "pwd" },
     "method": "PUT",
     "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9Pbmx5RmlsZVN1Ym1vZGVsX1Rlc3Q/submodel-elements/SecurityDeniedProperty/attachment",
-    "data": "../integration_tests/testFiles/marcus.gif",
+    "data": "../integration_tests/testFiles/thumbnail.gif",
     "headers": { "X-Upload-FileName": "hidden-probe.gif" },
     "expectedStatus": 403
   },
@@ -496,7 +496,7 @@
     "token": { "user": "userx", "password": "pwd" },
     "method": "PUT",
     "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9Pbmx5RmlsZVN1Ym1vZGVsX1Rlc3Q/submodel-elements/DemoFile/attachment",
-    "data": "../integration_tests/testFiles/marcus.gif",
+    "data": "../integration_tests/testFiles/thumbnail.gif",
     "headers": { "X-Upload-FileName": "userx-create-attempt.gif" },
     "expectedStatus": 403
   },
@@ -506,7 +506,7 @@
     "token": { "user": "admin", "password": "pwd" },
     "method": "PUT",
     "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9Pbmx5RmlsZVN1Ym1vZGVsX1Rlc3Q/submodel-elements/DemoFile/attachment",
-    "data": "../integration_tests/testFiles/marcus.gif",
+    "data": "../integration_tests/testFiles/thumbnail.gif",
     "headers": { "X-Upload-FileName": "admin-create.gif" },
     "expectedStatus": 204
   },
@@ -523,7 +523,7 @@
     "token": { "user": "userx", "password": "pwd" },
     "method": "PUT",
     "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9Pbmx5RmlsZVN1Ym1vZGVsX1Rlc3Q/submodel-elements/DemoFile/attachment",
-    "data": "../integration_tests/testFiles/marcus.gif",
+    "data": "../integration_tests/testFiles/thumbnail.gif",
     "headers": { "X-Upload-FileName": "userx-update.gif" },
     "expectedStatus": 204
   }

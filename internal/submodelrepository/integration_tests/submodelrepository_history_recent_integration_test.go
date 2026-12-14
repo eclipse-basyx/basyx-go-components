@@ -145,7 +145,7 @@ func TestSubmodelRepositoryHistoryTracksSubmodelElementChangesAndRecentDeletes(t
 	require.Equal(t, "v3-from-value-only", getPropertyValueByIDShort(t, decodeMap(t, body), "Temperature"))
 
 	attachmentEndpoint := fmt.Sprintf("%s/submodels/%s/submodel-elements/Attachment/attachment", baseURL, encodedSubmodelID)
-	statusCode, uploadErr := uploadFileAttachment(attachmentEndpoint, "testFiles/marcus.gif", "marcus.gif")
+	statusCode, uploadErr := uploadFileAttachment(attachmentEndpoint, "testFiles/thumbnail.gif", "thumbnail.gif")
 	require.NoError(t, uploadErr)
 	require.Equal(t, http.StatusNoContent, statusCode)
 
