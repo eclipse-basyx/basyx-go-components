@@ -113,7 +113,9 @@ jsonschema (Apache-2.0), which validates JSON against schemas:
 
 * https://github.com/santhosh-tekuri/jsonschema
 
-Model Context Protocol Go SDK (Apache-2.0), for the MCP endpoint:
+Model Context Protocol Go SDK (Apache-2.0 AND MIT), for the MCP endpoint.
+The project is moving from MIT to Apache-2.0; contributions whose authors
+have not agreed to relicense stay MIT:
 
 * https://github.com/modelcontextprotocol/go-sdk
 
@@ -136,7 +138,23 @@ golang.org/x/net and golang.org/x/sync (BSD-3-Clause):
 * https://cs.opensource.google/go/x/net
 * https://cs.opensource.google/go/x/sync
 
-The indirect dependencies are listed in [go.mod](go.mod).
+The indirect dependencies are listed in [go.mod](go.mod). These indirect
+dependencies built into the services ship a NOTICE file:
+
+* smithy-go (Apache-2.0), used by the AWS SDK:
+  "Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved."
+  https://github.com/aws/smithy-go
+* Prometheus client_golang, client_model and common (Apache-2.0), used by the
+  OpenTelemetry autoexport: "Copyright 2012-2015 The Prometheus
+  Authors. This product includes software developed at SoundCloud Ltd.
+  (http://soundcloud.com/)." client_golang also includes perks (Copyright
+  2013-2015 Blake Mizerany, Björn Rabenstein) and Go support for Protocol
+  Buffers (Copyright 2010 The Go Authors).
+  https://github.com/prometheus/client_golang,
+  https://github.com/prometheus/client_model,
+  https://github.com/prometheus/common
+* gRPC-Go (Apache-2.0), used by the OpenTelemetry OTLP exporters:
+  "Copyright 2014 gRPC authors." https://github.com/grpc/grpc-go
 
 ### Go modules used only for tests and linting
 
