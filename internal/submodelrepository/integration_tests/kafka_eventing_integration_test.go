@@ -222,6 +222,101 @@ func publishKafkaFixture(t *testing.T, received *testenv.KafkaConsumer, cfg kafk
 	return p
 }
 
+type pendingKafkaPublisher struct {
+	outboxTestPublisher
+	started chan struct{}
+}
+
+func (p pendingKafkaPublisher) PublishAsync(ctx context.Context, _ json.RawMessage, _ []byte, done func(error)) {
+	context.AfterFunc(ctx, func() { done(ctx.Err()) })
+	select {
+	case p.started <- struct{}{}:
+	default:
+	}
+}
+
+func TestKafkaOutboxBatchLocksOnlyFittingKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		sizes []int
+		next  int
+	}{
+		{"eight independent keys", make([]int, 9), 8},
+		{"cumulative byte budget", []int{600 << 10, 600 << 10}, 1},
+		{"oversized first message", []int{1200 << 10, 0}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := mqttTestDB(t)
+			db.SetMaxOpenConns(1) // Hold just one worker transaction open.
+			cfg := kafkaConfig()
+			var records []events.FeedRecord
+			for i, size := range tc.sizes {
+				key := fmt.Sprintf("key-%d", i)
+				event, err := events.NewBuilder(events.DefaultConfig()).PCN(cfg.SinkID, nil, map[string]any{"description": strings.Repeat("x", size)})
+				require.NoError(t, err)
+				records = append(records, kafkaEnqueueEvent(t, db, cfg, key, event, true))
+			}
+			publisher := pendingKafkaPublisher{started: make(chan struct{}, 1)}
+			worker, err := eventoutbox.Start(t.Context(), eventoutbox.NewRepository(db), cfg.SinkID, publisher)
+			require.NoError(t, err)
+			defer worker.Stop()
+			select {
+			case <-publisher.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("worker did not publish")
+			}
+
+			other := eventoutbox.NewRepository(mqttTestDB(t))
+			var received events.FeedRecord
+			accept := outboxTestPublisher(func(_ context.Context, _ json.RawMessage, raw []byte) error {
+				return json.Unmarshal(raw, &received)
+			})
+			found, err := other.DeliverOne(t.Context(), cfg.SinkID, accept)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, records[tc.next].ID, received.ID)
+			worker.Stop()
+			require.EqualValues(t, tc.next, pendingCount(t, other, cfg.SinkID))
+			for range tc.next {
+				found, err = other.DeliverOne(t.Context(), cfg.SinkID, accept)
+				require.NoError(t, err)
+				require.True(t, found)
+			}
+		})
+	}
+}
+
+func TestKafkaOutboxRetriesOnlyRejectedRecords(t *testing.T) {
+	db := mqttTestDB(t)
+	cfg := kafkaConfig()
+	cfg.ProducerBatchMaxBytes = 16 << 10
+	received := testenv.SubscribeKafka(t)
+	repository := eventoutbox.NewRepository(db)
+	event, err := events.NewBuilder(events.DefaultConfig()).PCN(cfg.SinkID, nil, map[string]any{"description": strings.Repeat("x", 64<<10)})
+	require.NoError(t, err)
+	large := kafkaEnqueueEvent(t, db, cfg, "blocked", event, true)
+	next := kafkaEnqueue(t, db, cfg, "blocked", true)
+	independent := kafkaEnqueue(t, db, cfg, "independent", true)
+	worker, err := eventoutbox.Start(t.Context(), repository, cfg.SinkID, kafkaPublisher(t, cfg))
+	require.NoError(t, err)
+	t.Cleanup(worker.Stop)
+	received.AssertEvent(t, independent, "independent")
+	require.Eventually(t, func() bool {
+		pending, _, retries, err := repository.Stats(t.Context(), cfg.SinkID)
+		return err == nil && pending == 2 && retries == 1
+	}, 10*time.Second, 50*time.Millisecond)
+	worker.Stop()
+
+	cfg.ProducerBatchMaxBytes = 0
+	restarted, err := eventoutbox.Start(t.Context(), repository, cfg.SinkID, kafkaPublisher(t, cfg))
+	require.NoError(t, err)
+	t.Cleanup(restarted.Stop)
+	firstRecord := received.AssertEvent(t, large, "blocked")
+	nextRecord := received.AssertEvent(t, next, "blocked")
+	require.Greater(t, nextRecord.Offset, firstRecord.Offset)
+	require.Eventually(t, func() bool { return pendingCount(t, repository, cfg.SinkID) == 0 }, 5*time.Second, 50*time.Millisecond)
+}
+
 func TestKafkaOutboxRollbackRestartAndConcurrentOrdering(t *testing.T) {
 	db := mqttTestDB(t)
 	cfg := kafkaConfig()

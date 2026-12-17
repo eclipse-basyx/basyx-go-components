@@ -157,7 +157,9 @@ func (c Config) clientOptions() ([]kgo.Opt, error) {
 	opts := []kgo.Opt{kgo.SeedBrokers(c.Brokers...), kgo.ClientID(c.ClientID), kgo.RequiredAcks(kgo.AllISRAcks()),
 		kgo.RecordPartitioner(kgo.StickyKeyPartitioner(nil)), kgo.AllowIdempotentProduceCancellation(),
 		kgo.RecordDeliveryTimeout(10 * time.Second), kgo.ProduceRequestTimeout(5 * time.Second), kgo.RequestTimeoutOverhead(time.Second),
-		kgo.DialTimeout(5 * time.Second), kgo.MaxBufferedRecords(4)}
+		kgo.DialTimeout(5 * time.Second),
+		// Four workers can each submit eight records without waiting for a timer.
+		kgo.ProducerLinger(0), kgo.MaxBufferedRecords(32)}
 	if c.ProducerBatchMaxBytes != 0 {
 		opts = append(opts, kgo.ProducerBatchMaxBytes(c.ProducerBatchMaxBytes), kgo.BrokerMaxWriteBytes(max(100<<20, c.ProducerBatchMaxBytes)))
 	}

@@ -373,8 +373,11 @@ microsecond precision. Enqueue failures must roll back the model transaction.
 
 `internal/common/eventoutbox` stores immutable envelopes and routing metadata in
 `event_outbox` (patch `1_2_1.sql`). Four workers publish committed rows through the
-`Publisher` interface. Each attempt holds a delivery-row lock for up to ten
-seconds. `FOR UPDATE SKIP LOCKED` and the earlier-pending-row check prevent
+`Publisher` interface. MQTT and AMQP claim one row per transaction. Kafka
+workers can [batch independent keys](../eventing/kafka_eventing.md#consume-events)
+and track acknowledgements per record. The worker holds row locks during the
+publish attempt and gives the batch a shared ten-second deadline.
+`FOR UPDATE SKIP LOCKED` and the earlier-pending-row check prevent
 concurrent workers from overtaking events for the same sink and mutated entity.
 PostgreSQL releases ownership on connection loss. Acknowledgments delete rows;
 failures schedule retries. Shutdown cancels workers before closing the database.
