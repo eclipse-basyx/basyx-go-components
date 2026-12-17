@@ -144,7 +144,8 @@ operator correction. Align broker message-size limits with PCN payload sizes.
 
 Drain pending deliveries before changing broker, sink ID, or destination.
 Destinations are stored with queued events; restarting does not rewrite them.
-Reenabling the same sink resumes its queue.
+Reenabling the same sink resumes its queue. For a wrong address, see
+[Recover pending deliveries](#recover-pending-deliveries-after-correcting-an-address).
 
 Use existing OpenTelemetry metrics, filtered by sink ID:
 
@@ -152,3 +153,57 @@ Use existing OpenTelemetry metrics, filtered by sink ID:
 - `basyx.eventing.pending`: queued deliveries.
 - `basyx.eventing.pending.oldest.age`: oldest pending event age in seconds.
 - `basyx.eventing.delivery.failures`: failed attempts or worker database errors.
+
+## Recover pending deliveries after correcting an address
+
+Changing `BASYX_EVENTING_AMQP_ADDRESS` affects new events. To recover events
+queued with the wrong address, provision the correct destination, fix the
+configuration on all replicas and keep the original sink ID. Check that the
+new destination's consumers may receive the old events. A retry can deliver
+a duplicate if the original acknowledgement was lost.
+
+Build the command from the repository root.
+
+```sh
+go build -o amqpoutbox ./cmd/amqpoutbox
+```
+
+Set `BASYX_OUTBOX_DSN` in the operator's environment to the
+PostgreSQL connection string for the affected backend. Use a protected secret
+source and verify the database and schema before proceeding. The command uses
+database privileges directly. Grant only the permissions needed on
+`event_outbox` to a trusted operator.
+
+- All commands need `SELECT (sink_id, routing, seq, event_id, attempts)`.
+- Retry also needs `UPDATE (routing, attempts, next_attempt_at)`.
+- Discard also needs `DELETE`. This privilege allows deleting any row in the
+  table, so keep it separate from the retry role.
+
+For example, preview rows for the default sink ID `amqp` and the old RabbitMQ
+address, then schedule them for the corrected queue.
+
+```sh
+./amqpoutbox preview amqp /queues/missing
+./amqpoutbox retry amqp /queues/missing /queues/basyx.events
+```
+
+Each command lists up to 100 matching deliveries in sequence order, including
+events that have not yet been attempted. Check the event IDs and both addresses.
+For a batch of three, type `RETRY 3` at the prompt. Retry resets the attempt
+count and makes the events due immediately. The normal worker delivers them
+with their original IDs, payloads and per-entity order. The `Committed` message
+confirms the database change. Check the broker for delivery. If no rows match,
+the command exits successfully without prompting or writing.
+
+To permanently drop the selected deliveries, use the separate discard command.
+
+```sh
+./amqpoutbox discard amqp /queues/missing
+```
+
+Review the loss count and type the exact phrase shown, for example `DISCARD 3`.
+Press Enter without a phrase to cancel. No transaction stays open at the
+prompt. A delivery removed or rerouted during confirmation cancels the entire
+batch. New arrivals stay untouched. Preview again after a conflict or if more
+rows remain. A rare address can require a scan of the outbox. Both the preview
+and the write have a 30-second timeout.
