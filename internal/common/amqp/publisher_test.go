@@ -60,10 +60,19 @@ func TestOnlyAcceptedAcknowledgesDelivery(t *testing.T) {
 		require.Error(t, accepted(state))
 	}
 }
-func TestPublisherStartsOfflineAndStops(t *testing.T) {
-	p, err := NewPublisher(t.Context(), Config{Broker: "amqp://127.0.0.1:1", Address: "/queues/test", SinkID: "amqp"})
+func TestPublisherStopsDuringStartupHandshake(t *testing.T) {
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	require.NoError(t, listener.SetDeadline(time.Now().Add(2*time.Second)))
+	p, err := NewPublisher(t.Context(), Config{Broker: "amqp://" + listener.Addr().String(), Address: "/queues/test", SinkID: "amqp"})
+	require.NoError(t, err)
+	// Accept the socket but never answer the AMQP handshake.
+	peer, err := listener.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = peer.Close() })
 	require.False(t, p.Connected())
+	require.Zero(t, p.RetryAfter())
 	routing, err := Routing("/queues/test")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -76,7 +85,7 @@ func TestPublisherStartsOfflineAndStops(t *testing.T) {
 	require.Error(t, p.Publish(t.Context(), routing, []byte(`{}`)))
 }
 
-func TestPublisherBacksOffBetweenFailedConnections(t *testing.T) {
+func TestPublisherRetriesWhileIdle(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
@@ -98,26 +107,26 @@ func TestPublisherBacksOffBetweenFailedConnections(t *testing.T) {
 		defer cancelStop()
 		require.NoError(t, p.Stop(stop))
 	})
-	clock := time.Now()
-	p.now = func() time.Time { return clock }
+	require.Eventually(t, func() bool { return p.RetryAfter() > 0 }, time.Second, time.Millisecond)
+	require.EqualValues(t, 1, accepted.Load())
 	routing, err := Routing("test")
 	require.NoError(t, err)
-	publish := func() error { return p.Publish(t.Context(), routing, []byte(`{}`)) }
+	require.ErrorContains(t, p.Publish(t.Context(), routing, []byte(`{}`)), "AMQP-PUBLISH-BACKOFF")
+	require.EqualValues(t, 1, accepted.Load(), "a deferred attempt must not dial")
+	require.Eventually(t, func() bool { return accepted.Load() == 2 && p.RetryAfter() > time.Second }, 3*time.Second, time.Millisecond)
+}
 
-	require.ErrorContains(t, publish(), "AMQP-PUBLISH-CONNECT")
-	require.EqualValues(t, 1, accepted.Load())
+func TestPublisherBackoffDeadlines(t *testing.T) {
+	clock := time.Now()
+	p := &Publisher{now: func() time.Time { return clock }}
+	p.deferConnect()
 	first := p.RetryAfter()
 	require.GreaterOrEqual(t, first, time.Second)
 	require.LessOrEqual(t, first, 1500*time.Millisecond)
 	require.Equal(t, clock.Add(first), *p.nextConnect.Load(), "deadline must preserve the monotonic clock reading")
-
-	require.ErrorContains(t, publish(), "AMQP-PUBLISH-BACKOFF")
-	require.EqualValues(t, 1, accepted.Load(), "a deferred attempt must not dial")
-
 	clock = clock.Add(first)
 	require.Zero(t, p.RetryAfter())
-	require.ErrorContains(t, publish(), "AMQP-PUBLISH-CONNECT")
-	require.EqualValues(t, 2, accepted.Load())
+	p.deferConnect()
 	second := p.RetryAfter()
 	require.GreaterOrEqual(t, second, 2*time.Second)
 	require.LessOrEqual(t, second, 3*time.Second)

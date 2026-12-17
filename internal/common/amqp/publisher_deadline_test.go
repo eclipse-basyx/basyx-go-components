@@ -149,9 +149,10 @@ func TestUnansweredDetachRetiresConnection(t *testing.T) {
 	require.NoError(t, peer.SetReadDeadline(time.Now().Add(3*time.Second)))
 	requireTimedOutPublish(t, p)
 	readPeerFrame(t, peer, 0x16)
-	require.True(t, p.Connected())
+	conn := p.connected.Load()
+	require.NotNil(t, conn)
 	select {
-	case <-p.conn.closing:
+	case <-conn.closing:
 	case <-time.After(2 * time.Second):
 		t.Fatal("publisher kept a connection with an unanswered detach")
 	}
@@ -277,7 +278,7 @@ func writePeerFrame(t *testing.T, peer net.Conn, frame string) {
 	require.NoError(t, err)
 }
 
-func TestPublishReconnectsWithBackoffAfterPeerCloses(t *testing.T) {
+func TestPublisherBacksOffAfterPeerCloses(t *testing.T) {
 	p, peer := publisherWithBlockedPeer(t)
 	conn := p.conn
 	requireTimedOutPublish(t, p)
@@ -289,10 +290,35 @@ func TestPublishReconnectsWithBackoffAfterPeerCloses(t *testing.T) {
 	}
 	routing, err := Routing("test")
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	require.ErrorContains(t, p.Publish(ctx, routing, []byte(`{}`)), "AMQP-PUBLISH-CONNECT")
-	require.ErrorContains(t, p.Publish(ctx, routing, []byte(`{}`)), "AMQP-PUBLISH-BACKOFF")
+	require.Eventually(t, func() bool { return p.RetryAfter() > 0 }, time.Second, time.Millisecond)
+	require.ErrorContains(t, p.Publish(t.Context(), routing, []byte(`{}`)), "AMQP-PUBLISH-BACKOFF")
+}
+
+func TestIdleConnectionBackoffReset(t *testing.T) {
+	for _, tc := range []struct {
+		idle     time.Duration
+		minDelay time.Duration
+	}{
+		{time.Minute - time.Nanosecond, 2 * time.Second},
+		{time.Minute, time.Second},
+	} {
+		t.Run(tc.idle.String(), func(t *testing.T) {
+			p, peer := unstartedPublisherWithPeerLimit(t, 0xffffffff)
+			clock := time.Now()
+			p.now = func() time.Time { return clock }
+			p.connectFailures = 1
+			p.start()
+
+			// The loop releases the gate after recording the session start time.
+			p.gate <- struct{}{}
+			clock = clock.Add(tc.idle)
+			<-p.gate
+			require.NoError(t, peer.Close())
+			require.Eventually(t, func() bool { return p.RetryAfter() > 0 }, time.Second, time.Millisecond)
+			require.GreaterOrEqual(t, p.RetryAfter(), tc.minDelay)
+			require.LessOrEqual(t, p.RetryAfter(), tc.minDelay*3/2)
+		})
+	}
 }
 
 func TestSuccessfulSenderResetsBackoff(t *testing.T) {
@@ -326,6 +352,14 @@ func publisherWithBlockedPeer(t *testing.T) (*Publisher, net.Conn) {
 
 func publisherWithPeerLimit(t *testing.T, limit uint64) (*Publisher, net.Conn) {
 	t.Helper()
+	p, peer := unstartedPublisherWithPeerLimit(t, limit)
+	p.start()
+	require.Eventually(t, p.Connected, time.Second, time.Millisecond)
+	return p, peer
+}
+
+func unstartedPublisherWithPeerLimit(t *testing.T, limit uint64) (*Publisher, net.Conn) {
+	t.Helper()
 	client, peer := net.Pipe()
 	t.Cleanup(func() { _ = peer.Close(); _ = client.Close() })
 	handshake := make(chan error, 1)
@@ -340,8 +374,7 @@ func publisherWithPeerLimit(t *testing.T, limit uint64) (*Publisher, net.Conn) {
 	sender, err := session.NewSender(ctx, "test", &wire.SenderOptions{Name: "deadline"})
 	require.NoError(t, err)
 	require.NoError(t, <-handshake)
-	p, err := NewPublisher(t.Context(), Config{Broker: "amqp://127.0.0.1:1", Address: "test", SinkID: "amqp"})
-	require.NoError(t, err)
+	p := newPublisher(t.Context(), "amqp://127.0.0.1:1", nil)
 	p.conn, p.session = p.trackConnection(conn), session
 	p.senders = map[string]*publisherSender{"test": newPublisherSender(sender)}
 	t.Cleanup(func() {
