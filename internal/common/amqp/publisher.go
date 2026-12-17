@@ -53,7 +53,7 @@ type Publisher struct {
 	session         *wire.Session
 	senders         map[string]*publisherSender
 	connectFailures int
-	nextConnect     atomic.Int64
+	nextConnect     atomic.Pointer[time.Time]
 	now             func() time.Time
 }
 
@@ -97,18 +97,20 @@ func (p *Publisher) Connected() bool {
 // RetryAfter reports how long connection attempts are deferred; zero means Publish may connect.
 func (p *Publisher) RetryAfter() time.Duration {
 	next := p.nextConnect.Load()
-	if next == 0 {
+	if next == nil {
 		return 0
 	}
-	return max(0, time.Unix(0, next).Sub(p.now()))
+	return max(0, next.Sub(p.now()))
 }
 func (p *Publisher) deferConnect() {
 	p.connectFailures++
-	p.nextConnect.Store(p.now().Add(events.RetryDelay(p.connectFailures)).UnixNano())
+	// Keep the monotonic reading so wall clock corrections cannot extend backoff.
+	next := p.now().Add(events.RetryDelay(p.connectFailures))
+	p.nextConnect.Store(&next)
 }
 func (p *Publisher) resetConnectBackoff() {
 	p.connectFailures = 0
-	p.nextConnect.Store(0)
+	p.nextConnect.Store(nil)
 }
 
 // Publish returns success only after the broker accepts the unchanged structured CloudEvent.

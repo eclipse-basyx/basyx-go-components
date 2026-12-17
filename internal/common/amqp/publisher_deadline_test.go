@@ -298,7 +298,8 @@ func TestPublishReconnectsWithBackoffAfterPeerCloses(t *testing.T) {
 func TestSuccessfulSenderResetsBackoff(t *testing.T) {
 	p, _ := publisherWithBlockedPeer(t)
 	p.connectFailures = 3
-	p.nextConnect.Store(time.Now().Add(time.Minute).UnixNano())
+	next := time.Now().Add(time.Minute)
+	p.nextConnect.Store(&next)
 	_, sender, err := p.sender(t.Context(), "test")
 	require.NoError(t, err)
 	require.NotNil(t, sender)

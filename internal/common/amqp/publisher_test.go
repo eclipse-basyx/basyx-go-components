@@ -109,6 +109,7 @@ func TestPublisherBacksOffBetweenFailedConnections(t *testing.T) {
 	first := p.RetryAfter()
 	require.GreaterOrEqual(t, first, time.Second)
 	require.LessOrEqual(t, first, 1500*time.Millisecond)
+	require.Equal(t, clock.Add(first), *p.nextConnect.Load(), "deadline must preserve the monotonic clock reading")
 
 	require.ErrorContains(t, publish(), "AMQP-PUBLISH-BACKOFF")
 	require.EqualValues(t, 1, accepted.Load(), "a deferred attempt must not dial")
