@@ -53,6 +53,17 @@ restrict Kafka subscribers.
 Activation settings also accept `BASYX_EVENTING_ENABLED`, `BASYX_EVENTING_SINKS`,
 and `BASYX_EVENTING_OUTBOX_ENABLED`.
 
+## Rotate SASL credentials
+
+BaSyx checks the configured credential files at startup and reads them again
+on each SASL authentication attempt. Replace the files at the same paths.
+Existing connections continue until Kafka requests reauthentication or the
+client reconnects. Changing inline credentials still requires a restart.
+
+A missing or empty file prevents startup. If a file becomes unavailable or
+empty during rotation, the next authentication fails and pending events stay
+in the outbox. The same publisher retries with the corrected files.
+
 ## Consume events
 
 Each record uses the structured JSON format defined by the

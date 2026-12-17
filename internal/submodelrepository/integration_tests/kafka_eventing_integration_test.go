@@ -35,6 +35,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -118,7 +119,7 @@ func TestKafkaAuthenticationAndTLS(t *testing.T) {
 	assertKafkaAuthenticationFailure(t)
 }
 
-func assertKafkaAuthenticationFailure(t *testing.T) {
+func captureKafkaLogs(t *testing.T) *os.File {
 	t.Helper()
 	logFile, err := os.CreateTemp(t.TempDir(), "kafka-errors")
 	require.NoError(t, err)
@@ -126,6 +127,12 @@ func assertKafkaAuthenticationFailure(t *testing.T) {
 	previousLogger := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logFile, nil)))
 	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	return logFile
+}
+
+func assertKafkaAuthenticationFailure(t *testing.T) {
+	t.Helper()
+	logFile := captureKafkaLogs(t)
 	cfg := kafkaConfig()
 	cfg.Brokers = []string{testenv.KafkaAddress("BASYX_IT_KAFKA_AUTH_PORT")}
 	cfg.SASLMechanism = "PLAIN"
@@ -146,6 +153,39 @@ func assertKafkaAuthenticationFailure(t *testing.T) {
 	raw, err := os.ReadFile(logFile.Name())
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), "wrong")
+}
+
+func TestKafkaOutboxRetriesAfterPasswordFileRotation(t *testing.T) {
+	logFile := captureKafkaLogs(t)
+	cfg := kafkaAuthenticationConfig("SCRAM-SHA-512", true)
+	password := cfg.Password
+	cfg.Password = ""
+	cfg.PasswordFile = filepath.Join(t.TempDir(), "kafka-password")
+	// The previous password has been revoked. No connection can authenticate
+	// before the replacement is ready, even if the startup probe runs first.
+	require.NoError(t, os.WriteFile(cfg.PasswordFile, []byte("expired-password"), 0600))
+	publisher := kafkaPublisher(t, cfg)
+	require.NoError(t, os.WriteFile(cfg.PasswordFile, []byte("\n"), 0600))
+
+	db := mqttTestDB(t)
+	repo := eventoutbox.NewRepository(db)
+	received := testenv.SubscribeKafka(t)
+	event := kafkaEnqueue(t, db, cfg, "rotation", true)
+	worker, err := eventoutbox.Start(t.Context(), repo, cfg.SinkID, publisher)
+	require.NoError(t, err)
+	defer worker.Stop()
+	require.Eventually(t, func() bool {
+		pending, _, retries, err := repo.Stats(t.Context(), cfg.SinkID)
+		return err == nil && pending == 1 && retries == 1
+	}, 20*time.Second, 100*time.Millisecond)
+	require.NoError(t, os.WriteFile(cfg.PasswordFile, []byte(password+"\r\n"), 0600))
+	received.AssertEvent(t, event, "rotation")
+	require.Eventually(t, func() bool { return pendingCount(t, repo, cfg.SinkID) == 0 }, 5*time.Second, 50*time.Millisecond)
+	logs, err := os.ReadFile(logFile.Name())
+	require.NoError(t, err)
+	require.Contains(t, string(logs), "OUTBOX-WORKER-RETRY")
+	require.NotContains(t, string(logs), "expired-password")
+	require.NotContains(t, string(logs), password)
 }
 
 func TestKafkaLargePCNDelivery(t *testing.T) {

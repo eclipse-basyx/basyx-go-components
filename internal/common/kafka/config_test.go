@@ -96,6 +96,46 @@ func TestCredentialFilesAndStartupFailure(t *testing.T) {
 	require.ErrorContains(t, err, "CAREAD")
 }
 
+func TestSASLReloadsCredentialsOnEachAuthentication(t *testing.T) {
+	for _, name := range []string{"PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512"} {
+		t.Run(name, func(t *testing.T) {
+			c := testConfig()
+			c.SASLMechanism = name
+			dir := t.TempDir()
+			c.UsernameFile = filepath.Join(dir, "username")
+			c.PasswordFile = filepath.Join(dir, "password")
+			require.NoError(t, os.WriteFile(c.UsernameFile, []byte("old-user"), 0600))
+			require.NoError(t, os.WriteFile(c.PasswordFile, []byte("old-pass"), 0600))
+			mechanism, err := c.mechanism()
+			require.NoError(t, err)
+			require.Equal(t, name, mechanism.Name())
+			_, first, err := mechanism.Authenticate(t.Context(), "localhost:9092")
+			require.NoError(t, err)
+			require.Contains(t, string(first), "old-user")
+
+			require.NoError(t, os.Remove(c.UsernameFile))
+			_, _, err = mechanism.Authenticate(t.Context(), "localhost:9092")
+			require.ErrorContains(t, err, "KAFKA-CONFIG-SECRETFILE")
+			require.NotContains(t, err.Error(), "old-pass")
+			require.NotContains(t, err.Error(), dir)
+			require.NoError(t, os.WriteFile(c.UsernameFile, []byte("new-user\n"), 0600))
+			require.NoError(t, os.WriteFile(c.PasswordFile, []byte("\r\n"), 0600))
+			_, _, err = mechanism.Authenticate(t.Context(), "localhost:9092")
+			require.ErrorContains(t, err, "KAFKA-CONFIG-SASL")
+			require.NotContains(t, err.Error(), "new-user")
+
+			require.NoError(t, os.WriteFile(c.PasswordFile, []byte(" new-pass \r\n"), 0600))
+			_, next, err := mechanism.Authenticate(t.Context(), "localhost:9092")
+			require.NoError(t, err)
+			if name == "PLAIN" {
+				require.Equal(t, "\x00new-user\x00 new-pass ", string(next))
+			} else {
+				require.Contains(t, string(next), "n=new-user,")
+			}
+		})
+	}
+}
+
 func TestProducerBatchSizeValidation(t *testing.T) {
 	for _, size := range []int32{-1, 1, 511, 1<<30 + 1} {
 		cfg := testConfig()
