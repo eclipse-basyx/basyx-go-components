@@ -116,30 +116,37 @@ type delivery struct {
 }
 
 func claimQuery(sink, afterKey string) (string, []any, error) {
-	// Seek to the next key with due work, then take its oldest pending
-	// event. A later event can be due while the oldest waits for a retry.
-	rows := dialect.From(table).Where(goqu.C("sink_id").Eq(sink))
+	// A busy sink can skew the planner's estimate for an idle one. Read a
+	// bounded set in retry order and use it only if it covers all due rows.
+	const probeSize = 8
 	now := goqu.Func("statement_timestamp")
-	due := rows.Select("ordering_key").Where(goqu.C("next_attempt_at").Lte(now)).
-		Order(goqu.C("ordering_key").Asc()).Limit(1)
-	firstDue := due
-	if afterKey != "" {
-		firstDue = firstDue.Where(goqu.C("ordering_key").Gt(afterKey))
+	rows := dialect.From(table).Where(goqu.C("sink_id").Eq(sink))
+	due := rows.Select("ordering_key").Where(goqu.C("next_attempt_at").Lte(now))
+	probe := due.Order(goqu.C("next_attempt_at").Asc(), goqu.C("seq").Asc()).Limit(probeSize + 1)
+	sample := dialect.From("due_keys").Select("ordering_key")
+	overflow := goqu.Exists(sample.Offset(probeSize))
+
+	// A due event can have a delayed predecessor. Seek to the start of
+	// the key's range so only its oldest pending event can be locked.
+	head := func(filters ...goqu.Expression) *goqu.SelectDataset {
+		key := goqu.Case().
+			When(overflow, due.Where(filters...).Order(goqu.C("ordering_key").Asc()).Limit(1)).
+			Else(sample.Where(filters...).Select(goqu.MIN("ordering_key")))
+		return rows.Select("ordering_key", "seq").Where(goqu.C("ordering_key").Gte(key)).
+			Order(goqu.C("ordering_key").Asc(), goqu.C("seq").Asc()).Limit(1)
 	}
-	nextDue := due.Where(goqu.C("ordering_key").Gt(goqu.I("heads.ordering_key")))
-	head := rows.Select("ordering_key", "seq").
-		Order(goqu.C("ordering_key").Asc(), goqu.C("seq").Asc()).Limit(1)
-	// Check the ready index once even when stale statistics favor an ordered scan.
-	earliest := rows.Select(goqu.MIN("next_attempt_at"))
-	first := head.Where(now.Gte(earliest), goqu.C("ordering_key").Gte(firstDue))
-	next := head.Where(goqu.C("ordering_key").Gte(nextDue))
+	first := head()
+	if afterKey != "" {
+		first = head(goqu.C("ordering_key").Gt(afterKey))
+	}
+	next := head(goqu.C("ordering_key").Gt(goqu.I("heads.ordering_key")))
 	step := dialect.From("heads").CrossJoin(goqu.Lateral(next).As("next_head")).
 		Select(goqu.I("next_head.ordering_key"), goqu.I("next_head.seq"))
 	ready := dialect.From(goqu.T(table).As("pending")).
 		Select(goqu.I("pending.seq"), goqu.I("pending.envelope"), goqu.I("pending.routing"), goqu.I("pending.attempts"), goqu.I("pending.ordering_key")).
 		Where(goqu.I("pending.seq").Eq(goqu.I("heads.seq")), goqu.I("pending.next_attempt_at").Lte(now)).
 		Limit(1).ForUpdate(goqu.SkipLocked, goqu.T("pending"))
-	return dialect.From("heads").WithRecursive("heads", first.UnionAll(step)).
+	return dialect.From("heads").With("due_keys", probe).WithRecursive("heads", first.UnionAll(step)).
 		CrossJoin(goqu.Lateral(ready).As("ready")).Select(goqu.I("ready.*")).Limit(1).Prepared(true).ToSQL()
 }
 

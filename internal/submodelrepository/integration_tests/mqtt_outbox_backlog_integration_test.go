@@ -54,30 +54,41 @@ func (trace *outboxClaimTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn,
 func (*outboxClaimTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestMQTTOutboxClaimSkipsBlockedBacklogWithoutScanningDescendants(t *testing.T) {
-	assertOutboxClaimBounded(t, true, 0, 1)
+	assertOutboxClaimBounded(t, outboxBacklog{blocked: 10000, ready: 1})
 }
 
 func TestMQTTOutboxClaimAvoidsScanningIndependentReadyEntities(t *testing.T) {
-	assertOutboxClaimBounded(t, false, 0, 10000)
+	assertOutboxClaimBounded(t, outboxBacklog{ready: 10000})
 }
 
 func TestMQTTOutboxClaimAvoidsScanningReadyEntitiesBehindBlockedBacklog(t *testing.T) {
-	assertOutboxClaimBounded(t, true, 0, 10000)
+	assertOutboxClaimBounded(t, outboxBacklog{blocked: 10000, ready: 10000})
 }
 
 func TestMQTTOutboxClaimSkipsFutureRetries(t *testing.T) {
-	assertOutboxClaimBounded(t, false, 10000, 0)
+	assertOutboxClaimBounded(t, outboxBacklog{delayed: 10000})
 }
 
 func TestMQTTOutboxClaimFindsSparseReadyEntities(t *testing.T) {
-	assertOutboxClaimBounded(t, false, 10000, 3)
+	assertOutboxClaimBounded(t, outboxBacklog{delayed: 10000, ready: 3})
 }
 
 func TestMQTTOutboxClaimWaitsForDelayedHead(t *testing.T) {
-	assertOutboxClaimBounded(t, true, 0, 0)
+	assertOutboxClaimBounded(t, outboxBacklog{blocked: 10000})
 }
 
-func assertOutboxClaimBounded(t *testing.T, blocked bool, delayedCount, readyCount int) {
+func TestMQTTOutboxClaimSkipsDelayedKeysWhenAnotherSinkIsBusy(t *testing.T) {
+	assertOutboxClaimBounded(t, outboxBacklog{blocked: 1, delayed: 10000, otherSink: 10000})
+}
+
+type outboxBacklog struct {
+	blocked   int // Due events behind one delayed head.
+	delayed   int
+	ready     int
+	otherSink int
+}
+
+func assertOutboxClaimBounded(t *testing.T, backlog outboxBacklog) {
 	t.Helper()
 	trace := &outboxClaimTrace{}
 	config, err := pgx.ParseConfig(submodelRepositoryIntegrationTestDSN)
@@ -89,10 +100,10 @@ func assertOutboxClaimBounded(t *testing.T, blocked bool, delayedCount, readyCou
 	defer func() { require.NoError(t, db.Close()) }()
 	_, err = db.ExecContext(t.Context(), "CREATE TEMP TABLE event_outbox (LIKE public.event_outbox INCLUDING ALL)")
 	require.NoError(t, err)
-	if blocked {
-		populateBlockedOutbox(t, db)
+	if backlog.blocked > 0 {
+		populateBlockedOutbox(t, db, backlog.blocked)
 	}
-	populateIndependentOutbox(t, db, delayedCount, readyCount)
+	populateIndependentOutbox(t, db, backlog)
 	_, err = db.ExecContext(t.Context(), "ANALYZE event_outbox")
 	require.NoError(t, err)
 	repository := eventoutbox.NewRepository(db)
@@ -102,7 +113,7 @@ func assertOutboxClaimBounded(t *testing.T, blocked bool, delayedCount, readyCou
 		return nil
 	}))
 	require.NoError(t, err)
-	require.Equal(t, readyCount > 0, found)
+	require.Equal(t, backlog.ready > 0, found)
 	if found {
 		require.Equal(t, "ready", payload)
 	}
@@ -120,10 +131,10 @@ func assertOutboxClaimBounded(t *testing.T, blocked bool, delayedCount, readyCou
 	require.Less(t, outboxPlanVisitedRows(plans[0].Plan), float64(1000), "claim must avoid scanning the backlog: %s", raw)
 }
 
-func populateBlockedOutbox(t *testing.T, db *sql.DB) {
+func populateBlockedOutbox(t *testing.T, db *sql.DB, count int) {
 	t.Helper()
 	dialect := goqu.Dialect("postgres")
-	rows := dialect.From(goqu.L("generate_series(1, 10001)").As("n")).Select(
+	rows := dialect.From(goqu.L("generate_series(1, ?)", 1+count).As("n")).Select(
 		goqu.I("n"), goqu.V("backlog-test"), goqu.I("n").Cast("text"), goqu.V("blocked"),
 		goqu.V("blocked"), goqu.L("?::jsonb", `"test/topic"`), goqu.Func("now"),
 		goqu.Case().When(goqu.I("n").Eq(1), goqu.L("? + INTERVAL '1 hour'", goqu.Func("now"))).Else(goqu.Func("now")),
@@ -134,14 +145,18 @@ func populateBlockedOutbox(t *testing.T, db *sql.DB) {
 	require.NoError(t, err)
 }
 
-func populateIndependentOutbox(t *testing.T, db *sql.DB, delayedCount, readyCount int) {
+func populateIndependentOutbox(t *testing.T, db *sql.DB, backlog outboxBacklog) {
 	t.Helper()
 	dialect := goqu.Dialect("postgres")
-	identifier := goqu.L("'ready-' || ?::text", goqu.I("n"))
-	rows := dialect.From(goqu.L("generate_series(10002, ?)", 10001+delayedCount+readyCount).As("n")).Select(
-		goqu.I("n"), goqu.V("backlog-test"), identifier, identifier,
+	identifier := goqu.L("'ready-' || lpad(?::text, 6, '0')", goqu.I("n"))
+	first := backlog.blocked + 2
+	lastDelayed := first + backlog.delayed - 1
+	lastLocal := lastDelayed + backlog.ready
+	sink := goqu.Case().When(goqu.I("n").Gt(lastLocal), "other-sink").Else("backlog-test")
+	rows := dialect.From(goqu.L("generate_series(?::int, ?::int)", first, lastLocal+backlog.otherSink).As("n")).Select(
+		goqu.I("n"), sink, identifier, identifier,
 		goqu.V("ready"), goqu.L("?::jsonb", `"test/topic"`), goqu.Func("now"),
-		goqu.Case().When(goqu.I("n").Lte(10001+delayedCount), goqu.L("? + INTERVAL '1 hour'", goqu.Func("now"))).Else(goqu.Func("now")),
+		goqu.Case().When(goqu.I("n").Lte(lastDelayed), goqu.L("? + INTERVAL '1 hour'", goqu.Func("now"))).Else(goqu.Func("now")),
 	)
 	query, args, err := dialect.Insert("event_outbox").Cols("seq", "sink_id", "event_id", "ordering_key", "envelope", "routing", "created_at", "next_attempt_at").FromQuery(rows).Prepared(true).ToSQL()
 	require.NoError(t, err)
