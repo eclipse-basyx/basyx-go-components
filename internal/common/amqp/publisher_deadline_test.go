@@ -42,11 +42,9 @@ import (
 func TestPublishDeadlineWithBlockedConnectionClose(t *testing.T) {
 	p, peer := publisherWithBlockedPeer(t)
 	conn := p.conn
-	for range 2 {
-		requireTimedOutPublish(t, p)
-		require.True(t, conn.active(), "a delivery timeout must keep the shared connection")
-		require.Zero(t, conn.unconfirmed.Load(), "waiting for credit creates no receipt")
-	}
+	requireTimedOutPublish(t, p)
+	require.True(t, conn.active(), "a delivery timeout must keep the shared connection")
+	require.Zero(t, conn.unconfirmed.Load(), "waiting for credit creates no receipt")
 	stop, cancelStop := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancelStop()
 	require.ErrorContains(t, p.Stop(stop), "AMQP-PUBLISHER-STOP")
@@ -55,6 +53,101 @@ func TestPublishDeadlineWithBlockedConnectionClose(t *testing.T) {
 	defer cancelFinished()
 	require.NoError(t, p.Stop(finished))
 	require.NoError(t, p.Stop(finished))
+}
+
+const detachFrame = "0000001002000000005316c003024341"
+
+func TestPublishDeadlineDuringMultiFrameTransfer(t *testing.T) {
+	p, peer := publisherWithBlockedPeer(t)
+	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	// The window permits one full delivery and the first frame of the second.
+	writePeerFrame(t, peer, "0000002102000000005313c0140743700000000243700000138843437000001388")
+	routing, err := Routing("test")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() { first <- p.Publish(ctx, routing, []byte(`{}`)) }()
+	readPeerFrame(t, peer, 0x14)
+	old := p.senders["test"]
+	go func() { second <- p.Publish(ctx, routing, make([]byte, 100000)) }()
+	readPeerFrame(t, peer, 0x14)
+	for _, result := range []chan error{first, second} {
+		select {
+		case err := <-result:
+			require.ErrorContains(t, err, "AMQP-PUBLISH-TIMEOUT")
+		case <-time.After(time.Second):
+			t.Fatal("stalled session held a delivery past its deadline")
+		}
+	}
+	readPeerFrame(t, peer, 0x16)
+	writePeerFrame(t, peer, detachFrame)
+	requireReplacementSender(t, p, peer, old)
+	require.Eventually(t, func() bool { return p.conn.unconfirmed.Load() == 2 }, time.Second, time.Millisecond)
+}
+
+func TestCreditTimeoutReattachesOnSameConnection(t *testing.T) {
+	p, peer := publisherWithBlockedPeer(t)
+	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	old := p.senders["test"]
+	requireTimedOutPublish(t, p)
+	readPeerFrame(t, peer, 0x16)
+	writePeerFrame(t, peer, detachFrame)
+	requireReplacementSender(t, p, peer, old)
+}
+
+func TestDetachedSenderDoesNotEvictReplacement(t *testing.T) {
+	p, peer := publisherWithBlockedPeer(t)
+	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	old := p.senders["test"]
+	writePeerFrame(t, peer, detachFrame)
+	readPeerFrame(t, peer, 0x16)
+	routing, err := Routing("test")
+	require.NoError(t, err)
+	require.ErrorContains(t, p.Publish(t.Context(), routing, []byte(`{}`)), "AMQP-PUBLISH-DETACHED")
+	requireReplacementSender(t, p, peer, old)
+}
+
+func requireReplacementSender(t *testing.T, p *Publisher, peer net.Conn, old *publisherSender) {
+	t.Helper()
+	conn := p.conn
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := p.sender(t.Context(), "test")
+		result <- err
+	}()
+	attach := readPeerFrame(t, peer, 0x12)
+	// Echo the sender's generated name in the receiver Attach frame.
+	require.GreaterOrEqual(t, len(attach), 14)
+	require.Equal(t, byte(0xa1), attach[12])
+	require.GreaterOrEqual(t, len(attach), 14+int(attach[13]))
+	name := attach[14 : 14+int(attach[13])]
+	reply := fmt.Sprintf("000000%02x02000000005312d0000000%02x0000000ba1%02x%x434150004040005329d00000000a00000001a104746573744040408000000000ffffffff", 58+len(name), 42+len(name), len(name), name)
+	writePeerFrame(t, peer, reply)
+	require.NoError(t, <-result)
+	replacement := p.senders["test"]
+	require.NotSame(t, old, replacement)
+	require.Same(t, conn, p.conn)
+	require.True(t, p.Connected())
+	require.ErrorContains(t, p.deliveryFailed(conn, old, &wire.LinkError{}), "AMQP-PUBLISH-DETACHED")
+	_, current, err := p.sender(t.Context(), "test")
+	require.NoError(t, err)
+	require.Same(t, replacement, current)
+}
+
+func readPeerFrame(t *testing.T, peer net.Conn, performative byte) []byte {
+	t.Helper()
+	header := make([]byte, 8)
+	_, err := io.ReadFull(peer, header)
+	require.NoError(t, err)
+	size := binary.BigEndian.Uint32(header)
+	require.GreaterOrEqual(t, size, uint32(11))
+	require.LessOrEqual(t, size, uint32(65536))
+	body := make([]byte, size-8)
+	_, err = io.ReadFull(peer, body)
+	require.NoError(t, err)
+	require.Equal(t, []byte{0, 0x53, performative}, body[:3])
+	return body
 }
 
 func TestPublishBoundsUnconfirmedReceipts(t *testing.T) {
@@ -151,7 +244,7 @@ func publisherWithBlockedPeer(t *testing.T) (*Publisher, net.Conn) {
 	p, err := NewPublisher(t.Context(), Config{Broker: "amqp://127.0.0.1:1", Address: "test", SinkID: "amqp"})
 	require.NoError(t, err)
 	p.conn, p.session = p.trackConnection(conn), session
-	p.senders = map[string]*wire.Sender{"test": sender}
+	p.senders = map[string]*publisherSender{"test": newPublisherSender(sender)}
 	t.Cleanup(func() {
 		_ = peer.Close()
 		stop, cancelStop := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
@@ -171,7 +264,7 @@ func blockedPeerHandshake(peer net.Conn) error {
 	}
 	replies := []string{
 		// AMQP Open, Begin and Attach; deliberately omit link credit and further reads.
-		"0000002a02000000005310d00000001a00000005a10c626c6f636b65642d70656572404040700000ea60",
+		"0000002e02000000005310d00000001e00000005a10c626c6f636b65642d7065657240700001000040700000ea60",
 		"0000002802000000005311d000000018000000056000005201700000138870000003e87000007fff",
 		"0000004202000000005312d0000000320000000ba108646561646c696e65434150004040005329d00000000a00000001a104746573744040408000000000ffffffff",
 	}

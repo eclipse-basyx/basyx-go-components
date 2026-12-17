@@ -113,9 +113,15 @@ A rejected destination such as a missing queue uses the row's retry schedule.
 It does not pause other destinations on a healthy connection. Oversized
 messages that exceed the negotiated link limit return `AMQP-PUBLISH-SIZE`.
 
-A single delivery timeout keeps the shared connection open. Waiting for link
-credit creates no outstanding receipt. If a transfer times out waiting for
-confirmation, the publisher still counts it until the broker settles it.
+If a timeout interrupts a send, BaSyx detaches the sender before retrying.
+This prevents a new message from continuing an unfinished transfer. The
+connection stays open unless the broker fails to acknowledge the detach
+within one second. Waiting for link credit creates no outstanding receipt.
+
+A timeout while waiting for confirmation keeps the sender and connection
+open. The publisher counts the delivery until the broker settles it.
+An interrupted transfer may leave an unsettled delivery ID without a receipt.
+BaSyx counts those IDs conservatively until the session ends.
 At 64 unconfirmed deliveries, BaSyx closes the connection to release the AMQP
 session's retained state and reconnects on the next attempt. An event may
 have reached the broker before a timeout, so retries can produce duplicates.
