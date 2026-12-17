@@ -375,12 +375,18 @@ microsecond precision. Enqueue failures must roll back the model transaction.
 `event_outbox` (patch `1_2_1.sql`). Four workers publish committed rows through the
 `Publisher` interface. MQTT and AMQP claim one row per transaction. Kafka
 workers can [batch independent keys](../eventing/kafka_eventing.md#consume-events)
-and track acknowledgements per record. The worker holds row locks during the
-publish attempt and gives the batch a shared ten-second deadline.
-`FOR UPDATE SKIP LOCKED` and the earlier-pending-row check prevent
-concurrent workers from overtaking events for the same sink and mutated entity.
-PostgreSQL releases ownership on connection loss. Acknowledgments delete rows;
-failures schedule retries. Shutdown cancels workers before closing the database.
+and track acknowledgements per record. Workers select only the oldest pending
+event per sink and entity with `FOR UPDATE SKIP LOCKED`. They assign a fresh
+`claim_id` and set `next_attempt_at` to 30 seconds from the database clock.
+The claim commits before the ten-second publish attempt. Workers hold no
+database connection or row lock while waiting for the broker.
+
+An acknowledgement deletes the row. A rejection clears the claim and sets a
+retry time. Both operations check the claim ID so a delayed result cannot
+change a row another worker has reclaimed. On shutdown the worker tries to
+release interrupted claims immediately. After a crash another replica can
+retry the same CloudEvent ID when the claim expires. The pending row blocks
+later events for its key until delivery succeeds or an operator discards it.
 
 `internal/common/mqtt` owns topic routing, credentials, TLS, and the Paho MQTT 5
 connection. It publishes one structured JSON CloudEvent per message, with Content

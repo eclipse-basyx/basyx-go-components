@@ -29,10 +29,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/doug-martin/goqu/v9"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/amqpoutbox"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/eventoutbox"
@@ -162,4 +167,106 @@ func TestAMQPOutboxRecoveryBatchLimit(t *testing.T) {
 	output.Reset()
 	require.NoError(t, amqpoutbox.Run(t.Context(), db, []string{"preview", cfg.SinkID, cfg.Address}, nil, &output))
 	require.Contains(t, output.String(), last.ID)
+}
+
+func TestAMQPOutboxReleasesPoolWhileWaitingForAcknowledgement(t *testing.T) {
+	db := mqttTestDB(t)
+	db.SetMaxOpenConns(4)
+	cfg := amqpConfig()
+	repo := eventoutbox.NewRepository(db)
+	for i := range 4 {
+		amqpEnqueue(t, db, cfg, fmt.Sprintf("key-%d", i), true)
+	}
+	started := make(chan struct{}, 4)
+	worker, err := eventoutbox.Start(t.Context(), repo, cfg.SinkID, outboxTestPublisher(func(ctx context.Context, _ json.RawMessage, _ []byte) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	}))
+	require.NoError(t, err)
+	defer worker.Stop()
+	for range 4 {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("expected four concurrent sends")
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	count, _, _, err := repo.Stats(ctx, cfg.SinkID)
+	require.NoError(t, err)
+	require.EqualValues(t, 4, count)
+	for _, action := range [][]string{{"discard", cfg.SinkID, cfg.Address}, {"retry", cfg.SinkID, cfg.Address, "/queues/corrected"}} {
+		input := strings.NewReader(strings.ToUpper(action[0]) + " 4\n")
+		require.ErrorContains(t, amqpoutbox.Run(ctx, db, action, input, io.Discard), "OUTBOX-RECOVER-STALE")
+	}
+}
+
+func TestAMQPOutboxExpiredOwnerCannotFinishReclaimedEvent(t *testing.T) {
+	for _, outcome := range []error{nil, errors.New("TEST-REJECTED")} {
+		db, other := mqttTestDB(t), mqttTestDB(t)
+		cfg := amqpConfig()
+		first := amqpEnqueue(t, db, cfg, "a", true)
+		second := amqpEnqueue(t, db, cfg, "a", true)
+		independent := amqpEnqueue(t, db, cfg, "b", true)
+
+		started, release := make(chan []byte, 1), make(chan struct{})
+		finished := make(chan error, 1)
+		go func() {
+			_, err := eventoutbox.NewRepository(db).DeliverOne(t.Context(), cfg.SinkID, outboxTestPublisher(func(ctx context.Context, _ json.RawMessage, raw []byte) error {
+				started <- raw
+				select {
+				case <-release:
+					return outcome
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}))
+			finished <- err
+		}()
+		var original []byte
+		select {
+		case original = <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("first replica did not claim the event")
+		}
+
+		replica := eventoutbox.NewRepository(other)
+		var received events.FeedRecord
+		accept := outboxTestPublisher(func(_ context.Context, _ json.RawMessage, raw []byte) error {
+			return json.Unmarshal(raw, &received)
+		})
+		found, err := replica.DeliverOne(t.Context(), cfg.SinkID, accept)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, independent.ID, received.ID)
+		found, err = replica.DeliverOne(t.Context(), cfg.SinkID, accept)
+		require.NoError(t, err)
+		require.False(t, found)
+
+		// Advance the abandoned claim to its expiry without sleeping.
+		query, args, err := goqu.Dialect("postgres").Update("event_outbox").
+			Set(goqu.Record{"next_attempt_at": goqu.Func("statement_timestamp")}).
+			Where(goqu.Ex{"sink_id": cfg.SinkID, "event_id": first.ID}).Prepared(true).ToSQL()
+		require.NoError(t, err)
+		_, err = other.ExecContext(t.Context(), query, args...)
+		require.NoError(t, err)
+		found, err = replica.DeliverOne(t.Context(), cfg.SinkID, outboxTestPublisher(func(_ context.Context, _ json.RawMessage, raw []byte) error {
+			require.Equal(t, original, raw)
+			require.NoError(t, json.Unmarshal(raw, &received))
+			require.Equal(t, first.ID, received.ID)
+			close(release)
+			require.ErrorContains(t, <-finished, "OUTBOX-CLAIM-LOST")
+			require.EqualValues(t, 2, pendingCount(t, replica, cfg.SinkID))
+			return nil
+		}))
+		require.NoError(t, err)
+		require.True(t, found)
+		found, err = replica.DeliverOne(t.Context(), cfg.SinkID, accept)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, second.ID, received.ID)
+		require.Zero(t, pendingCount(t, replica, cfg.SinkID))
+	}
 }

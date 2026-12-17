@@ -36,6 +36,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -226,9 +227,18 @@ func publishKafkaFixture(t *testing.T, received *testenv.KafkaConsumer, cfg kafk
 type pendingKafkaPublisher struct {
 	outboxTestPublisher
 	started chan struct{}
+	busy    atomic.Bool
 }
 
-func (p pendingKafkaPublisher) PublishAsync(ctx context.Context, _ json.RawMessage, _ []byte, done func(error)) {
+// Let only one worker claim a batch so a second replica can inspect the rest.
+func (p *pendingKafkaPublisher) RetryAfter() time.Duration {
+	if p.busy.Swap(true) {
+		return time.Second
+	}
+	return 0
+}
+
+func (p *pendingKafkaPublisher) PublishAsync(ctx context.Context, _ json.RawMessage, _ []byte, done func(error)) {
 	context.AfterFunc(ctx, func() { done(ctx.Err()) })
 	select {
 	case p.started <- struct{}{}:
@@ -236,7 +246,7 @@ func (p pendingKafkaPublisher) PublishAsync(ctx context.Context, _ json.RawMessa
 	}
 }
 
-func TestKafkaOutboxBatchLocksOnlyFittingKeys(t *testing.T) {
+func TestKafkaOutboxBatchClaimsOnlyFittingKeys(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		keys  string
@@ -250,7 +260,6 @@ func TestKafkaOutboxBatchLocksOnlyFittingKeys(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := mqttTestDB(t)
-			db.SetMaxOpenConns(1) // Hold just one worker transaction open.
 			cfg := kafkaConfig()
 			var records []events.FeedRecord
 			for i, size := range tc.sizes {
@@ -259,7 +268,7 @@ func TestKafkaOutboxBatchLocksOnlyFittingKeys(t *testing.T) {
 				require.NoError(t, err)
 				records = append(records, kafkaEnqueueEvent(t, db, cfg, key, event, true))
 			}
-			publisher := pendingKafkaPublisher{started: make(chan struct{}, 1)}
+			publisher := &pendingKafkaPublisher{started: make(chan struct{}, 1)}
 			worker, err := eventoutbox.Start(t.Context(), eventoutbox.NewRepository(db), cfg.SinkID, publisher)
 			require.NoError(t, err)
 			defer worker.Stop()

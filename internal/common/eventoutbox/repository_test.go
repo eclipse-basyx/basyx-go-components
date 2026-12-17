@@ -60,12 +60,12 @@ func TestDeliveryPersistsRetryOrDeletesAcknowledgedEntry(t *testing.T) {
 		require.NoError(t, err)
 		mock.ExpectBegin()
 		mock.ExpectQuery("SELECT.*FOR UPDATE.*SKIP LOCKED").WillReturnRows(sqlmock.NewRows([]string{"seq", "envelope", "routing", "attempts", "ordering_key"}).AddRow(1, `{"id":"stable"}`, `"topic"`, 0, "entity"))
+		expectReservation(mock, 1)
 		operation := "DELETE"
 		if fail {
 			operation = "UPDATE"
 		}
 		mock.ExpectExec(operation).WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectCommit()
 		found, deliveryErr := NewRepository(db).DeliverOne(t.Context(), "mqtt", testPublisher(func(ctx context.Context, _ json.RawMessage, payload []byte) error {
 			require.JSONEq(t, `{"id":"stable"}`, string(payload))
 			deadline, ok := ctx.Deadline()
@@ -107,11 +107,12 @@ func TestWorkerWaitsAfterSlowFailedAttempt(t *testing.T) {
 		defer func() { _ = db.Close() }()
 		mock.ExpectBegin()
 		mock.ExpectQuery("SELECT.*FOR UPDATE").WillReturnRows(sqlmock.NewRows([]string{"seq", "envelope", "routing", "attempts", "ordering_key"}).AddRow(1, `{}`, `"topic"`, 0, "entity"))
+		expectReservation(mock, 1)
 		mock.ExpectExec("UPDATE").WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectCommit()
 		mock.ExpectBegin()
 		mock.ExpectQuery("SELECT.*FOR UPDATE").WillReturnRows(sqlmock.NewRows([]string{"seq", "envelope", "routing", "attempts", "ordering_key"}).AddRow(2, `{}`, `"topic"`, 0, "entity"))
-		mock.ExpectRollback()
+		expectReservation(mock, 2)
+		mock.ExpectExec("UPDATE.*claim_id").WillReturnResult(sqlmock.NewResult(0, 1))
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		var attempts int
@@ -152,11 +153,11 @@ func TestWorkerRotatesEntityCursorAndWraps(t *testing.T) {
 				afterKey = ""
 			}
 			expectOutboxClaim(t, mock, afterKey, outboxDeliveryRows().AddRow(i+1, key, `"topic"`, 0, key))
+			expectReservation(mock, i+1)
 			if i == len(keys)-1 {
-				mock.ExpectRollback()
+				mock.ExpectExec("UPDATE.*claim_id").WillReturnResult(sqlmock.NewResult(0, 1))
 			} else {
 				mock.ExpectExec("DELETE").WillReturnResult(sqlmock.NewResult(0, 1))
-				mock.ExpectCommit()
 			}
 			afterKey = key
 		}
@@ -178,6 +179,15 @@ func TestWorkerRotatesEntityCursorAndWraps(t *testing.T) {
 		require.Equal(t, keys, delivered)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
+}
+
+func expectReservation(mock sqlmock.Sqlmock, seq ...int) {
+	args := []driver.Value{sqlmock.AnyArg()}
+	for _, id := range seq {
+		args = append(args, id)
+	}
+	mock.ExpectExec("UPDATE.*claim_id.*next_attempt_at.*statement_timestamp").WithArgs(args...).WillReturnResult(sqlmock.NewResult(0, int64(len(seq))))
+	mock.ExpectCommit()
 }
 
 func expectOutboxClaim(t *testing.T, mock sqlmock.Sqlmock, afterKey string, rows *sqlmock.Rows) {
@@ -216,10 +226,10 @@ func TestWorkerCommitsOutOfOrderResultsBySequence(t *testing.T) {
 				AddRow(12, "second", `"b"`, 2, "b").
 				AddRow(13, "third", `"c"`, 0, "c").
 				AddRow(14, "fourth", `"d"`, 0, "d"))
-		mock.ExpectExec("UPDATE").WithArgs(12, sqlmock.AnyArg(), 14, sqlmock.AnyArg(), 12, 14).
+		expectReservation(mock, 11, 12, 13, 14)
+		mock.ExpectExec("DELETE.*claim_id").WithArgs(11, 13, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 2))
+		mock.ExpectExec("UPDATE.*claim_id").WithArgs(nil, 12, sqlmock.AnyArg(), 14, sqlmock.AnyArg(), 12, 14, sqlmock.AnyArg()).
 			WillReturnResult(sqlmock.NewResult(0, 2))
-		mock.ExpectExec("DELETE").WithArgs(11, 13).WillReturnResult(sqlmock.NewResult(0, 2))
-		mock.ExpectCommit()
 		mock.ExpectBegin()
 		expectOutboxClaim(t, mock, "d", outboxDeliveryRows())
 		expectOutboxClaim(t, mock, "", outboxDeliveryRows())
@@ -256,11 +266,50 @@ func TestAsyncDeliverySkipsAnotherLookupAfterWrappingToSameKey(t *testing.T) {
 	mock.ExpectBegin()
 	expectOutboxClaim(t, mock, "only", outboxDeliveryRows())
 	expectOutboxClaim(t, mock, "", outboxDeliveryRows().AddRow(5, "one", `"topic"`, 0, "only"))
-	mock.ExpectExec("DELETE").WithArgs(5).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectCommit()
+	expectReservation(mock, 5)
+	mock.ExpectExec("DELETE.*claim_id").WithArgs(5, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
 	p := asyncTestPublisher{send: func(_ context.Context, _ json.RawMessage, _ []byte, done func(error)) { done(nil) }}
 	result, err := NewRepository(db).deliverNext(t.Context(), "test", p, "only", p)
 	require.NoError(t, err)
 	require.Equal(t, deliveryResult{claimed: 1, delivered: 1, nextKey: "only"}, result)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSlowClaimIsCountedAndReleasedWithoutPublishing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+		mock.ExpectBegin()
+		expectOutboxClaim(t, mock, "", outboxDeliveryRows().AddRow(1, "one", `"topic"`, 0, "a"))
+		mock.ExpectExec("UPDATE.*claim_id").WillDelayFor(15 * time.Second).WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
+		mock.ExpectExec("UPDATE.*statement_timestamp.*claim_id").WithArgs(nil, 1, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+		found, err := NewRepository(db).DeliverOne(t.Context(), "test", testPublisher(func(context.Context, json.RawMessage, []byte) error {
+			t.Fatal("published too close to expiry")
+			return nil
+		}))
+		require.ErrorContains(t, err, "OUTBOX-CLAIM-SLOW")
+		require.True(t, found)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+func TestCancellationDuringAcknowledgementReleasesClaim(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+		mock.ExpectBegin()
+		expectOutboxClaim(t, mock, "", outboxDeliveryRows().AddRow(1, "one", `"topic"`, 0, "a"))
+		expectReservation(mock, 1)
+		mock.ExpectExec("DELETE.*claim_id").WillDelayFor(2 * time.Second).WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectExec("UPDATE.*statement_timestamp.*claim_id").WithArgs(nil, 1, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		found, err := NewRepository(db).DeliverOne(ctx, "test", testPublisher(func(context.Context, json.RawMessage, []byte) error { return nil }))
+		require.Error(t, err)
+		require.True(t, found)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
 }
