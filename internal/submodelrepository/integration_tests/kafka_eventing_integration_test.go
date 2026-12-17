@@ -39,6 +39,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/doug-martin/goqu/v9"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/eventoutbox"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/events"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/kafka"
@@ -310,10 +311,29 @@ func TestKafkaOutboxRetriesOnlyRejectedRecords(t *testing.T) {
 	}, 10*time.Second, 50*time.Millisecond)
 	worker.Stop()
 
+	// Keep the retry in the future while the next independent event drains.
+	setRetry := func(at time.Time) {
+		t.Helper()
+		query, args, err := goqu.Dialect("postgres").Update("event_outbox").
+			Set(goqu.Record{"next_attempt_at": at}).
+			Where(goqu.Ex{"sink_id": cfg.SinkID, "event_id": large.ID}).Prepared(true).ToSQL()
+		require.NoError(t, err)
+		result, err := db.ExecContext(t.Context(), query, args...)
+		require.NoError(t, err)
+		changed, err := result.RowsAffected()
+		require.NoError(t, err)
+		require.EqualValues(t, 1, changed)
+	}
+	setRetry(time.Now().Add(time.Hour))
+	another := kafkaEnqueue(t, db, cfg, "a-independent", true)
 	cfg.ProducerBatchMaxBytes = 0
 	restarted, err := eventoutbox.Start(t.Context(), repository, cfg.SinkID, kafkaPublisher(t, cfg))
 	require.NoError(t, err)
 	t.Cleanup(restarted.Stop)
+	received.AssertEvent(t, another, "a-independent")
+	require.Eventually(t, func() bool { return pendingCount(t, repository, cfg.SinkID) == 2 }, 5*time.Second, 50*time.Millisecond)
+
+	setRetry(time.Now().Add(-time.Hour))
 	firstRecord := received.AssertEvent(t, large, "blocked")
 	nextRecord := received.AssertEvent(t, next, "blocked")
 	require.Greater(t, nextRecord.Offset, firstRecord.Offset)
