@@ -47,7 +47,7 @@ type Publisher struct {
 	gate            chan struct{}
 	done            chan struct{}
 	cleanup         sync.WaitGroup
-	connected       atomic.Bool
+	connected       atomic.Pointer[publisherConnection]
 	conn            *publisherConnection
 	session         *wire.Session
 	senders         map[string]*wire.Sender
@@ -80,7 +80,7 @@ func (p *Publisher) shutdown() {
 	p.cleanup.Wait()
 }
 func (p *Publisher) disconnect() {
-	p.connected.Store(false)
+	p.connected.Store(nil)
 	if p.conn != nil {
 		p.conn.invalidate()
 	}
@@ -88,7 +88,10 @@ func (p *Publisher) disconnect() {
 }
 
 // Connected reports the latest connection/delivery status, or false after shutdown.
-func (p *Publisher) Connected() bool { return p.ctx.Err() == nil && p.connected.Load() }
+func (p *Publisher) Connected() bool {
+	conn := p.connected.Load()
+	return p.ctx.Err() == nil && conn != nil && conn.active()
+}
 
 // RetryAfter reports how long connection attempts are deferred; zero means Publish may connect.
 func (p *Publisher) RetryAfter() time.Duration {
@@ -125,18 +128,43 @@ func (p *Publisher) Publish(ctx context.Context, routing json.RawMessage, envelo
 		return err
 	}
 	receipt, err := sender.SendWithReceipt(publishCtx, message, nil)
+	if err != nil {
+		return p.deliveryFailed(publishCtx, conn, address, sender, err)
+	}
+	outcome, err := receipt.Wait(publishCtx)
 	if err == nil {
-		var outcome wire.DeliveryState
-		outcome, err = receipt.Wait(publishCtx)
-		if err == nil {
-			return accepted(outcome)
-		}
+		return accepted(outcome)
+	}
+	if conn.trackUnconfirmed(p.ctx, receipt, err) {
+		return fmt.Errorf("AMQP-PUBLISH-UNCONFIRMED closing connection with too many unsettled deliveries")
 	}
 	return p.deliveryFailed(publishCtx, conn, address, sender, err)
 }
 
+// go-amqp keeps unsettled deliveries in the session after Wait returns an error.
+// Allow 16 rounds of four workers before retiring a non-settling connection.
+const maxUnconfirmed = 64
+
+func (c *publisherConnection) trackUnconfirmed(ctx context.Context, receipt wire.SendReceipt, err error) bool {
+	if !c.active() || ctx.Err() != nil {
+		return false
+	}
+	if c.unconfirmed.Add(1) >= maxUnconfirmed {
+		c.invalidate()
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		go func() {
+			// A late disposition frees the session entry. A detached link does not.
+			if _, err := receipt.Wait(ctx); err == nil {
+				c.unconfirmed.Add(-1)
+			}
+		}()
+	}
+	return false
+}
+
 // deliveryFailed releases only the AMQP resources that err shows to be broken.
-// Timeouts keep the connection, which the other workers share.
 func (p *Publisher) deliveryFailed(ctx context.Context, conn *publisherConnection, address string, sender *wire.Sender, err error) error {
 	if p.ctx.Err() != nil {
 		return fmt.Errorf("AMQP-PUBLISH-STOPPED publisher has stopped")
@@ -144,26 +172,42 @@ func (p *Publisher) deliveryFailed(ctx context.Context, conn *publisherConnectio
 	dropConnection, dropLink := classifyDeliveryError(err, conn.active())
 	switch {
 	case dropConnection:
-		p.connected.Store(false)
 		conn.invalidate()
 		return fmt.Errorf("AMQP-PUBLISH-DELIVERY connection lost during delivery")
 	case dropLink:
 		p.dropSender(ctx, conn, address, sender)
 		return fmt.Errorf("AMQP-PUBLISH-DETACHED destination link was detached")
 	}
-	return fmt.Errorf("AMQP-PUBLISH-TIMEOUT delivery not confirmed in time")
+	return sendError(err)
+}
+
+func sendError(err error) error {
+	var remote *wire.Error
+	if errors.As(err, &remote) {
+		switch remote.Condition {
+		case wire.ErrCondMessageSizeExceeded:
+			return fmt.Errorf("AMQP-PUBLISH-SIZE message exceeds the destination size limit")
+		case wire.ErrCondTransferLimitExceeded:
+			return fmt.Errorf("AMQP-PUBLISH-TIMEOUT timed out waiting for link credit")
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return fmt.Errorf("AMQP-PUBLISH-TIMEOUT delivery not confirmed in time")
+	}
+	return fmt.Errorf("AMQP-PUBLISH-DELIVERY delivery failed")
 }
 func classifyDeliveryError(err error, connActive bool) (dropConnection, dropLink bool) {
+	if brokenConnection(err, connActive) {
+		return true, false
+	}
+	var linkErr *wire.LinkError
+	return false, errors.As(err, &linkErr)
+}
+
+func brokenConnection(err error, active bool) bool {
 	var connErr *wire.ConnError
 	var sessionErr *wire.SessionError
-	var linkErr *wire.LinkError
-	switch {
-	case !connActive || errors.As(err, &connErr) || errors.As(err, &sessionErr):
-		return true, false
-	case errors.As(err, &linkErr):
-		return false, true
-	}
-	return false, false
+	return !active || errors.As(err, &connErr) || errors.As(err, &sessionErr)
 }
 func (p *Publisher) dropSender(ctx context.Context, conn *publisherConnection, address string, sender *wire.Sender) {
 	select {
@@ -217,7 +261,7 @@ func (p *Publisher) sender(ctx context.Context, address string) (*publisherConne
 		return nil, nil, err
 	}
 	p.resetConnectBackoff()
-	p.connected.Store(true)
+	p.connected.Store(p.conn)
 	return p.conn, sender, nil
 }
 func (p *Publisher) attach(ctx context.Context, address string) (*wire.Sender, error) {
@@ -227,8 +271,10 @@ func (p *Publisher) attach(ctx context.Context, address string) (*wire.Sender, e
 	mode := wire.SenderSettleModeUnsettled
 	sender, err := p.session.NewSender(ctx, address, &wire.SenderOptions{SettlementMode: &mode})
 	if err != nil {
-		p.disconnect()
-		p.deferConnect()
+		if ctx.Err() != nil || brokenConnection(err, p.conn.active()) {
+			p.disconnect()
+			p.deferConnect()
+		}
 		return nil, fmt.Errorf("AMQP-PUBLISH-LINK cannot attach destination")
 	}
 	p.senders[address] = sender
@@ -251,8 +297,9 @@ func (p *Publisher) connect(ctx context.Context) error {
 
 type publisherConnection struct {
 	*wire.Conn
-	closing chan struct{}
-	once    sync.Once
+	closing     chan struct{}
+	once        sync.Once
+	unconfirmed atomic.Int32
 }
 
 func (c *publisherConnection) invalidate() { c.once.Do(func() { close(c.closing) }) }

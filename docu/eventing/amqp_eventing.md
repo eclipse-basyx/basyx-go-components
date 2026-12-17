@@ -103,14 +103,22 @@ require suitable durable queues and broker replication for your durability needs
 
 Connection establishment is bounded to five seconds and delivery attempts to ten
 seconds, or an earlier caller deadline. Invalid local settings fail startup;
-broker outages do not prevent startup or model writes. Failed connections are
-recreated with exponential backoff and jitter, starting at one second and capped
-at one minute; the sink's outbox workers wait meanwhile instead of spending
-delivery attempts. A delivery that is not confirmed in time keeps the shared
-connection open. Closed or silent connections are detected by the AMQP client's
-one-minute idle timeout and five-second write timeout, then recreated. A timed-out
-delivery may still have reached the broker, so its retry can produce a duplicate.
-Each sink uses independent existing outbox workers.
+broker outages do not prevent startup or model writes. BaSyx connects on the
+first delivery and reuses the connection. Failed connection attempts use
+exponential backoff with jitter, starting at one second and capped at one
+minute. Workers pause before claiming new rows during backoff. Workers that
+already claimed a row may still record a failed attempt.
+
+A rejected destination such as a missing queue uses the row's retry schedule.
+It does not pause other destinations on a healthy connection. Oversized
+messages that exceed the negotiated link limit return `AMQP-PUBLISH-SIZE`.
+
+A single delivery timeout keeps the shared connection open. Waiting for link
+credit creates no outstanding receipt. If a transfer times out waiting for
+confirmation, the publisher still counts it until the broker settles it.
+At 64 unconfirmed deliveries, BaSyx closes the connection to release the AMQP
+session's retained state and reconnects on the next attempt. An event may
+have reached the broker before a timeout, so retries can produce duplicates.
 
 Pending events stay in PostgreSQL without expiry and retry indefinitely. Allow
 capacity for the expected outage; a failed event delays later events for the same

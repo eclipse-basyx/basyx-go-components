@@ -147,3 +147,18 @@ func TestClassifyDeliveryError(t *testing.T) {
 		})
 	}
 }
+
+func TestSendError(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{context.DeadlineExceeded, "AMQP-PUBLISH-TIMEOUT"},
+		{context.Canceled, "AMQP-PUBLISH-TIMEOUT"},
+		{&wire.Error{Condition: wire.ErrCondTransferLimitExceeded}, "AMQP-PUBLISH-TIMEOUT"},
+		{&wire.Error{Condition: wire.ErrCondMessageSizeExceeded}, "AMQP-PUBLISH-SIZE"},
+		{&wire.Error{Condition: wire.ErrCondInternalError}, "AMQP-PUBLISH-DELIVERY"},
+	} {
+		require.ErrorContains(t, sendError(fmt.Errorf("send: %w", tc.err)), tc.code)
+	}
+}

@@ -26,10 +26,8 @@
 package eventoutbox
 
 import (
-	"context"
-	"encoding/json"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -37,44 +35,28 @@ import (
 )
 
 type backoffPublisher struct {
-	retryAfter time.Duration
-	publishes  atomic.Int64
+	testPublisher
+	until time.Time
 }
 
-func (p *backoffPublisher) Publish(context.Context, json.RawMessage, []byte) error {
-	p.publishes.Add(1)
-	return nil
-}
-func (p *backoffPublisher) RetryAfter() time.Duration { return p.retryAfter }
+func (p backoffPublisher) RetryAfter() time.Duration { return time.Until(p.until) }
 
-func runWorkerBriefly(t *testing.T, publisher Publisher) sqlmock.Sqlmock {
-	t.Helper()
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	mock.ExpectBegin()
-	worker, err := Start(t.Context(), NewRepository(db), "amqp", publisher)
-	require.NoError(t, err)
-	time.Sleep(300 * time.Millisecond)
-	worker.Stop()
-	return mock
-}
-
-func TestWorkerDoesNotClaimWhilePublisherBacksOff(t *testing.T) {
-	publisher := &backoffPublisher{retryAfter: time.Minute}
-	mock := runWorkerBriefly(t, publisher)
-	require.Zero(t, publisher.publishes.Load())
-	require.Error(t, mock.ExpectationsWereMet(), "no delivery transaction may begin during publisher backoff")
-}
-
-func TestWorkerClaimsWhenPublisherMayConnect(t *testing.T) {
-	publishers := map[string]Publisher{
-		"ready":      &backoffPublisher{},
-		"no backoff": testPublisher(func(context.Context, json.RawMessage, []byte) error { return nil }),
-	}
-	for name, publisher := range publishers {
-		t.Run(name, func(t *testing.T) {
-			require.NoError(t, runWorkerBriefly(t, publisher).ExpectationsWereMet())
-		})
-	}
+func TestWorkerResumesAfterPublisherBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+		mock.ExpectBegin()
+		delay := maxBackoffDelay + time.Second
+		publisher := backoffPublisher{until: time.Now().Add(delay)}
+		worker, err := Start(t.Context(), NewRepository(db), "amqp", publisher)
+		require.NoError(t, err)
+		defer worker.Stop()
+		time.Sleep(delay - time.Nanosecond)
+		synctest.Wait()
+		require.Error(t, mock.ExpectationsWereMet(), "workers must not claim during backoff")
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		require.NoError(t, mock.ExpectationsWereMet(), "workers must resume when backoff ends")
+	})
 }

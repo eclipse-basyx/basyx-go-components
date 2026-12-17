@@ -45,6 +45,7 @@ func TestPublishDeadlineWithBlockedConnectionClose(t *testing.T) {
 	for range 2 {
 		requireTimedOutPublish(t, p)
 		require.True(t, conn.active(), "a delivery timeout must keep the shared connection")
+		require.Zero(t, conn.unconfirmed.Load(), "waiting for credit creates no receipt")
 	}
 	stop, cancelStop := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancelStop()
@@ -54,6 +55,40 @@ func TestPublishDeadlineWithBlockedConnectionClose(t *testing.T) {
 	defer cancelFinished()
 	require.NoError(t, p.Stop(finished))
 	require.NoError(t, p.Stop(finished))
+}
+
+func TestPublishBoundsUnconfirmedReceipts(t *testing.T) {
+	p, peer := publisherWithBlockedPeer(t)
+	// Grant credit but withhold dispositions until the first receipt times out.
+	require.NoError(t, peer.SetWriteDeadline(time.Now().Add(5*time.Second)))
+	writePeerFrame(t, peer, "0000002102000000005313c0140743700000138843700000138843437000001388")
+	go func() { _, _ = io.Copy(io.Discard, peer) }()
+	conn := p.conn
+	requireTimedOutPublish(t, p)
+	require.EqualValues(t, 1, conn.unconfirmed.Load())
+	// Settled, accepted disposition for delivery 0.
+	writePeerFrame(t, peer, "0000001602000000005315c009054143404100532445")
+	require.Eventually(t, func() bool { return conn.unconfirmed.Load() == 0 }, time.Second, time.Millisecond)
+
+	conn.unconfirmed.Store(maxUnconfirmed - 2)
+	requireTimedOutPublish(t, p)
+	require.True(t, p.Connected())
+	require.EqualValues(t, maxUnconfirmed-1, conn.unconfirmed.Load())
+	routing, err := Routing("test")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	require.ErrorContains(t, p.Publish(ctx, routing, []byte(`{}`)), "AMQP-PUBLISH-UNCONFIRMED")
+	require.False(t, conn.active())
+	require.False(t, p.Connected())
+}
+
+func writePeerFrame(t *testing.T, peer net.Conn, frame string) {
+	t.Helper()
+	data, err := hex.DecodeString(frame)
+	require.NoError(t, err)
+	_, err = peer.Write(data)
+	require.NoError(t, err)
 }
 
 func TestPublishReconnectsWithBackoffAfterPeerCloses(t *testing.T) {
