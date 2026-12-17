@@ -101,13 +101,21 @@ Only an AMQP `Accepted` outcome clears an outbox entry. Rejected, released
 acceptance is separate from downstream consumer processing. Durable messages
 require suitable durable queues and broker replication for your durability needs.
 
-Connection establishment is bounded to five seconds and delivery attempts to ten
-seconds, or an earlier caller deadline. Invalid local settings fail startup;
-broker outages do not prevent startup or model writes. BaSyx connects on the
-first delivery and reuses the connection. Failed connection attempts use
-exponential backoff with jitter, starting at one second and capped at one
-minute. Workers pause before claiming new rows during backoff. Workers that
-already claimed a row may still record a failed attempt.
+Each backend instance opens one shared AMQP connection per enabled sink in
+the background at startup. The connection appears in RabbitMQ's Connections
+tab even with an empty outbox. BaSyx opens sender links only when it has an
+event to deliver. A connected broker does not guarantee that the destination
+exists or accepts messages.
+
+Invalid local settings fail startup. Broker outages do not prevent startup or
+model writes. BaSyx reconnects even when there are no pending events. After
+a disconnect or a failed connection attempt, retries use exponential backoff
+with jitter, starting at one second and capped at one minute. Workers pause
+before claiming new rows during backoff. Workers that already claimed a row
+may still record a failed attempt.
+
+Connection establishment is bounded to five seconds and delivery attempts to
+ten seconds, or an earlier caller deadline.
 
 A rejected destination such as a missing queue uses the row's retry schedule.
 It does not pause other destinations on a healthy connection. Oversized
@@ -126,7 +134,7 @@ BaSyx counts those IDs conservatively until the session ends. This includes
 credit timeouts for messages that could span multiple frames, since the
 client cannot tell whether the first frame was sent.
 At 64 unconfirmed deliveries, BaSyx closes the connection to release the AMQP
-session's retained state and reconnects on the next attempt. An event may
+session's retained state and reconnects in the background. An event may
 have reached the broker before a timeout, so retries can produce duplicates.
 
 Pending events stay in PostgreSQL without expiry and retry indefinitely. Allow
@@ -140,6 +148,7 @@ Reenabling the same sink resumes its queue.
 
 Use existing OpenTelemetry metrics, filtered by sink ID:
 
+- `basyx.eventing.broker.connected`: 1 while connected to the broker, otherwise 0.
 - `basyx.eventing.pending`: queued deliveries.
 - `basyx.eventing.pending.oldest.age`: oldest pending event age in seconds.
 - `basyx.eventing.delivery.failures`: failed attempts or worker database errors.

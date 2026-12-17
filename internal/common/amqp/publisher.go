@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -57,7 +58,8 @@ type Publisher struct {
 	now             func() time.Time
 }
 
-// NewPublisher validates configuration and loads credentials without waiting for a broker.
+// NewPublisher validates local settings and starts connecting in the background.
+// A broker outage does not block startup. Sender links open on first use.
 func NewPublisher(ctx context.Context, cfg Config) (*Publisher, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -66,20 +68,75 @@ func NewPublisher(ctx context.Context, cfg Config) (*Publisher, error) {
 	if err != nil {
 		return nil, err
 	}
-	// #nosec G118 -- Stop owns cancellation for the publisher lifetime.
-	runtimeCtx, cancel := context.WithCancel(ctx)
-	p := &Publisher{broker: cfg.Broker, options: opts, ctx: runtimeCtx, cancel: cancel, gate: make(chan struct{}, 1), done: make(chan struct{}), now: time.Now}
-	go p.shutdown()
+	p := newPublisher(ctx, cfg.Broker, opts)
+	p.start()
 	return p, nil
 }
-func (p *Publisher) shutdown() {
-	defer close(p.done)
-	<-p.ctx.Done()
+
+func newPublisher(ctx context.Context, broker string, opts *wire.ConnOptions) *Publisher {
+	// #nosec G118 -- Stop owns cancellation for the publisher lifetime.
+	runtimeCtx, cancel := context.WithCancel(ctx)
+	return &Publisher{broker: broker, options: opts, ctx: runtimeCtx, cancel: cancel, gate: make(chan struct{}, 1), done: make(chan struct{}), now: time.Now}
+}
+
+func (p *Publisher) start() {
+	// A concurrent first publish waits for the initial dial under its own deadline.
 	p.gate <- struct{}{}
-	defer func() { <-p.gate }()
+	go p.run()
+}
+
+// Only this loop dials. Release the gate while connected or waiting to retry.
+func (p *Publisher) run() {
+	defer close(p.done)
+	for p.ctx.Err() == nil {
+		if p.conn == nil {
+			p.openSession()
+		}
+		if p.conn != nil {
+			p.waitForDisconnect()
+			p.disconnect()
+		}
+		if p.ctx.Err() == nil {
+			p.deferConnect()
+			<-p.gate
+			select {
+			case <-p.ctx.Done():
+			case <-time.After(p.RetryAfter()):
+			}
+			p.gate <- struct{}{}
+		}
+	}
 	p.disconnect()
+	<-p.gate
 	p.cleanup.Wait()
 }
+
+func (p *Publisher) openSession() {
+	ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
+	defer cancel()
+	if err := p.connect(ctx); err != nil && p.ctx.Err() == nil {
+		slog.WarnContext(p.ctx, "AMQP connection failed", "error.code", "AMQP-CONNECT-RETRY", "error", err)
+	}
+}
+
+func (p *Publisher) waitForDisconnect() {
+	conn := p.conn
+	p.connected.Store(conn)
+	p.nextConnect.Store(nil)
+	connectedAt := p.now()
+	<-p.gate
+	select {
+	case <-p.ctx.Done():
+	case <-conn.Done():
+	case <-conn.closing:
+	}
+	p.gate <- struct{}{}
+	// A broker repeatedly closing a new session must not cause a tight dial loop.
+	if p.now().Sub(connectedAt) >= time.Minute {
+		p.resetConnectBackoff()
+	}
+}
+
 func (p *Publisher) disconnect() {
 	p.connected.Store(nil)
 	if p.conn != nil {
@@ -88,13 +145,13 @@ func (p *Publisher) disconnect() {
 	p.conn, p.session, p.senders = nil, nil, nil
 }
 
-// Connected reports the latest connection/delivery status, or false after shutdown.
+// Connected reports an active broker connection, independent of destination availability.
 func (p *Publisher) Connected() bool {
 	conn := p.connected.Load()
 	return p.ctx.Err() == nil && conn != nil && conn.active()
 }
 
-// RetryAfter reports how long connection attempts are deferred; zero means Publish may connect.
+// RetryAfter reports how long connection attempts are deferred; zero means no retry delay is pending.
 func (p *Publisher) RetryAfter() time.Duration {
 	next := p.nextConnect.Load()
 	if next == nil {
@@ -338,26 +395,16 @@ func (p *Publisher) sender(ctx context.Context, address string) (*publisherConne
 	if ctx.Err() != nil || p.ctx.Err() != nil {
 		return nil, nil, fmt.Errorf("AMQP-PUBLISH-CANCELLED delivery cancelled")
 	}
-	if p.conn != nil && !p.conn.active() {
-		p.disconnect()
-	}
-	if p.conn == nil && p.RetryAfter() > 0 {
-		return nil, nil, fmt.Errorf("AMQP-PUBLISH-BACKOFF connection attempt deferred")
+	if p.conn == nil || !p.conn.active() {
+		return nil, nil, fmt.Errorf("AMQP-PUBLISH-BACKOFF waiting for broker connection")
 	}
 	connectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if p.conn == nil {
-		if err := p.connect(connectCtx); err != nil {
-			p.deferConnect()
-			return nil, nil, err
-		}
-	}
 	sender, err := p.attach(connectCtx, address)
 	if err != nil {
 		return nil, nil, err
 	}
 	p.resetConnectBackoff()
-	p.connected.Store(p.conn)
 	return p.conn, sender, nil
 }
 func (p *Publisher) attach(ctx context.Context, address string) (*publisherSender, error) {
@@ -377,8 +424,7 @@ func (p *Publisher) attach(ctx context.Context, address string) (*publisherSende
 	sender, err := p.conn.newSender(ctx, p.session, address)
 	if err != nil {
 		if ctx.Err() != nil || brokenConnection(err, p.conn.active()) {
-			p.disconnect()
-			p.deferConnect()
+			p.conn.invalidate()
 		}
 		return nil, fmt.Errorf("AMQP-PUBLISH-LINK cannot attach destination")
 	}

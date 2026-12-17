@@ -149,9 +149,10 @@ func TestUnansweredDetachRetiresConnection(t *testing.T) {
 	require.NoError(t, peer.SetReadDeadline(time.Now().Add(3*time.Second)))
 	requireTimedOutPublish(t, p)
 	readPeerFrame(t, peer, 0x16)
-	require.True(t, p.Connected())
+	conn := p.connected.Load()
+	require.NotNil(t, conn)
 	select {
-	case <-p.conn.closing:
+	case <-conn.closing:
 	case <-time.After(2 * time.Second):
 		t.Fatal("publisher kept a connection with an unanswered detach")
 	}
@@ -277,7 +278,7 @@ func writePeerFrame(t *testing.T, peer net.Conn, frame string) {
 	require.NoError(t, err)
 }
 
-func TestPublishReconnectsWithBackoffAfterPeerCloses(t *testing.T) {
+func TestPublisherBacksOffAfterPeerCloses(t *testing.T) {
 	p, peer := publisherWithBlockedPeer(t)
 	conn := p.conn
 	requireTimedOutPublish(t, p)
@@ -289,10 +290,8 @@ func TestPublishReconnectsWithBackoffAfterPeerCloses(t *testing.T) {
 	}
 	routing, err := Routing("test")
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	require.ErrorContains(t, p.Publish(ctx, routing, []byte(`{}`)), "AMQP-PUBLISH-CONNECT")
-	require.ErrorContains(t, p.Publish(ctx, routing, []byte(`{}`)), "AMQP-PUBLISH-BACKOFF")
+	require.Eventually(t, func() bool { return p.RetryAfter() > 0 }, time.Second, time.Millisecond)
+	require.ErrorContains(t, p.Publish(t.Context(), routing, []byte(`{}`)), "AMQP-PUBLISH-BACKOFF")
 }
 
 func TestSuccessfulSenderResetsBackoff(t *testing.T) {
@@ -340,10 +339,11 @@ func publisherWithPeerLimit(t *testing.T, limit uint64) (*Publisher, net.Conn) {
 	sender, err := session.NewSender(ctx, "test", &wire.SenderOptions{Name: "deadline"})
 	require.NoError(t, err)
 	require.NoError(t, <-handshake)
-	p, err := NewPublisher(t.Context(), Config{Broker: "amqp://127.0.0.1:1", Address: "test", SinkID: "amqp"})
-	require.NoError(t, err)
+	p := newPublisher(t.Context(), "amqp://127.0.0.1:1", nil)
 	p.conn, p.session = p.trackConnection(conn), session
 	p.senders = map[string]*publisherSender{"test": newPublisherSender(sender)}
+	p.start()
+	require.Eventually(t, p.Connected, time.Second, time.Millisecond)
 	t.Cleanup(func() {
 		_ = peer.Close()
 		stop, cancelStop := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
