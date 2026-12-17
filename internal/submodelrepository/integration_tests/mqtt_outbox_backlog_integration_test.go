@@ -81,11 +81,16 @@ func TestMQTTOutboxClaimSkipsDelayedKeysWhenAnotherSinkIsBusy(t *testing.T) {
 	assertOutboxClaimBounded(t, outboxBacklog{blocked: 1, delayed: 10000, otherSink: 10000})
 }
 
+func TestMQTTOutboxClaimScansBurstBehindDelayedHeadsOnce(t *testing.T) {
+	assertOutboxClaimBounded(t, outboxBacklog{delayed: 1000, burst: true})
+}
+
 type outboxBacklog struct {
 	blocked   int // Due events behind one delayed head.
 	delayed   int
 	ready     int
 	otherSink int
+	burst     bool // Append one due event per delayed key after ANALYZE.
 }
 
 func assertOutboxClaimBounded(t *testing.T, backlog outboxBacklog) {
@@ -106,6 +111,12 @@ func assertOutboxClaimBounded(t *testing.T, backlog outboxBacklog) {
 	populateIndependentOutbox(t, db, backlog)
 	_, err = db.ExecContext(t.Context(), "ANALYZE event_outbox")
 	require.NoError(t, err)
+	maxVisited := 1000
+	if backlog.burst {
+		appendOutboxBurst(t, db, backlog.delayed)
+		// Allow one walk of all blocked keys, but no scan per key.
+		maxVisited = 20 * backlog.delayed
+	}
 	repository := eventoutbox.NewRepository(db)
 	var payload string
 	found, err := repository.DeliverOne(t.Context(), "backlog-test", outboxTestPublisher(func(_ context.Context, _ json.RawMessage, raw []byte) error {
@@ -128,7 +139,7 @@ func assertOutboxClaimBounded(t *testing.T, backlog outboxBacklog) {
 	var plans []struct{ Plan outboxQueryPlan }
 	require.NoError(t, json.Unmarshal(raw, &plans))
 	require.Len(t, plans, 1)
-	require.Less(t, outboxPlanVisitedRows(plans[0].Plan), float64(1000), "claim must avoid scanning the backlog: %s", raw)
+	require.Less(t, outboxPlanVisitedRows(plans[0].Plan), float64(maxVisited), "claim exceeded the expected number of row visits: %s", raw)
 }
 
 func populateBlockedOutbox(t *testing.T, db *sql.DB, count int) {
@@ -159,6 +170,21 @@ func populateIndependentOutbox(t *testing.T, db *sql.DB, backlog outboxBacklog) 
 		goqu.Case().When(goqu.I("n").Lte(lastDelayed), goqu.L("? + INTERVAL '1 hour'", goqu.Func("now"))).Else(goqu.Func("now")),
 	)
 	query, args, err := dialect.Insert("event_outbox").Cols("seq", "sink_id", "event_id", "ordering_key", "envelope", "routing", "created_at", "next_attempt_at").FromQuery(rows).Prepared(true).ToSQL()
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), query, args...)
+	require.NoError(t, err)
+}
+
+func appendOutboxBurst(t *testing.T, db *sql.DB, count int) {
+	t.Helper()
+	dialect := goqu.Dialect("postgres")
+	rows := dialect.From("event_outbox").Select(
+		goqu.L("? + ?", goqu.C("seq"), count), goqu.C("sink_id"), goqu.L("'burst-' || ?", goqu.C("event_id")),
+		goqu.C("ordering_key"), goqu.C("envelope"), goqu.C("routing"), goqu.Func("now"),
+	)
+	query, args, err := dialect.Insert("event_outbox").
+		Cols("seq", "sink_id", "event_id", "ordering_key", "envelope", "routing", "created_at").
+		FromQuery(rows).Prepared(true).ToSQL()
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), query, args...)
 	require.NoError(t, err)

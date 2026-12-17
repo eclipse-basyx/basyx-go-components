@@ -126,20 +126,20 @@ func claimQuery(sink, afterKey string) (string, []any, error) {
 	sample := dialect.From("due_keys").Select("ordering_key")
 	overflow := goqu.Exists(sample.Offset(probeSize))
 
-	// A due event can have a delayed predecessor. Seek to the start of
-	// the key's range so only its oldest pending event can be locked.
-	head := func(filters ...goqu.Expression) *goqu.SelectDataset {
-		key := goqu.Case().
-			When(overflow, due.Where(filters...).Order(goqu.C("ordering_key").Asc()).Limit(1)).
-			Else(sample.Where(filters...).Select(goqu.MIN("ordering_key")))
-		return rows.Select("ordering_key", "seq").Where(goqu.C("ordering_key").Gte(key)).
-			Order(goqu.C("ordering_key").Asc(), goqu.C("seq").Asc()).Limit(1)
+	// Only the oldest pending event of each key can be claimed. When the
+	// probe fills, walk the ordering index once instead of rescanning due rows.
+	head := rows.Select("ordering_key", "seq").
+		Order(goqu.C("ordering_key").Asc(), goqu.C("seq").Asc()).Limit(1)
+	headAfter := func(filters ...goqu.Expression) *goqu.SelectDataset {
+		key := sample.Where(filters...).Select(goqu.MIN("ordering_key"))
+		sparse := head.Where(goqu.L("NOT ?", overflow), goqu.C("ordering_key").Gte(key))
+		return sparse.UnionAll(head.Where(overflow).Where(filters...))
 	}
-	first := head()
+	first := headAfter()
 	if afterKey != "" {
-		first = head(goqu.C("ordering_key").Gt(afterKey))
+		first = headAfter(goqu.C("ordering_key").Gt(afterKey))
 	}
-	next := head(goqu.C("ordering_key").Gt(goqu.I("heads.ordering_key")))
+	next := headAfter(goqu.C("ordering_key").Gt(goqu.I("heads.ordering_key")))
 	step := dialect.From("heads").CrossJoin(goqu.Lateral(next).As("next_head")).
 		Select(goqu.I("next_head.ordering_key"), goqu.I("next_head.seq"))
 	ready := dialect.From(goqu.T(table).As("pending")).
