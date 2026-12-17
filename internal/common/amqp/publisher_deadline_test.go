@@ -86,6 +86,45 @@ func TestPublishDeadlineDuringMultiFrameTransfer(t *testing.T) {
 	require.Eventually(t, func() bool { return p.conn.unconfirmed.Load() == 2 }, time.Second, time.Millisecond)
 }
 
+func TestCreditWithdrawnBetweenFramesCountsUnconfirmedDelivery(t *testing.T) {
+	p, peer := publisherWithBlockedPeer(t)
+	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	writePeerFrame(t, peer, "0000002102000000005313c0140743700000138843700000138843437000001388")
+	routing, err := Routing("test")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- p.Publish(ctx, routing, make([]byte, 1500000)) }()
+	readPeerFrame(t, peer, 0x14)
+	// Revoke link credit while leaving the session window open.
+	writePeerFrame(t, peer, "0000002102000000005313c0140743700000138843700000138843437000000000")
+	// Drain frames already in flight. The complete transfer needs at least 23.
+	frames := 1
+	for readPeerFrame(t, peer, 0x14, 0x16)[2] == 0x14 {
+		frames++
+	}
+	require.Less(t, frames, 23)
+	writePeerFrame(t, peer, detachFrame)
+	require.ErrorContains(t, <-result, "AMQP-PUBLISH-TIMEOUT")
+	require.Eventually(t, func() bool { return p.conn.unconfirmed.Load() == 1 }, time.Second, time.Millisecond)
+	require.True(t, p.Connected())
+}
+
+func TestUnansweredDetachRetiresConnection(t *testing.T) {
+	p, peer := publisherWithBlockedPeer(t)
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(3*time.Second)))
+	requireTimedOutPublish(t, p)
+	readPeerFrame(t, peer, 0x16)
+	require.True(t, p.Connected())
+	select {
+	case <-p.conn.closing:
+	case <-time.After(2 * time.Second):
+		t.Fatal("publisher kept a connection with an unanswered detach")
+	}
+	require.False(t, p.Connected())
+}
+
 func TestCreditTimeoutReattachesOnSameConnection(t *testing.T) {
 	p, peer := publisherWithBlockedPeer(t)
 	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
@@ -135,7 +174,7 @@ func requireReplacementSender(t *testing.T, p *Publisher, peer net.Conn, old *pu
 	require.Same(t, replacement, current)
 }
 
-func readPeerFrame(t *testing.T, peer net.Conn, performative byte) []byte {
+func readPeerFrame(t *testing.T, peer net.Conn, performatives ...byte) []byte {
 	t.Helper()
 	header := make([]byte, 8)
 	_, err := io.ReadFull(peer, header)
@@ -146,7 +185,8 @@ func readPeerFrame(t *testing.T, peer net.Conn, performative byte) []byte {
 	body := make([]byte, size-8)
 	_, err = io.ReadFull(peer, body)
 	require.NoError(t, err)
-	require.Equal(t, []byte{0, 0x53, performative}, body[:3])
+	require.Equal(t, []byte{0, 0x53}, body[:2])
+	require.Contains(t, performatives, body[2])
 	return body
 }
 

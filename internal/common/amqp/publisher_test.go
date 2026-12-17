@@ -162,3 +162,14 @@ func TestSendError(t *testing.T) {
 		require.ErrorContains(t, sendError(fmt.Errorf("send: %w", tc.err)), tc.code)
 	}
 }
+
+func TestCreditLossAtSingleFrameBoundary(t *testing.T) {
+	credit := &wire.Error{Condition: wire.ErrCondTransferLimitExceeded}
+	message := wire.NewMessage(make([]byte, 400))
+	encoded, err := message.MarshalBinary()
+	require.NoError(t, err)
+	payload := 400 + (512 - 66) - len(encoded)
+	require.False(t, mayHaveStartedTransfer(wire.NewMessage(make([]byte, payload)), credit))
+	require.True(t, mayHaveStartedTransfer(wire.NewMessage(make([]byte, payload+1)), credit))
+	require.False(t, mayHaveStartedTransfer(message, &wire.Error{Condition: wire.ErrCondMessageSizeExceeded}))
+}

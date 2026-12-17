@@ -255,9 +255,7 @@ func (s *publisherSender) transfer(ctx context.Context, conn *publisherConnectio
 	done := make(chan transferResult)
 	go func() {
 		receipt, err := s.SendWithReceipt(ctx, message, nil)
-		// A partial transfer can leave a delivery ID in the session without a receipt.
-		var detached *wire.LinkError
-		if errors.As(err, &detached) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		if err != nil && mayHaveStartedTransfer(message, err) {
 			s.retire(conn)
 			conn.recordUnconfirmed()
 		}
@@ -281,6 +279,27 @@ func (s *publisherSender) transfer(ctx context.Context, conn *publisherConnectio
 		s.retire(conn)
 		return wire.SendReceipt{}, ctx.Err()
 	}
+}
+
+// A partial transfer can leave a delivery ID in the session without a receipt.
+func mayHaveStartedTransfer(message *wire.Message, err error) bool {
+	var detached *wire.LinkError
+	if errors.As(err, &detached) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var remote *wire.Error
+	if !errors.As(err, &remote) || remote.Condition != wire.ErrCondTransferLimitExceeded {
+		return false
+	}
+	// go-amqp v1.7 reserves 66 bytes per transfer and does not expose the
+	// peer's frame size. Only a message fitting the AMQP minimum is certain
+	// to have stalled before its first frame when credit runs out.
+	const singleFramePayload = 512 - 66
+	if len(message.GetData()) > singleFramePayload {
+		return true
+	}
+	encoded, encodeErr := message.MarshalBinary()
+	return encodeErr != nil || len(encoded) > singleFramePayload
 }
 
 func (s *publisherSender) retire(conn *publisherConnection) {

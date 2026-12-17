@@ -121,7 +121,9 @@ within one second. Waiting for link credit creates no outstanding receipt.
 A timeout while waiting for confirmation keeps the sender and connection
 open. The publisher counts the delivery until the broker settles it.
 An interrupted transfer may leave an unsettled delivery ID without a receipt.
-BaSyx counts those IDs conservatively until the session ends.
+BaSyx counts those IDs conservatively until the session ends. This includes
+credit timeouts for messages that could span multiple frames, since the
+client cannot tell whether the first frame was sent.
 At 64 unconfirmed deliveries, BaSyx closes the connection to release the AMQP
 session's retained state and reconnects on the next attempt. An event may
 have reached the broker before a timeout, so retries can produce duplicates.
