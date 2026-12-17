@@ -54,18 +54,30 @@ func (trace *outboxClaimTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn,
 func (*outboxClaimTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestMQTTOutboxClaimSkipsBlockedBacklogWithoutScanningDescendants(t *testing.T) {
-	assertOutboxClaimBounded(t, true, 1)
+	assertOutboxClaimBounded(t, true, 0, 1)
 }
 
 func TestMQTTOutboxClaimAvoidsScanningIndependentReadyEntities(t *testing.T) {
-	assertOutboxClaimBounded(t, false, 10000)
+	assertOutboxClaimBounded(t, false, 0, 10000)
 }
 
 func TestMQTTOutboxClaimAvoidsScanningReadyEntitiesBehindBlockedBacklog(t *testing.T) {
-	assertOutboxClaimBounded(t, true, 10000)
+	assertOutboxClaimBounded(t, true, 0, 10000)
 }
 
-func assertOutboxClaimBounded(t *testing.T, blocked bool, readyCount int) {
+func TestMQTTOutboxClaimSkipsFutureRetries(t *testing.T) {
+	assertOutboxClaimBounded(t, false, 10000, 0)
+}
+
+func TestMQTTOutboxClaimFindsSparseReadyEntities(t *testing.T) {
+	assertOutboxClaimBounded(t, false, 10000, 3)
+}
+
+func TestMQTTOutboxClaimWaitsForDelayedHead(t *testing.T) {
+	assertOutboxClaimBounded(t, true, 0, 0)
+}
+
+func assertOutboxClaimBounded(t *testing.T, blocked bool, delayedCount, readyCount int) {
 	t.Helper()
 	trace := &outboxClaimTrace{}
 	config, err := pgx.ParseConfig(submodelRepositoryIntegrationTestDSN)
@@ -80,7 +92,7 @@ func assertOutboxClaimBounded(t *testing.T, blocked bool, readyCount int) {
 	if blocked {
 		populateBlockedOutbox(t, db)
 	}
-	populateReadyOutbox(t, db, readyCount)
+	populateIndependentOutbox(t, db, delayedCount, readyCount)
 	_, err = db.ExecContext(t.Context(), "ANALYZE event_outbox")
 	require.NoError(t, err)
 	repository := eventoutbox.NewRepository(db)
@@ -90,8 +102,10 @@ func assertOutboxClaimBounded(t *testing.T, blocked bool, readyCount int) {
 		return nil
 	}))
 	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, "ready", payload)
+	require.Equal(t, readyCount > 0, found)
+	if found {
+		require.Equal(t, "ready", payload)
+	}
 	require.NotEmpty(t, trace.query)
 	tx, err := db.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
@@ -103,7 +117,7 @@ func assertOutboxClaimBounded(t *testing.T, blocked bool, readyCount int) {
 	var plans []struct{ Plan outboxQueryPlan }
 	require.NoError(t, json.Unmarshal(raw, &plans))
 	require.Len(t, plans, 1)
-	require.Less(t, outboxPlanVisitedRows(plans[0].Plan), float64(1000), "claim must stop after finding an eligible entity head: %s", raw)
+	require.Less(t, outboxPlanVisitedRows(plans[0].Plan), float64(1000), "claim must avoid scanning the backlog: %s", raw)
 }
 
 func populateBlockedOutbox(t *testing.T, db *sql.DB) {
@@ -120,15 +134,16 @@ func populateBlockedOutbox(t *testing.T, db *sql.DB) {
 	require.NoError(t, err)
 }
 
-func populateReadyOutbox(t *testing.T, db *sql.DB, count int) {
+func populateIndependentOutbox(t *testing.T, db *sql.DB, delayedCount, readyCount int) {
 	t.Helper()
 	dialect := goqu.Dialect("postgres")
 	identifier := goqu.L("'ready-' || ?::text", goqu.I("n"))
-	rows := dialect.From(goqu.L("generate_series(10002, ?)", 10001+count).As("n")).Select(
+	rows := dialect.From(goqu.L("generate_series(10002, ?)", 10001+delayedCount+readyCount).As("n")).Select(
 		goqu.I("n"), goqu.V("backlog-test"), identifier, identifier,
 		goqu.V("ready"), goqu.L("?::jsonb", `"test/topic"`), goqu.Func("now"),
+		goqu.Case().When(goqu.I("n").Lte(10001+delayedCount), goqu.L("? + INTERVAL '1 hour'", goqu.Func("now"))).Else(goqu.Func("now")),
 	)
-	query, args, err := dialect.Insert("event_outbox").Cols("seq", "sink_id", "event_id", "ordering_key", "envelope", "routing", "created_at").FromQuery(rows).Prepared(true).ToSQL()
+	query, args, err := dialect.Insert("event_outbox").Cols("seq", "sink_id", "event_id", "ordering_key", "envelope", "routing", "created_at", "next_attempt_at").FromQuery(rows).Prepared(true).ToSQL()
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), query, args...)
 	require.NoError(t, err)

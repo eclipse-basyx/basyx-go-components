@@ -116,18 +116,28 @@ type delivery struct {
 }
 
 func claimQuery(sink, afterKey string) (string, []any, error) {
-	head := dialect.From(table).Select("ordering_key", "seq").Where(goqu.C("sink_id").Eq(sink)).
-		Order(goqu.C("ordering_key").Asc(), goqu.C("seq").Asc()).Limit(1)
-	first := head
+	// Seek to the next key with due work, then take its oldest pending
+	// event. A later event can be due while the oldest waits for a retry.
+	rows := dialect.From(table).Where(goqu.C("sink_id").Eq(sink))
+	now := goqu.Func("statement_timestamp")
+	due := rows.Select("ordering_key").Where(goqu.C("next_attempt_at").Lte(now)).
+		Order(goqu.C("ordering_key").Asc()).Limit(1)
+	firstDue := due
 	if afterKey != "" {
-		first = first.Where(goqu.C("ordering_key").Gt(afterKey))
+		firstDue = firstDue.Where(goqu.C("ordering_key").Gt(afterKey))
 	}
-	next := head.Where(goqu.C("ordering_key").Gt(goqu.I("heads.ordering_key")))
+	nextDue := due.Where(goqu.C("ordering_key").Gt(goqu.I("heads.ordering_key")))
+	head := rows.Select("ordering_key", "seq").
+		Order(goqu.C("ordering_key").Asc(), goqu.C("seq").Asc()).Limit(1)
+	// Check the ready index once even when stale statistics favor an ordered scan.
+	earliest := rows.Select(goqu.MIN("next_attempt_at"))
+	first := head.Where(now.Gte(earliest), goqu.C("ordering_key").Gte(firstDue))
+	next := head.Where(goqu.C("ordering_key").Gte(nextDue))
 	step := dialect.From("heads").CrossJoin(goqu.Lateral(next).As("next_head")).
 		Select(goqu.I("next_head.ordering_key"), goqu.I("next_head.seq"))
 	ready := dialect.From(goqu.T(table).As("pending")).
 		Select(goqu.I("pending.seq"), goqu.I("pending.envelope"), goqu.I("pending.routing"), goqu.I("pending.attempts"), goqu.I("pending.ordering_key")).
-		Where(goqu.I("pending.seq").Eq(goqu.I("heads.seq")), goqu.I("pending.next_attempt_at").Lte(goqu.Func("statement_timestamp"))).
+		Where(goqu.I("pending.seq").Eq(goqu.I("heads.seq")), goqu.I("pending.next_attempt_at").Lte(now)).
 		Limit(1).ForUpdate(goqu.SkipLocked, goqu.T("pending"))
 	return dialect.From("heads").WithRecursive("heads", first.UnionAll(step)).
 		CrossJoin(goqu.Lateral(ready).As("ready")).Select(goqu.I("ready.*")).Limit(1).Prepared(true).ToSQL()
