@@ -221,12 +221,13 @@ func brokenConnection(err error, active bool) bool {
 // A sender serializes transfers, but workers can wait for receipts concurrently.
 type publisherSender struct {
 	*wire.Sender
-	gate    chan struct{}
-	retired atomic.Bool
+	gate     chan struct{}
+	retired  atomic.Bool
+	detached chan struct{}
 }
 
 func newPublisherSender(sender *wire.Sender) *publisherSender {
-	return &publisherSender{Sender: sender, gate: make(chan struct{}, 1)}
+	return &publisherSender{Sender: sender, gate: make(chan struct{}, 1), detached: make(chan struct{})}
 }
 
 func (s *publisherSender) send(ctx context.Context, conn *publisherConnection, message *wire.Message) (wire.SendReceipt, error) {
@@ -307,6 +308,7 @@ func (s *publisherSender) retire(conn *publisherConnection) {
 		return
 	}
 	go func() {
+		defer close(s.detached)
 		closeCtx, cancel := context.WithTimeout(conn.ctx, time.Second)
 		defer cancel()
 		if err := s.Close(closeCtx); err != nil && closeCtx.Err() != nil {
@@ -354,11 +356,20 @@ func (p *Publisher) sender(ctx context.Context, address string) (*publisherConne
 	return p.conn, sender, nil
 }
 func (p *Publisher) attach(ctx context.Context, address string) (*publisherSender, error) {
-	if sender := p.senders[address]; sender != nil && !sender.retired.Load() {
-		return sender, nil
+	if sender := p.senders[address]; sender != nil {
+		if !sender.retired.Load() {
+			return sender, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("AMQP-PUBLISH-CANCELLED waiting for sender to detach")
+		case <-sender.detached:
+		}
 	}
-	mode := wire.SenderSettleModeUnsettled
-	sender, err := p.session.NewSender(ctx, address, &wire.SenderOptions{SettlementMode: &mode})
+	if !p.conn.active() || ctx.Err() != nil {
+		return nil, fmt.Errorf("AMQP-PUBLISH-LINK cannot attach destination")
+	}
+	sender, err := p.conn.newSender(ctx, p.session, address)
 	if err != nil {
 		if ctx.Err() != nil || brokenConnection(err, p.conn.active()) {
 			p.disconnect()
@@ -370,6 +381,30 @@ func (p *Publisher) attach(ctx context.Context, address string) (*publisherSende
 	p.senders[address] = link
 	return link, nil
 }
+
+// go-amqp can wait behind a blocked write on another link even after ctx expires.
+// The caller discards the connection on cancellation, including any late sender.
+func (c *publisherConnection) newSender(ctx context.Context, session *wire.Session, address string) (*wire.Sender, error) {
+	type result struct {
+		sender *wire.Sender
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		mode := wire.SenderSettleModeUnsettled
+		sender, err := session.NewSender(ctx, address, &wire.SenderOptions{SettlementMode: &mode})
+		done <- result{sender, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.closing:
+		return nil, &wire.ConnError{}
+	case r := <-done:
+		return r.sender, r.err
+	}
+}
+
 func (p *Publisher) connect(ctx context.Context) error {
 	conn, err := wire.Dial(ctx, p.broker, p.options)
 	if err != nil {

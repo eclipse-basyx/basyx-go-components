@@ -111,6 +111,35 @@ func TestCreditWithdrawnBetweenFramesCountsUnconfirmedDelivery(t *testing.T) {
 	require.True(t, p.Connected())
 }
 
+func TestRetryDeadlineWhileDetachWriteIsBlocked(t *testing.T) {
+	for _, address := range []string{"test", "another"} {
+		t.Run(address, func(t *testing.T) {
+			p, peer := publisherWithBlockedPeer(t)
+			requireTimedOutPublish(t, p)
+			require.NoError(t, peer.SetReadDeadline(time.Now().Add(time.Second)))
+			// Leave the detach write in progress on the shared connection.
+			_, err := io.ReadFull(peer, make([]byte, 1))
+			require.NoError(t, err)
+			routing, err := Routing(address)
+			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- p.Publish(ctx, routing, []byte(`{}`)) }()
+			select {
+			case err := <-result:
+				require.Error(t, err)
+				require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+			case <-time.After(750 * time.Millisecond):
+				t.Fatal("retry blocked behind detach write")
+			}
+			if address == "test" {
+				require.True(t, p.Connected(), "waiting for detach must not disconnect the publisher")
+			}
+		})
+	}
+}
+
 func TestUnansweredDetachRetiresConnection(t *testing.T) {
 	p, peer := publisherWithBlockedPeer(t)
 	require.NoError(t, peer.SetReadDeadline(time.Now().Add(3*time.Second)))
