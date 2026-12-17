@@ -55,7 +55,11 @@ func TestPublishDeadlineWithBlockedConnectionClose(t *testing.T) {
 	require.NoError(t, p.Stop(finished))
 }
 
-const detachFrame = "0000001002000000005316c003024341"
+const (
+	detachFrame      = "0000001002000000005316c003024341"
+	grantCreditFrame = "0000002102000000005313c0140743700000138843700000138843437000001388"
+	acceptFirstFrame = "0000001602000000005315c009054143404100532445"
+)
 
 func TestPublishDeadlineDuringMultiFrameTransfer(t *testing.T) {
 	p, peer := publisherWithBlockedPeer(t)
@@ -89,7 +93,7 @@ func TestPublishDeadlineDuringMultiFrameTransfer(t *testing.T) {
 func TestCreditWithdrawnBetweenFramesCountsUnconfirmedDelivery(t *testing.T) {
 	p, peer := publisherWithBlockedPeer(t)
 	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
-	writePeerFrame(t, peer, "0000002102000000005313c0140743700000138843700000138843437000001388")
+	writePeerFrame(t, peer, grantCreditFrame)
 	routing, err := Routing("test")
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
@@ -164,6 +168,26 @@ func TestCreditTimeoutReattachesOnSameConnection(t *testing.T) {
 	requireReplacementSender(t, p, peer, old)
 }
 
+func TestRetryNegotiatesUpdatedMessageSizeLimit(t *testing.T) {
+	p, peer := publisherWithPeerLimit(t, 128)
+	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
+	old := p.senders["test"]
+	routing, err := Routing("test")
+	require.NoError(t, err)
+	send := func() error { return p.Publish(t.Context(), routing, make([]byte, 256)) }
+	require.ErrorContains(t, send(), "AMQP-PUBLISH-SIZE")
+	require.Zero(t, p.conn.unconfirmed.Load())
+	readPeerFrame(t, peer, 0x16)
+	writePeerFrame(t, peer, detachFrame)
+	requireReplacementSender(t, p, peer, old)
+	writePeerFrame(t, peer, grantCreditFrame)
+	result := make(chan error, 1)
+	go func() { result <- send() }()
+	readPeerFrame(t, peer, 0x14)
+	writePeerFrame(t, peer, acceptFirstFrame)
+	require.NoError(t, <-result)
+}
+
 func TestDetachedSenderDoesNotEvictReplacement(t *testing.T) {
 	p, peer := publisherWithBlockedPeer(t)
 	require.NoError(t, peer.SetDeadline(time.Now().Add(5*time.Second)))
@@ -223,13 +247,13 @@ func TestPublishBoundsUnconfirmedReceipts(t *testing.T) {
 	p, peer := publisherWithBlockedPeer(t)
 	// Grant credit but withhold dispositions until the first receipt times out.
 	require.NoError(t, peer.SetWriteDeadline(time.Now().Add(5*time.Second)))
-	writePeerFrame(t, peer, "0000002102000000005313c0140743700000138843700000138843437000001388")
+	writePeerFrame(t, peer, grantCreditFrame)
 	go func() { _, _ = io.Copy(io.Discard, peer) }()
 	conn := p.conn
 	requireTimedOutPublish(t, p)
 	require.EqualValues(t, 1, conn.unconfirmed.Load())
 	// Settled, accepted disposition for delivery 0.
-	writePeerFrame(t, peer, "0000001602000000005315c009054143404100532445")
+	writePeerFrame(t, peer, acceptFirstFrame)
 	require.Eventually(t, func() bool { return conn.unconfirmed.Load() == 0 }, time.Second, time.Millisecond)
 
 	conn.unconfirmed.Store(maxUnconfirmed - 2)
@@ -296,10 +320,15 @@ func requireTimedOutPublish(t *testing.T, p *Publisher) {
 
 func publisherWithBlockedPeer(t *testing.T) (*Publisher, net.Conn) {
 	t.Helper()
+	return publisherWithPeerLimit(t, 0xffffffff)
+}
+
+func publisherWithPeerLimit(t *testing.T, limit uint64) (*Publisher, net.Conn) {
+	t.Helper()
 	client, peer := net.Pipe()
 	t.Cleanup(func() { _ = peer.Close(); _ = client.Close() })
 	handshake := make(chan error, 1)
-	go func() { handshake <- blockedPeerHandshake(peer) }()
+	go func() { handshake <- blockedPeerHandshake(peer, limit) }()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	conn, err := wire.NewConn(ctx, client, &wire.ConnOptions{WriteTimeout: 5 * time.Second})
@@ -323,7 +352,7 @@ func publisherWithBlockedPeer(t *testing.T) (*Publisher, net.Conn) {
 	return p, peer
 }
 
-func blockedPeerHandshake(peer net.Conn) error {
+func blockedPeerHandshake(peer net.Conn, limit uint64) error {
 	header := make([]byte, 8)
 	if _, err := io.ReadFull(peer, header); err != nil {
 		return err
@@ -335,7 +364,7 @@ func blockedPeerHandshake(peer net.Conn) error {
 		// AMQP Open, Begin and Attach; deliberately omit link credit and further reads.
 		"0000002e02000000005310d00000001e00000005a10c626c6f636b65642d7065657240700001000040700000ea60",
 		"0000002802000000005311d000000018000000056000005201700000138870000003e87000007fff",
-		"0000004202000000005312d0000000320000000ba108646561646c696e65434150004040005329d00000000a00000001a104746573744040408000000000ffffffff",
+		fmt.Sprintf("0000004202000000005312d0000000320000000ba108646561646c696e65434150004040005329d00000000a00000001a1047465737440404080%016x", limit),
 	}
 	for _, reply := range replies {
 		if err := exchangeAMQPFrame(peer, reply); err != nil {

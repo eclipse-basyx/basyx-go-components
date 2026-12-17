@@ -112,6 +112,7 @@ already claimed a row may still record a failed attempt.
 A rejected destination such as a missing queue uses the row's retry schedule.
 It does not pause other destinations on a healthy connection. Oversized
 messages that exceed the negotiated link limit return `AMQP-PUBLISH-SIZE`.
+The next attempt attaches a fresh sender to pick up any new limit.
 
 If a timeout interrupts a send, BaSyx detaches the sender before retrying.
 This prevents a new message from continuing an unfinished transfer. The

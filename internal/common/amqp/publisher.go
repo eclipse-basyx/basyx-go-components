@@ -270,7 +270,10 @@ func (s *publisherSender) transfer(ctx context.Context, conn *publisherConnectio
 	}()
 	select {
 	case r := <-done:
-		if r.err != nil && ctx.Err() != nil {
+		// The peer advertises its size limit only when the link attaches.
+		var remote *wire.Error
+		oversized := errors.As(r.err, &remote) && remote.Condition == wire.ErrCondMessageSizeExceeded
+		if oversized || (r.err != nil && ctx.Err() != nil) {
 			s.retire(conn)
 		}
 		return r.receipt, r.err

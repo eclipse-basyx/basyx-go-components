@@ -177,16 +177,23 @@ func TestAMQPOutboxRollbackRestartAndConcurrentOrdering(t *testing.T) {
 func TestAMQPMissingQueueDoesNotDelayCorrectedDestination(t *testing.T) {
 	db := mqttTestDB(t)
 	cfg := amqpConfig()
+	repository := eventoutbox.NewRepository(db)
+	publisher := amqpPublisher(t, cfg)
+	received := testenv.SubscribeAMQP(t)
+	first := amqpEnqueue(t, db, cfg, "initial", true)
+	_, err := repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
+	require.NoError(t, err)
+	received.AssertEvent(t, first)
+	require.True(t, publisher.Connected())
+
 	stale := cfg
 	stale.Address = "/queues/missing"
 	amqpEnqueue(t, db, stale, "stale", true)
-	repository := eventoutbox.NewRepository(db)
-	publisher := amqpPublisher(t, cfg)
-	_, err := repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
+	_, err = repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
 	require.ErrorContains(t, err, "AMQP-PUBLISH-LINK")
+	require.True(t, publisher.Connected())
 	require.Zero(t, publisher.RetryAfter())
 
-	received := testenv.SubscribeAMQP(t)
 	event := amqpEnqueue(t, db, cfg, "corrected", true)
 	found, err := repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
 	require.NoError(t, err)
