@@ -288,6 +288,7 @@ func TestKafkaOutboxBatchLocksOnlyFittingKeys(t *testing.T) {
 
 func TestKafkaOutboxRetriesOnlyRejectedRecords(t *testing.T) {
 	db := mqttTestDB(t)
+	db.SetMaxOpenConns(1) // Keep both blocked rows in the first worker's batch query.
 	cfg := kafkaConfig()
 	cfg.ProducerBatchMaxBytes = 16 << 10
 	received := testenv.SubscribeKafka(t)
@@ -296,11 +297,11 @@ func TestKafkaOutboxRetriesOnlyRejectedRecords(t *testing.T) {
 	require.NoError(t, err)
 	large := kafkaEnqueueEvent(t, db, cfg, "blocked", event, true)
 	next := kafkaEnqueue(t, db, cfg, "blocked", true)
-	independent := kafkaEnqueue(t, db, cfg, "independent", true)
+	independent := kafkaEnqueue(t, db, cfg, "a-independent", true)
 	worker, err := eventoutbox.Start(t.Context(), repository, cfg.SinkID, kafkaPublisher(t, cfg))
 	require.NoError(t, err)
 	t.Cleanup(worker.Stop)
-	received.AssertEvent(t, independent, "independent")
+	received.AssertEvent(t, independent, "a-independent")
 	require.Eventually(t, func() bool {
 		pending, _, retries, err := repository.Stats(t.Context(), cfg.SinkID)
 		return err == nil && pending == 2 && retries == 1
