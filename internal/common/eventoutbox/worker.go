@@ -119,16 +119,17 @@ const (
 )
 
 func (w *Worker) run(ctx context.Context) {
+	async, _ := w.publisher.(asyncPublisher)
 	afterKey := ""
 	for ctx.Err() == nil {
 		if delay := w.publisherBackoff(); delay > 0 {
 			sleep(ctx, min(delay, maxBackoffDelay))
 			continue
 		}
-		found, nextKey, err := w.repository.deliverNext(ctx, w.sink, w.publisher, afterKey)
-		afterKey = nextKey
-		w.recordResult(ctx, found, err)
-		if found && err == nil {
+		result, err := w.repository.deliverNext(ctx, w.sink, w.publisher, afterKey, async)
+		afterKey = result.nextKey
+		w.recordResult(ctx, result, err)
+		if result.delivered > 0 {
 			continue
 		}
 		sleep(ctx, idleDelay)
@@ -151,15 +152,16 @@ func sleep(ctx context.Context, delay time.Duration) {
 	case <-timer.C:
 	}
 }
-func (w *Worker) recordResult(ctx context.Context, found bool, err error) {
+func (w *Worker) recordResult(ctx context.Context, result deliveryResult, err error) {
 	if ctx.Err() != nil {
 		return
 	}
+	if result.delivered > 0 {
+		w.metrics.successes.Add(ctx, int64(result.delivered), w.metrics.options)
+	}
 	if err != nil {
-		w.metrics.failures.Add(ctx, 1, w.metrics.options)
+		w.metrics.failures.Add(ctx, int64(max(1, result.claimed-result.delivered)), w.metrics.options)
 		slog.WarnContext(ctx, "event delivery deferred", "error.code", "OUTBOX-WORKER-RETRY", "sink", w.sink, "error", err)
-	} else if found {
-		w.metrics.successes.Add(ctx, 1, w.metrics.options)
 	}
 }
 

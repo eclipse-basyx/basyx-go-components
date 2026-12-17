@@ -194,3 +194,73 @@ func expectOutboxClaim(t *testing.T, mock sqlmock.Sqlmock, afterKey string, rows
 func outboxDeliveryRows() *sqlmock.Rows {
 	return sqlmock.NewRows([]string{"seq", "envelope", "routing", "attempts", "ordering_key"})
 }
+
+type asyncTestPublisher struct {
+	testPublisher
+	send func(context.Context, json.RawMessage, []byte, func(error))
+}
+
+func (p asyncTestPublisher) PublishAsync(ctx context.Context, routing json.RawMessage, raw []byte, done func(error)) {
+	p.send(ctx, routing, raw, done)
+}
+func TestWorkerCommitsOutOfOrderResultsBySequence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+		mock.ExpectBegin()
+		expectOutboxClaim(t, mock, "", outboxDeliveryRows().AddRow(11, "first", `"a"`, 0, "a"))
+		mock.ExpectQuery("SELECT.*FOR UPDATE SKIP LOCKED").
+			WithArgs("test", "a", 7, (1<<20)-9).
+			WillReturnRows(outboxDeliveryRows().
+				AddRow(12, "second", `"b"`, 2, "b").
+				AddRow(13, "third", `"c"`, 0, "c").
+				AddRow(14, "fourth", `"d"`, 0, "d"))
+		mock.ExpectExec("UPDATE").WithArgs(12, sqlmock.AnyArg(), 14, sqlmock.AnyArg(), 12, 14).
+			WillReturnResult(sqlmock.NewResult(0, 2))
+		mock.ExpectExec("DELETE").WithArgs(11, 13).WillReturnResult(sqlmock.NewResult(0, 2))
+		mock.ExpectCommit()
+		mock.ExpectBegin()
+		expectOutboxClaim(t, mock, "d", outboxDeliveryRows())
+		expectOutboxClaim(t, mock, "", outboxDeliveryRows())
+		mock.ExpectRollback()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		var callbacks []func(error)
+		var messages []string
+		publisher := asyncTestPublisher{send: func(_ context.Context, _ json.RawMessage, raw []byte, done func(error)) {
+			messages = append(messages, string(raw))
+			callbacks = append(callbacks, done)
+			if len(callbacks) == 4 {
+				callbacks[1](errors.New("TEST-REJECTED"))
+				callbacks[2](nil)
+				callbacks[0](nil)
+				callbacks[3](errors.New("TEST-REJECTED"))
+			}
+		}}
+		instruments, err := newInstruments("worker-batch-test")
+		require.NoError(t, err)
+		w := &Worker{repository: NewRepository(db), sink: "test", publisher: publisher, metrics: instruments}
+		w.run(ctx)
+		synctest.Wait()
+		require.Equal(t, []string{"first", "second", "third", "fourth"}, messages)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+func TestAsyncDeliverySkipsAnotherLookupAfterWrappingToSameKey(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	mock.ExpectBegin()
+	expectOutboxClaim(t, mock, "only", outboxDeliveryRows())
+	expectOutboxClaim(t, mock, "", outboxDeliveryRows().AddRow(5, "one", `"topic"`, 0, "only"))
+	mock.ExpectExec("DELETE").WithArgs(5).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	p := asyncTestPublisher{send: func(_ context.Context, _ json.RawMessage, _ []byte, done func(error)) { done(nil) }}
+	result, err := NewRepository(db).deliverNext(t.Context(), "test", p, "only", p)
+	require.NoError(t, err)
+	require.Equal(t, deliveryResult{claimed: 1, delivered: 1, nextKey: "only"}, result)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

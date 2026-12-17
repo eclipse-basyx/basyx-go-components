@@ -72,6 +72,18 @@ Delivery is at least once: deduplicate by CloudEvents ID. Events for an entity
 share a partition and are delivered in order. Keep the partition count stable
 when relying on this ordering. There is no ordering across partitions.
 
+Four workers per sink can each submit up to eight records from different
+ordering keys in one outbox transaction. After claiming the first event, a
+worker checks up to seven nearby rows. It limits the combined envelopes,
+routing data and keys to 1 MiB. A larger first event travels alone and still
+uses the configured Kafka size limits.
+
+The producer buffers up to 32 records. Each record carries one CloudEvent.
+The worker waits for all results before committing. It removes acknowledged
+rows and schedules each rejected row for retry. A slow acknowledgement can
+delay the rest of that batch. If the transaction rolls back, even acknowledged
+events can be delivered again.
+
 ## Operate the service
 
 During broker outages, model changes remain available and pending events stay in
