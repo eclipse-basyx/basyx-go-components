@@ -113,22 +113,42 @@ func Start(ctx context.Context, repository *Repository, sink string, publisher P
 	return w, nil
 }
 
+const (
+	idleDelay       = 250 * time.Millisecond
+	maxBackoffDelay = 5 * time.Second
+)
+
 func (w *Worker) run(ctx context.Context) {
 	afterKey := ""
 	for ctx.Err() == nil {
+		if delay := w.publisherBackoff(); delay > 0 {
+			sleep(ctx, min(delay, maxBackoffDelay))
+			continue
+		}
 		found, nextKey, err := w.repository.deliverNext(ctx, w.sink, w.publisher, afterKey)
 		afterKey = nextKey
 		w.recordResult(ctx, found, err)
 		if found && err == nil {
 			continue
 		}
-		timer := time.NewTimer(250 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
+		sleep(ctx, idleDelay)
+	}
+}
+
+// publisherBackoff returns how long the publisher defers connection attempts.
+// Claiming a row meanwhile would only spend one of its delivery attempts.
+func (w *Worker) publisherBackoff() time.Duration {
+	if backoff, ok := w.publisher.(interface{ RetryAfter() time.Duration }); ok {
+		return backoff.RetryAfter()
+	}
+	return 0
+}
+func sleep(ctx context.Context, delay time.Duration) {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
 	}
 }
 func (w *Worker) recordResult(ctx context.Context, found bool, err error) {

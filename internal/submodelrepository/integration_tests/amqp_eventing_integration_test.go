@@ -174,6 +174,34 @@ func TestAMQPOutboxRollbackRestartAndConcurrentOrdering(t *testing.T) {
 	received.AssertEvent(t, isolated)
 }
 
+func TestAMQPMissingQueueDoesNotDelayCorrectedDestination(t *testing.T) {
+	db := mqttTestDB(t)
+	cfg := amqpConfig()
+	repository := eventoutbox.NewRepository(db)
+	publisher := amqpPublisher(t, cfg)
+	received := testenv.SubscribeAMQP(t)
+	first := amqpEnqueue(t, db, cfg, "initial", true)
+	_, err := repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
+	require.NoError(t, err)
+	received.AssertEvent(t, first)
+	require.True(t, publisher.Connected())
+
+	stale := cfg
+	stale.Address = "/queues/missing"
+	amqpEnqueue(t, db, stale, "stale", true)
+	_, err = repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
+	require.ErrorContains(t, err, "AMQP-PUBLISH-LINK")
+	require.True(t, publisher.Connected())
+	require.Zero(t, publisher.RetryAfter())
+
+	event := amqpEnqueue(t, db, cfg, "corrected", true)
+	found, err := repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
+	require.NoError(t, err)
+	require.True(t, found)
+	received.AssertEvent(t, event)
+	require.EqualValues(t, 1, pendingCount(t, repository, cfg.SinkID))
+}
+
 func TestAMQPRejectionsKeepOutboxPending(t *testing.T) {
 	db := mqttTestDB(t)
 	for _, address := range []string{"/queues/missing", "/exchanges/unroutable"} {
@@ -197,7 +225,7 @@ func TestAMQPRejectionsKeepOutboxPending(t *testing.T) {
 	amqpEnqueue(t, db, cfg, "large", true)
 	repository := eventoutbox.NewRepository(db)
 	_, err = repository.DeliverOne(t.Context(), cfg.SinkID, amqpPublisher(t, cfg))
-	require.Error(t, err)
+	require.ErrorContains(t, err, "AMQP-PUBLISH-SIZE")
 	require.EqualValues(t, 2, pendingCount(t, repository, cfg.SinkID))
 }
 

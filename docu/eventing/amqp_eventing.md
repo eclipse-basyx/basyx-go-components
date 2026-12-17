@@ -103,8 +103,31 @@ require suitable durable queues and broker replication for your durability needs
 
 Connection establishment is bounded to five seconds and delivery attempts to ten
 seconds, or an earlier caller deadline. Invalid local settings fail startup;
-broker outages do not prevent startup or model writes. Failed connections are
-recreated on retry. Each sink uses independent existing outbox workers.
+broker outages do not prevent startup or model writes. BaSyx connects on the
+first delivery and reuses the connection. Failed connection attempts use
+exponential backoff with jitter, starting at one second and capped at one
+minute. Workers pause before claiming new rows during backoff. Workers that
+already claimed a row may still record a failed attempt.
+
+A rejected destination such as a missing queue uses the row's retry schedule.
+It does not pause other destinations on a healthy connection. Oversized
+messages that exceed the negotiated link limit return `AMQP-PUBLISH-SIZE`.
+The next attempt attaches a fresh sender to pick up any new limit.
+
+If a timeout interrupts a send, BaSyx detaches the sender before retrying.
+This prevents a new message from continuing an unfinished transfer. The
+connection stays open unless the broker fails to acknowledge the detach
+within one second. Waiting for link credit creates no outstanding receipt.
+
+A timeout while waiting for confirmation keeps the sender and connection
+open. The publisher counts the delivery until the broker settles it.
+An interrupted transfer may leave an unsettled delivery ID without a receipt.
+BaSyx counts those IDs conservatively until the session ends. This includes
+credit timeouts for messages that could span multiple frames, since the
+client cannot tell whether the first frame was sent.
+At 64 unconfirmed deliveries, BaSyx closes the connection to release the AMQP
+session's retained state and reconnects on the next attempt. An event may
+have reached the broker before a timeout, so retries can produce duplicates.
 
 Pending events stay in PostgreSQL without expiry and retry indefinitely. Allow
 capacity for the expected outage; a failed event delays later events for the same
