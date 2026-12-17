@@ -1,0 +1,11 @@
+kind: fixed
+body: >-
+  A PUT of a Submodel element whose body changes its idShort no longer fails
+  with 500 when ABAC is enforced. The access check after the write now uses the
+  renamed path, so the rename succeeds when the renamed element matches the
+  rules and is denied with 403 otherwise.
+time: 2026-12-11T12:00:00+01:00
+custom:
+    Impact: Low
+    PullRequest: 991
+    SecurityImpact: None.
