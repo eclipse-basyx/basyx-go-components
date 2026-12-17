@@ -186,7 +186,8 @@ func expectReservation(mock sqlmock.Sqlmock, seq ...int) {
 	for _, id := range seq {
 		args = append(args, id)
 	}
-	mock.ExpectExec("UPDATE.*claim_id.*next_attempt_at.*statement_timestamp").WithArgs(args...).WillReturnResult(sqlmock.NewResult(0, int64(len(seq))))
+	mock.ExpectExec(`UPDATE.*claim_id.*next_attempt_at.*statement_timestamp\(\) \+ INTERVAL '30 seconds'`).
+		WithArgs(args...).WillReturnResult(sqlmock.NewResult(0, int64(len(seq))))
 	mock.ExpectCommit()
 }
 
