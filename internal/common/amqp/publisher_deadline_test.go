@@ -294,6 +294,33 @@ func TestPublisherBacksOffAfterPeerCloses(t *testing.T) {
 	require.ErrorContains(t, p.Publish(t.Context(), routing, []byte(`{}`)), "AMQP-PUBLISH-BACKOFF")
 }
 
+func TestIdleConnectionBackoffReset(t *testing.T) {
+	for _, tc := range []struct {
+		idle     time.Duration
+		minDelay time.Duration
+	}{
+		{time.Minute - time.Nanosecond, 2 * time.Second},
+		{time.Minute, time.Second},
+	} {
+		t.Run(tc.idle.String(), func(t *testing.T) {
+			p, peer := unstartedPublisherWithPeerLimit(t, 0xffffffff)
+			clock := time.Now()
+			p.now = func() time.Time { return clock }
+			p.connectFailures = 1
+			p.start()
+
+			// The loop releases the gate after recording the session start time.
+			p.gate <- struct{}{}
+			clock = clock.Add(tc.idle)
+			<-p.gate
+			require.NoError(t, peer.Close())
+			require.Eventually(t, func() bool { return p.RetryAfter() > 0 }, time.Second, time.Millisecond)
+			require.GreaterOrEqual(t, p.RetryAfter(), tc.minDelay)
+			require.LessOrEqual(t, p.RetryAfter(), tc.minDelay*3/2)
+		})
+	}
+}
+
 func TestSuccessfulSenderResetsBackoff(t *testing.T) {
 	p, _ := publisherWithBlockedPeer(t)
 	p.connectFailures = 3
@@ -325,6 +352,14 @@ func publisherWithBlockedPeer(t *testing.T) (*Publisher, net.Conn) {
 
 func publisherWithPeerLimit(t *testing.T, limit uint64) (*Publisher, net.Conn) {
 	t.Helper()
+	p, peer := unstartedPublisherWithPeerLimit(t, limit)
+	p.start()
+	require.Eventually(t, p.Connected, time.Second, time.Millisecond)
+	return p, peer
+}
+
+func unstartedPublisherWithPeerLimit(t *testing.T, limit uint64) (*Publisher, net.Conn) {
+	t.Helper()
 	client, peer := net.Pipe()
 	t.Cleanup(func() { _ = peer.Close(); _ = client.Close() })
 	handshake := make(chan error, 1)
@@ -342,8 +377,6 @@ func publisherWithPeerLimit(t *testing.T, limit uint64) (*Publisher, net.Conn) {
 	p := newPublisher(t.Context(), "amqp://127.0.0.1:1", nil)
 	p.conn, p.session = p.trackConnection(conn), session
 	p.senders = map[string]*publisherSender{"test": newPublisherSender(sender)}
-	p.start()
-	require.Eventually(t, p.Connected, time.Second, time.Millisecond)
 	t.Cleanup(func() {
 		_ = peer.Close()
 		stop, cancelStop := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
