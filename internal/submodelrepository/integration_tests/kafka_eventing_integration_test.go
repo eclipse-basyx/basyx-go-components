@@ -238,12 +238,14 @@ func (p pendingKafkaPublisher) PublishAsync(ctx context.Context, _ json.RawMessa
 func TestKafkaOutboxBatchLocksOnlyFittingKeys(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
+		keys  string
 		sizes []int
 		next  int
 	}{
-		{"eight independent keys", make([]int, 9), 8},
-		{"cumulative byte budget", []int{600 << 10, 600 << 10}, 1},
-		{"oversized first message", []int{1200 << 10, 0}, 1},
+		{"eight independent keys", "abcdefghi", make([]int, 9), 8},
+		{"cumulative byte budget", "ab", []int{600 << 10, 600 << 10}, 1},
+		{"oversized first message", "ab", []int{1200 << 10, 0}, 1},
+		{"large successor leaves space for another key", "abbcd", []int{0, 0, 1200 << 10, 0, 1200 << 10}, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := mqttTestDB(t)
@@ -251,7 +253,7 @@ func TestKafkaOutboxBatchLocksOnlyFittingKeys(t *testing.T) {
 			cfg := kafkaConfig()
 			var records []events.FeedRecord
 			for i, size := range tc.sizes {
-				key := fmt.Sprintf("key-%d", i)
+				key := fmt.Sprintf("key-%c", tc.keys[i])
 				event, err := events.NewBuilder(events.DefaultConfig()).PCN(cfg.SinkID, nil, map[string]any{"description": strings.Repeat("x", size)})
 				require.NoError(t, err)
 				records = append(records, kafkaEnqueueEvent(t, db, cfg, key, event, true))

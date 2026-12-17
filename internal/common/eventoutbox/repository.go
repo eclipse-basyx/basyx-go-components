@@ -188,16 +188,17 @@ func claimAfter(ctx context.Context, tx *sql.Tx, sink, afterKey string) (deliver
 func additionalClaims(sink, afterKey string, remaining int) (string, []any, error) {
 	key, seq := goqu.C("ordering_key"), goqu.C("seq")
 	size := goqu.L("octet_length(?) + octet_length(?) + octet_length(?::text)", key, goqu.C("envelope"), goqu.C("routing"))
-	nearby := dialect.From(table).Select(key, seq, size.As("bytes")).
+	nearby := dialect.From(table).Select(key, seq, "next_attempt_at", size.As("bytes")).
 		Where(goqu.C("sink_id").Eq(sink), key.Gt(afterKey)).
 		Order(key.Asc(), seq.Asc()).Limit(batchSize - 1)
-	// Pick the oldest row before filtering on retry time or skipping locks.
-	heads := dialect.From(nearby.As("nearby")).Distinct(key).
-		Select(seq, goqu.SUM("bytes").Over(goqu.W().OrderBy(key.Asc(), seq.Asc())).As("total")).
-		Order(key.Asc(), seq.Asc())
-	fitting := dialect.From(heads.As("heads")).Select(seq).Where(goqu.C("total").Lte(remaining))
+	// Pick the oldest row before filtering on retry time or counting bytes.
+	heads := dialect.From(nearby.As("nearby")).Distinct(key).Order(key.Asc(), seq.Asc())
+	due := goqu.C("next_attempt_at").Lte(goqu.Func("statement_timestamp"))
+	sized := dialect.From(heads.As("heads")).Where(due).
+		Select(seq, goqu.SUM("bytes").Over(goqu.W().OrderBy(key.Asc())).As("total"))
+	fitting := dialect.From(sized.As("sized")).Select(seq).Where(goqu.C("total").Lte(remaining))
 	return dialect.From(table).Select(seq, "envelope", "routing", "attempts", key).
-		Where(seq.In(fitting), goqu.C("next_attempt_at").Lte(goqu.Func("statement_timestamp"))).
+		Where(seq.In(fitting), due).
 		Order(key.Asc()).ForUpdate(goqu.SkipLocked).Prepared(true).ToSQL()
 }
 
