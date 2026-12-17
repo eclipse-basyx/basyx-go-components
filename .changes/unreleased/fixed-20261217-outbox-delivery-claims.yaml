@@ -1,0 +1,7 @@
+kind: fixed
+body: Stop services sharing the database, take a restorable backup and run the Configuration Service for schema v1.2.6. Replace the amqpoutbox binary and update its database grants. AMQP, MQTT and Kafka workers now release database connections before waiting for broker acknowledgements. Another worker can retry abandoned deliveries after the 30-second claim expires.
+time: 2026-12-17T23:31:30.799843+01:00
+custom:
+    Impact: High
+    PullRequest: 1011
+    SecurityImpact: None.

@@ -162,7 +162,9 @@ configuration on all replicas and keep the original sink ID. Check that the
 new destination's consumers may receive the old events. A retry can deliver
 a duplicate if the original acknowledgement was lost.
 
-Build the command from the repository root.
+Build the command from the same version as the backend. Older binaries
+can change deliveries while a worker is sending them. From the repository
+root, run the following command.
 
 ```sh
 go build -o amqpoutbox ./cmd/amqpoutbox
@@ -175,7 +177,8 @@ database privileges directly. Grant only the permissions needed on
 `event_outbox` to a trusted operator.
 
 - All commands need `SELECT (sink_id, routing, seq, event_id, attempts)`.
-- Retry also needs `UPDATE (routing, attempts, next_attempt_at)`.
+- Retry and discard also need `SELECT (claim_id, next_attempt_at)`.
+- Retry also needs `UPDATE (routing, attempts, next_attempt_at, claim_id)`.
 - Discard also needs `DELETE`. This privilege allows deleting any row in the
   table, so keep it separate from the retry role.
 
@@ -203,7 +206,9 @@ To permanently drop the selected deliveries, use the separate discard command.
 
 Review the loss count and type the exact phrase shown, for example `DISCARD 3`.
 Press Enter without a phrase to cancel. No transaction stays open at the
-prompt. A delivery removed or rerouted during confirmation cancels the entire
-batch. New arrivals stay untouched. Preview again after a conflict or if more
-rows remain. A rare address can require a scan of the outbox. Both the preview
-and the write have a 30-second timeout.
+prompt. The command cancels the entire batch if a selected delivery is
+actively claimed, removed or rerouted when you confirm. New arrivals stay
+untouched. After a worker crash, a claim expires 30 seconds after it began.
+Preview again after a conflict or if more rows remain. A rare address can
+require a scan of the outbox. Both the preview and the write have a
+30-second timeout.

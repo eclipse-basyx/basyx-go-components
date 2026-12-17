@@ -170,7 +170,10 @@ func apply(ctx context.Context, db *sql.DB, scope *goqu.SelectDataset, batch []p
 	for _, row := range batch {
 		keys = append(keys, goqu.Ex{"seq": row.seq, "event_id": row.id})
 	}
-	selected := scope.Where(goqu.Or(keys...))
+	// Do not reroute or discard an event while a worker awaits its outcome.
+	selected := scope.Where(goqu.Or(keys...), goqu.Or(
+		goqu.C("claim_id").IsNull(), goqu.C("next_attempt_at").Lte(goqu.Func("statement_timestamp")),
+	))
 	var query string
 	var params []any
 	var err error
@@ -178,6 +181,7 @@ func apply(ctx context.Context, db *sql.DB, scope *goqu.SelectDataset, batch []p
 		query, params, err = selected.Delete().ToSQL()
 	} else {
 		query, params, err = selected.Update().Set(goqu.Record{
+			"claim_id":        nil,
 			"routing":         goqu.L("?::jsonb", target),
 			"attempts":        0,
 			"next_attempt_at": goqu.Func("statement_timestamp"),
