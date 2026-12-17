@@ -1,0 +1,7 @@
+kind: fixed
+body: Idle outbox workers now check the earliest retry for each sink without scanning every ordering key.
+time: 2026-12-17T20:36:03.147807+01:00
+custom:
+    Impact: Low
+    PullRequest: 1009
+    SecurityImpact: None.
