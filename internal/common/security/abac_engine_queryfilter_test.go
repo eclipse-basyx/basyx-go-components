@@ -29,6 +29,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
@@ -267,5 +268,24 @@ func TestQueryFilter_FilterExpressionEntriesFor_PropagatesMatchFlag(t *testing.T
 	}
 	if !entries[0].Predicate.Match {
 		t.Fatalf("expected Match=true for fragment entry")
+	}
+}
+
+func TestPolicyRejectsUnrelatedMatchLists(t *testing.T) {
+	t.Parallel()
+	const invalid = `{"$match":[
+ {"$eq":[{"$field":"$sme.X[].id#value"},{"$strVal":"B-17"}]},
+ {"$eq":[{"$field":"$sme.Y[].status#value"},{"$strVal":"ready"}]}]}`
+	for _, conditions := range []string{
+		`"FORMULA":` + invalid,
+		`"FORMULA":{"$boolean":true},"FILTER":{"FRAGMENT":"$sme.X[]","CONDITION":` + invalid + `}`,
+	} {
+		policy := `{"AllAccessPermissionRules":{"rules":[{
+   "ACL":{"ATTRIBUTES":[{"GLOBAL":"ANONYMOUS"}],"RIGHTS":["READ"],"ACCESS":"ALLOW"},
+   "OBJECTS":[{"ROUTE":"/submodels"}],` + conditions + `}]}}`
+		_, err := ParseAccessModel([]byte(policy), nil, "")
+		if err == nil || !strings.Contains(err.Error(), "GRAMMAR-MATCH-LIST") {
+			t.Fatalf("expected incompatible $match lists, got %v", err)
+		}
 	}
 }

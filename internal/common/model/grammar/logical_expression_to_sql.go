@@ -2715,11 +2715,7 @@ func (le *LogicalExpression) EvaluateToExpression(collector *ResolvedFieldPathCo
 	}
 
 	if len(le.Match) > 0 {
-		predicate, err := evaluateMatchExpressions(le.Match, collector)
-		if err != nil {
-			return nil, nil, err
-		}
-		return predicate.apply(collector)
+		return evaluateLogicalMatch(le.Match, collector)
 	}
 
 	if le.BoolCast != nil {
@@ -2896,26 +2892,6 @@ func (le *LogicalExpression) EvaluateToExpressionWithNegatedFragments(
 	return goqu.Or(mainExpr, fragmentGuard), resolved, nil
 }
 
-// evaluateMatchExpressions renders the terms of a $match that must hold for the same element.
-func evaluateMatchExpressions(match []MatchExpression, collector *ResolvedFieldPathCollector) (resolvedSQLPredicate, error) {
-	if len(match) == 0 {
-		return resolvedSQLPredicate{}, fmt.Errorf("GRAMMAR-SQLMATCH-EMPTY: match expression list is empty")
-	}
-	var expressions []exp.Expression
-	var predicate resolvedSQLPredicate
-	for i, m := range match {
-		child, err := evaluateMatchExpressionSQL(m, collector)
-		if err != nil {
-			return resolvedSQLPredicate{}, fmt.Errorf("GRAMMAR-SQLMATCH-EVALTERM: error evaluating match expression at index %d: %w", i, err)
-		}
-		expressions = append(expressions, child.expression)
-		predicate.fields = append(predicate.fields, child.fields...)
-		predicate.mayBeUnknown = predicate.mayBeUnknown || child.mayBeUnknown
-	}
-	predicate.expression = goqu.And(expressions...)
-	return predicate, nil
-}
-
 // evaluateMatchExpressionSQL renders one $match term as an SQL predicate.
 func evaluateMatchExpressionSQL(me MatchExpression, collector *ResolvedFieldPathCollector) (resolvedSQLPredicate, error) {
 	if me.Indeterminate {
@@ -2953,9 +2929,6 @@ func evaluateMatchExpressionSQL(me MatchExpression, collector *ResolvedFieldPath
 	}
 	if len(me.Regex) > 0 {
 		return evaluateMatchStringOperation(me.Regex, "$regex", collector)
-	}
-	if len(me.Match) > 0 {
-		return evaluateMatchExpressions(me.Match, collector)
 	}
 	return resolvedSQLPredicate{}, fmt.Errorf("GRAMMAR-SQLMATCH-NOOPERATION: match expression has no valid operation")
 }
