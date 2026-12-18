@@ -305,6 +305,8 @@ func validateMatchPaths(terms []MatchExpression) error {
 	prefixes := make(map[int]string)
 	indices := make(map[string]string)
 	incompatible := func(field ModelStringPattern) bool {
+		// Expand implicit selectors on this copy, just as SQL generation does.
+		normalizeSemanticShorthand(&Value{Field: &field})
 		if ModelFieldRoot(field) != "$sme" {
 			otherList = otherList || strings.Contains(string(field), smeListWildcard)
 			return false
