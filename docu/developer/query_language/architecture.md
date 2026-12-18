@@ -688,8 +688,10 @@ Distinct SME paths must share a list wildcard. An unqualified `$sme#value`
 cannot identify the item. A scalar `$sm#idShort` can constrain its Submodel.
 Wildcards at the same depth must identify the same list, including attributes
 after `#`. For example, `A[].x#semanticId.keys[]` and `A[].y#semanticId.keys[]`
-refer to different key lists. BaSyx also rejects a fixed index
-and a wildcard for the same list in one logical `$match`. Part 2 does not
+refer to different key lists. Two fixed paths such as `Lots[].Parts[0]`
+and `Lots[].Parts[1]` can read different parts of the same lot. Attribute
+selectors on the same element still share a row. BaSyx rejects a fixed
+index and a wildcard for the same list in one logical `$match`. Part 2 does not
 specify how to combine these selectors. Queries with incompatible paths
 return HTTP 422 with a Result. Policy loading rejects the same combinations.
 Use `$and` for independent comparisons, or put each list's conditions in

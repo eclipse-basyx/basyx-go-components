@@ -303,6 +303,16 @@ func TestMatchValidatesCompleteFieldIdentifiers(t *testing.T) {
 	}
 }
 
+func TestMatchAllowsFixedItemsWithinOneParent(t *testing.T) {
+	t.Parallel()
+	expr := parseLogicalExpression(t, `{"$match":[
+		{"$eq":[{"$field":"$sme.Lots[].Parts[0].serial#value"},{"$strVal":"S1"}]},
+		{"$eq":[{"$field":"$sme.Lots[].Parts[1].serial#value"},{"$strVal":"S2"}]}]}`)
+	if err := AssertLogicalExpressionConstraints(expr); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMatchIndependentTermStaysOutsideTheListScope(t *testing.T) {
 	t.Parallel()
 

@@ -571,6 +571,14 @@ func TestQueryMatchCorrelatesSiblingListElements(t *testing.T) {
 			equalsCondition("$sme.Lots[].Parts[].serial#value", "S2"),
 			equalsCondition("$sme.Lots[].Parts[].state#value", "ok"),
 		), returned: true},
+		{name: "FixedPartsWithinOneLot", condition: match(
+			equalsCondition("$sme.Lots[].Parts[0].serial#value", "S1"),
+			equalsCondition("$sme.Lots[].Parts[1].serial#value", "S2"),
+		), returned: true},
+		{name: "FixedPartsInDifferentLots", condition: match(
+			equalsCondition("$sme.Lots[].Parts[0].serial#value", "S1"),
+			equalsCondition("$sme.Lots[].Parts[1].serial#value", "S3"),
+		), returned: false},
 		{name: "NestedListPartOfAnotherLot", condition: match(
 			equalsCondition("$sme.Lots[].lotNo#value", "L1"),
 			equalsCondition("$sme.Lots[].Parts[].serial#value", "S3"),

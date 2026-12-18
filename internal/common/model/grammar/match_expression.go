@@ -348,7 +348,7 @@ func incompatibleMatchIndices(path string, prefixes map[int]string, indices map[
 			return true
 		}
 		prefix, index := path[:i], path[i:i+end+1]
-		if prev, seen := indices[prefix]; seen && prev != index {
+		if prev, seen := indices[prefix]; seen && conflictingMatchSelectors(prefix, prev, index) {
 			return true
 		}
 		indices[prefix] = index
@@ -363,4 +363,10 @@ func incompatibleMatchIndices(path string, prefixes map[int]string, indices map[
 		depth++
 	}
 	return false
+}
+
+// Separate fixed SME paths can read different children of the same parent.
+// Attribute selectors after # still bind to a single row within an SME.
+func conflictingMatchSelectors(prefix, previous, current string) bool {
+	return previous != current && (previous == smeListWildcard || current == smeListWildcard || strings.Contains(prefix, "#"))
 }
