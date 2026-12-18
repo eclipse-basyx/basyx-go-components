@@ -1,0 +1,7 @@
+kind: added
+body: 'Delegated operation invocations can now use OAuth 2.0 Token Exchange (RFC 8693). When `general.delegation.tokenExchange.tokenEndpoint` is set, the Submodel Repository exchanges the caller''s bearer token at the configured token endpoint and forwards the exchanged token to the delegation target instead of the original token. The exchange authenticates with `clientId` and a client secret from `clientSecret` or `clientSecretPath`, and can request a `targetAudience` and `scopes`. Without this configuration, the caller''s token is forwarded unchanged as before.'
+time: 2026-12-09T12:00:00.000000+01:00
+custom:
+    Impact: Low
+    PullRequest: 978
+    SecurityImpact: 'Delegation targets can receive a token restricted to a configured audience and scopes instead of the caller''s original token, which reduces the privileges exposed to downstream services. If the exchange fails, the invocation fails instead of falling back to the original token.'

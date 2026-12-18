@@ -469,9 +469,12 @@ func doTrustedDelegatedOperationCall(
 	}
 
 	request.Header.Set("Content-Type", "application/json")
-	authorizationHeader := common.AuthorizationHeaderFromContext(ctx)
-	if strings.TrimSpace(authorizationHeader) != "" {
-		request.Header.Set("Authorization", authorizationHeader)
+	outboundAuthorization, authErr := resolveOutboundAuthorization(ctx)
+	if authErr != nil {
+		return 0, nil, fmt.Errorf("SMREPO-DOOPDELG-AUTHHEADER %w", authErr)
+	}
+	if strings.TrimSpace(outboundAuthorization) != "" {
+		request.Header.Set("Authorization", outboundAuthorization)
 	}
 
 	// #nosec G107,G704 -- delegation requests use a guarded transport that allowlists and pins the resolved IP before dialing.

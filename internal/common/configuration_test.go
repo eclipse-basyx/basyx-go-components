@@ -1291,6 +1291,44 @@ func TestDelegatedOperationResponseLimitConfiguration(t *testing.T) {
 	}
 }
 
+func TestDelegationTokenExchangeConfiguration(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		cfg, err := LoadConfig("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.General.Delegation.TokenExchange.TokenEndpoint != "" {
+			t.Fatalf("expected empty default token endpoint, got %q", cfg.General.Delegation.TokenExchange.TokenEndpoint)
+		}
+	})
+
+	t.Run("YAML", func(t *testing.T) {
+		cfg, err := LoadConfig(writeTempConfig(t, "general:\n  delegation:\n    tokenExchange:\n      tokenEndpoint: http://kc/yaml\n      clientId: yaml-client\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx := cfg.General.Delegation.TokenExchange
+		if tx.TokenEndpoint != "http://kc/yaml" || tx.ClientID != "yaml-client" {
+			t.Fatalf("unexpected YAML token exchange config: %+v", tx)
+		}
+	})
+
+	t.Run("environment", func(t *testing.T) {
+		t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_TOKENENDPOINT", "http://kc/env")
+		t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_CLIENTID", "env-client")
+		t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_CLIENTSECRET", "env-secret")
+		t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_TARGETAUDIENCE", "env-audience")
+		cfg, err := LoadConfig("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx := cfg.General.Delegation.TokenExchange
+		if tx.TokenEndpoint != "http://kc/env" || tx.ClientID != "env-client" || tx.ClientSecret != "env-secret" || tx.TargetAudience != "env-audience" {
+			t.Fatalf("unexpected environment token exchange config: %+v", tx)
+		}
+	})
+}
+
 func TestValidateHistoryAndEventingConfigAcceptsCompleteS3EvidenceConfig(t *testing.T) {
 	cfg := Config{
 		JWS: JWSConfig{PrivateKeyPath: "fallback-key.pem"},
