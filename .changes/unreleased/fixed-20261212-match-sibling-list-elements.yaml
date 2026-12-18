@@ -1,14 +1,16 @@
 kind: fixed
 body: >-
-  A logical $match whose conditions read different Submodel Elements of the same
-  list item, such as $sme.Batches[].id#value and $sme.Batches[].status#value, is
-  now true when one item of the list satisfies all conditions. Previously all
-  conditions were bound to one element row, so such a $match was always false.
-  Paths that share no list wildcard, including a concrete index next to a
-  wildcard, are evaluated independently within the same resource. A $match that
-  reads at most one element path is evaluated as before.
+  Logical $match in query conditions and ABAC formulas now matches sibling
+  Submodel Elements within one list item, including nested lists. Shell
+  queries keep the list and its Submodel conditions together. Queries with
+  incompatible SME paths return HTTP 422. Before upgrading, replace $match
+  with $and for independent paths, including mixed fixed and wildcard indices.
 time: 2026-12-12T22:00:00+01:00
 custom:
-    Impact: Low
+    Impact: High
     PullRequest: 994
-    SecurityImpact: ABAC formulas using a logical $match over sibling list elements never permitted access before; they now permit it when a single list item satisfies all conditions. Conditions that only hold on different items still deny access.
+    SecurityImpact: >-
+      Check ABAC policies before upgrading. A sibling $match can now permit
+      access when one item satisfies all terms. A negated match can stop
+      permitting access. Policies with incompatible list paths fail validation
+      on load, including stored policies.

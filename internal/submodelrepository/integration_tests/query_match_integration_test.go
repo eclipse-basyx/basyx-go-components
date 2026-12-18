@@ -575,14 +575,6 @@ func TestQueryMatchCorrelatesSiblingListElements(t *testing.T) {
 			equalsCondition("$sme.Lots[].lotNo#value", "L1"),
 			equalsCondition("$sme.Lots[].Parts[].serial#value", "S3"),
 		), returned: false},
-		{name: "NoSharedWildcardOnlySharesTheSubmodel", condition: match(
-			equalsCondition("$sme.Info#value", "plant-1"),
-			equalsCondition("$sme.Batches[].status#value", "ready"),
-		), returned: true},
-		{name: "ConcreteIndexDoesNotShareTheWildcardItem", condition: match(
-			equalsCondition("$sme.Batches[1].id#value", "B-18"),
-			equalsCondition("$sme.Batches[].status#value", "ready"),
-		), returned: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -659,5 +651,27 @@ func siblingMatchItem(elements ...any) map[string]any {
 	return map[string]any{
 		"modelType": "SubmodelElementCollection",
 		"value":     elements,
+	}
+}
+
+// Part 2, Match of Elements in Lists, Note 1 and Query Evaluation Semantics.
+func TestQueryRejectsIncompatibleMatchScopes(t *testing.T) {
+	for _, other := range []string{"$sme.Lots[].lotNo#value", "$sme.Batches[1].id#value"} {
+		status, body, err := requestJSON(http.MethodPost, submodelRepositoryBaseURL+"/query/submodels", map[string]any{
+			"$condition": map[string]any{"$match": []any{
+				equalsCondition("$sme.Batches[].status#value", "ready"),
+				equalsCondition(other, "B-18"),
+			}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusUnprocessableEntity, status, string(body))
+		var result struct {
+			Messages []struct {
+				Text string `json:"text"`
+			} `json:"messages"`
+		}
+		require.NoError(t, json.Unmarshal(body, &result))
+		require.NotEmpty(t, result.Messages)
+		require.Contains(t, result.Messages[0].Text, "$match")
 	}
 }

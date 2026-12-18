@@ -42,11 +42,6 @@ const issueMatchRaw = `{"$match":[
 	{"$eq":[{"$field":"$sme.Batches[].id#value"},{"$strVal":"B-17"}]},
 	{"$eq":[{"$field":"$sme.Batches[].status#value"},{"$strVal":"ready"}]}]}`
 
-// issueMatchWhere is the expected condition for issueMatchRaw on a Submodel
-// root: one EXISTS over the Batches item rows and one EXISTS per path group
-// over the descendants of that item.
-const issueMatchWhere = `EXISTS (SELECT 1 FROM (SELECT "submodel_element"."submodel_id" AS "authorization_group_key", "submodel_element"."submodel_id" AS "submodel_id", "submodel_element"."idshort_path" AS "idshort_path" FROM "submodel_element" AS "submodel_element" WHERE "submodel_element"."idshort_path" ~ '^Batches\[[0-9]+\]$') AS "match_scope_1" WHERE (("match_scope_1"."authorization_group_key" = "submodel"."id") AND (EXISTS (SELECT 1 FROM "submodel_element" AS "submodel_element" LEFT JOIN "multilanguage_property_value" ON ("multilanguage_property_value"."submodel_element_id" = "submodel_element"."id") LEFT JOIN "property_element" ON ("property_element"."id" = "submodel_element"."id") WHERE (("submodel_element"."submodel_id" = "submodel"."id") AND (((("submodel_element"."submodel_id" = "match_scope_1"."submodel_id") AND ("submodel_element"."idshort_path" LIKE (REPLACE(REPLACE(REPLACE("match_scope_1"."idshort_path", '!', '!!'), '%', '!%'), '_', '!_') || '.%') ESCAPE '!' OR "submodel_element"."idshort_path" LIKE (REPLACE(REPLACE(REPLACE("match_scope_1"."idshort_path", '!', '!!'), '%', '!%'), '_', '!_') || '[%]%') ESCAPE '!')) AND COALESCE(property_element.value_text, property_element.value_num::text, property_element.value_bool::text, multilanguage_property_value.text) = 'B-17') AND "submodel_element"."idshort_path" ~ '^Batches\[[0-9]+\]\.id$'))) AND EXISTS (SELECT 1 FROM "submodel_element" AS "submodel_element" LEFT JOIN "multilanguage_property_value" ON ("multilanguage_property_value"."submodel_element_id" = "submodel_element"."id") LEFT JOIN "property_element" ON ("property_element"."id" = "submodel_element"."id") WHERE (("submodel_element"."submodel_id" = "submodel"."id") AND (((("submodel_element"."submodel_id" = "match_scope_1"."submodel_id") AND ("submodel_element"."idshort_path" LIKE (REPLACE(REPLACE(REPLACE("match_scope_1"."idshort_path", '!', '!!'), '%', '!%'), '_', '!_') || '.%') ESCAPE '!' OR "submodel_element"."idshort_path" LIKE (REPLACE(REPLACE(REPLACE("match_scope_1"."idshort_path", '!', '!!'), '%', '!%'), '_', '!_') || '[%]%') ESCAPE '!')) AND COALESCE(property_element.value_text, property_element.value_num::text, property_element.value_bool::text, multilanguage_property_value.text) = 'ready') AND "submodel_element"."idshort_path" ~ '^Batches\[[0-9]+\]\.status$'))))))`
-
 type matchCharacterizationMode struct {
 	name      string
 	collector func(t *testing.T) *ResolvedFieldPathCollector
@@ -188,8 +183,14 @@ func TestMatchSiblingListElementsShareListItem(t *testing.T) {
 	t.Parallel()
 
 	got := renderMatchSQLForRoot(t, issueMatchRaw, "$sm")
-	if got != issueMatchWhere {
-		t.Fatalf("unexpected SQL for sibling list elements:\nwant %s\ngot  %s", issueMatchWhere, got)
+	for _, suffix := range []string{".id", ".status"} {
+		want := `"submodel_element"."idshort_path" = ("match_scope_1"."idshort_path" || '` + suffix + `')`
+		if !strings.Contains(got, want) {
+			t.Errorf("missing indexed equality %s in %s", want, got)
+		}
+	}
+	if strings.Contains(got, " LIKE ") {
+		t.Errorf("fixed suffixes should use equality: %s", got)
 	}
 }
 
@@ -226,8 +227,8 @@ func TestMatchNestedListScopes(t *testing.T) {
 		`'^A\[[0-9]+\]\.B\[[0-9]+\]$'`: 1,
 		`("match_scope_2"."submodel_id" = "match_scope_1"."submodel_id")`: 1,
 		// x and y correlate to the inner item, z and the inner item to the outer one.
-		`REPLACE(REPLACE(REPLACE("match_scope_2"."idshort_path"`: 4,
-		`REPLACE(REPLACE(REPLACE("match_scope_1"."idshort_path"`: 4,
+		`"match_scope_2"."idshort_path" || '`: 2,
+		`"match_scope_1"."idshort_path" || '`: 1,
 	} {
 		if got := strings.Count(got, want); got != count {
 			t.Errorf("want %d occurrences of %s, got %d", count, want, got)
@@ -251,32 +252,21 @@ func TestMatchGroupOnScopePathReadsTheItemRow(t *testing.T) {
 	}
 }
 
-func TestMatchWithoutSharedListWildcardOnlySharesTheSubmodel(t *testing.T) {
+func TestMatchRequiresCompatibleListPaths(t *testing.T) {
 	t.Parallel()
-
-	tests := []struct {
-		name  string
-		left  string
-		right string
-	}{
-		{name: "named elements", left: "$sme.A#value", right: "$sme.B#value"},
-		{name: "different lists", left: "$sme.X[].a#value", right: "$sme.Y[].b#value"},
-		{name: "concrete index and wildcard", left: "$sme.Batches[0].id#value", right: "$sme.Batches[].status#value"},
-	}
-	for _, test := range tests {
-		test := test
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			raw := fmt.Sprintf(`{"$match":[
-				{"$eq":[{"$field":%q},{"$strVal":"1"}]},
-				{"$eq":[{"$field":%q},{"$strVal":"2"}]}]}`, test.left, test.right)
-			got := renderMatchSQLForRoot(t, raw, "$sm")
-			left := renderMatchSQLForRoot(t, fmt.Sprintf(`{"$eq":[{"$field":%q},{"$strVal":"1"}]}`, test.left), "$sm")
-			right := renderMatchSQLForRoot(t, fmt.Sprintf(`{"$eq":[{"$field":%q},{"$strVal":"2"}]}`, test.right), "$sm")
-			if want := "(" + left + " AND " + right + ")"; got != want {
-				t.Fatalf("each path must be evaluated in its own EXISTS:\nwant %s\ngot  %s", want, got)
+	for _, pair := range [][2]string{
+		{"A", "B"}, {"X[].a", "Y[].b"}, {"A", "B[].x"}, {"Batches[0].id", "Batches[].status"},
+		{"A[].B[].x", "A[].C[].y"}, {"A[].B[1].x", "A[].B[].y"},
+		{"A[][].x", "A[][0].y"},
+	} {
+		for i := range pair {
+			raw := fmt.Sprintf(`{"$match":[{"$eq":[{"$field":"$sme.%s#value"},{"$strVal":"1"}]},
+    {"$match":[{"$eq":[{"$strCast":{"$field":"$sme.%s#value"}},{"$strVal":"2"}]}]}]}`, pair[i], pair[1-i])
+			expr := parseLogicalExpression(t, raw)
+			if err := AssertLogicalExpressionConstraints(expr); err == nil {
+				t.Errorf("accepted incompatible paths: %s", raw)
 			}
-		})
+		}
 	}
 }
 
@@ -289,7 +279,7 @@ func TestMatchIndependentTermStaysOutsideTheListScope(t *testing.T) {
 		{"$eq":[{"$field":"$sme.Batches[].status#value"},{"$strVal":"ready"}]}]}`, "$sm")
 	independent := renderMatchSQLForRoot(t, `{"$match":[{"$eq":[{"$field":"$sm#idShort"},{"$strVal":"MatchRepro"}]}]}`, "$sm")
 
-	if want := "(" + independent + " AND " + issueMatchWhere + ")"; got != want {
+	if want := "(" + independent + " AND " + renderMatchSQLForRoot(t, issueMatchRaw, "$sm") + ")"; got != want {
 		t.Fatalf("an independent term must only share the submodel:\nwant %s\ngot  %s", want, got)
 	}
 }
@@ -316,8 +306,8 @@ func TestMatchNestedMatchIsFlattened(t *testing.T) {
 	got := renderMatchSQLForRoot(t, `{"$match":[
 		{"$eq":[{"$field":"$sme.Batches[].id#value"},{"$strVal":"B-17"}]},
 		{"$match":[{"$eq":[{"$field":"$sme.Batches[].status#value"},{"$strVal":"ready"}]}]}]}`, "$sm")
-	if got != issueMatchWhere {
-		t.Fatalf("nested $match terms must join the enclosing scope:\nwant %s\ngot  %s", issueMatchWhere, got)
+	if got != renderMatchSQLForRoot(t, issueMatchRaw, "$sm") {
+		t.Fatalf("nested $match terms must join the enclosing scope:\nwant %s\ngot  %s", renderMatchSQLForRoot(t, issueMatchRaw, "$sm"), got)
 	}
 }
 
@@ -325,7 +315,7 @@ func TestNegatedMatchOfSiblingsIsTheExactNegation(t *testing.T) {
 	t.Parallel()
 
 	got := renderMatchSQLForRoot(t, `{"$not":`+issueMatchRaw+`}`, "$sm")
-	if want := "NOT (" + issueMatchWhere + ")"; got != want {
+	if want := "NOT (" + renderMatchSQLForRoot(t, issueMatchRaw, "$sm") + ")"; got != want {
 		t.Fatalf("unexpected negation:\nwant %s\ngot  %s", want, got)
 	}
 }
@@ -338,21 +328,9 @@ func TestNegatedMatchOfSiblingsKeepsUnknownTermsInPolicies(t *testing.T) {
 		{"$gt":[{"$dateTimeCast":{"$field":"$sme.Batches[].status#value"}},{"$dateTimeVal":"2024-01-01T00:00:00Z"}]}]}}`
 	policy := renderMatchSQL(t, parseLogicalExpression(t, raw), mustCollectorForRoot(t, "$sm").ForAuthorizationPolicy())
 
-	// The item scope is rendered for its match and for its unknown result; the
-	// fallible status group in both copies keeps its own unknown result.
-	for want, count := range map[string]int{
-		`AS "match_scope_1"`: 2,
-		"WHEN EXISTS":        6,
-		"NULL::boolean":      3,
-	} {
-		if got := strings.Count(policy, want); got != count {
-			t.Errorf("want %d occurrences of %s, got %d:\n%s", count, want, got, policy)
-		}
+	if !strings.Contains(policy, "TRUE = ANY") || strings.Count(policy, `AS "match_scope_1"`) != 1 {
+		t.Fatalf("expected one three-valued query per list scope: %s", policy)
 	}
-	if !strings.HasPrefix(policy, "NOT (CASE  WHEN EXISTS (SELECT 1 FROM (SELECT") {
-		t.Errorf("the negation must apply to the three-valued item scope:\n%s", policy)
-	}
-
 	query := renderMatchSQLForRoot(t, raw, "$sm")
 	if strings.Contains(query, "CASE") || strings.Count(query, `AS "match_scope_1"`) != 1 {
 		t.Errorf("outside a policy the unknown result needs no CASE:\n%s", query)
@@ -378,7 +356,7 @@ func TestMatchScopeEscapesIDShortPathMetacharacters(t *testing.T) {
 	if strings.Contains(sql, list) {
 		t.Fatalf("idShort path text must not reach the SQL text:\n%s", sql)
 	}
-	if !strings.Contains(sql, `AS "match_scope_1"`) || !strings.Contains(sql, `ESCAPE '!'`) {
+	if !strings.Contains(sql, `AS "match_scope_1"`) || !containsArg(args, ".a") || !containsArg(args, ".b") {
 		t.Fatalf("sibling paths must share an escaped item scope:\n%s", sql)
 	}
 	for _, want := range []string{
@@ -401,30 +379,28 @@ func containsArg(args []interface{}, want string) bool {
 	return false
 }
 
-func TestMatchScopeTreeHelpers(t *testing.T) {
+func TestMatchUsesDeepestSharedList(t *testing.T) {
 	t.Parallel()
-
-	for _, test := range []struct {
-		path  string
-		start int
-		want  string
-	}{
-		{path: "Batches[].id", start: 0, want: "Batches[]"},
-		{path: "A[].B[].x", start: 3, want: "A[].B[]"},
-		{path: "A[]", start: 3, want: ""},
-		{path: "M[][]", start: 3, want: "M[][]"},
-		{path: "Batches[0].id", start: 0, want: ""},
-	} {
-		if got := nextListWildcardPrefix(test.path, test.start); got != test.want {
-			t.Errorf("nextListWildcardPrefix(%q, %d) = %q, want %q", test.path, test.start, got, test.want)
+	for _, path := range []string{"A[].B[]", "A[][]", "A[0].B[]"} {
+		raw := strings.ReplaceAll(issueMatchRaw, "Batches[]", path)
+		got := renderMatchSQLForRoot(t, raw, "$sm")
+		if strings.Count(got, `AS "match_scope_`) != 1 || !strings.Contains(got, smeIDShortPathRegex(path)) {
+			t.Errorf("wrong scope for %s: %s", path, got)
 		}
 	}
-	groups := []*matchPathGroup{{path: "A[].B[].x"}, {path: "A[].B[].y"}}
-	if got := longestSharedListWildcardPrefix(groups); got != "A[].B[]" {
-		t.Errorf("longestSharedListWildcardPrefix = %q, want A[].B[]", got)
-	}
-	groups = append(groups, &matchPathGroup{path: "A[].Bx[].y"})
-	if got := longestSharedListWildcardPrefix(groups); got != "A[]" {
-		t.Errorf("longestSharedListWildcardPrefix = %q, want A[]", got)
+}
+
+func TestNestedMatchPolicySQLGrowsOncePerScope(t *testing.T) {
+	t.Parallel()
+	var path string
+	var terms []string
+	for depth := 1; depth <= 6; depth++ {
+		path += ".A[]"
+		terms = append(terms, `{"$eq":[{"$field":"$sme`+path+`.p#value"},{"$strVal":"1"}]}`)
+		raw := `{"$not":{"$match":[` + strings.Join(terms, ",") + `,{"$gt":[{"$dateTimeCast":{"$field":"$sme` + path + `.q#value"}},{"$dateTimeVal":"2024-01-01T00:00:00Z"}]}]}}`
+		sql := renderMatchSQL(t, parseLogicalExpression(t, raw), mustCollectorForRoot(t, "$sm").ForAuthorizationPolicy())
+		if count := strings.Count(sql, `AS "match_scope_`); count != depth {
+			t.Fatalf("depth %d rendered %d list scopes", depth, count)
+		}
 	}
 }

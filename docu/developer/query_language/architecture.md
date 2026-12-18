@@ -672,33 +672,32 @@ fragment filters are applied on their own.
 
 #### Submodel Element paths in logical `$match`
 
-When the terms of a logical `$match` read more than one Submodel Element
-idShort path, the shared scope follows the list wildcards of those paths.
-Nested `$match` terms count as terms of the enclosing `$match`.
+[Part 2, Match of Elements in Lists](https://industrialdigitaltwin.io/aas-specifications/IDTA-01002/v3.2/query-language.html#_match_of_elements_in_lists)
+requires the comparisons to hold on the same list item. For example,
+`$sme.Batches[].id#value` and `$sme.Batches[].status#value` can read two
+different Property rows, but both must belong to one `Batches[i]`.
+In AAS Environment shell queries, the `$sm` conditions and the list must
+also belong to one referenced Submodel.
 
-1. Terms on the same idShort path read the same Submodel Element. A `$match`
-   with at most one idShort path is translated as one shared row, as before.
-2. A path prefix that ends in a list wildcard `[]` and is shared by at least
-   two different paths is a list item scope. The terms of those paths must
-   hold for the same item of that list. For example,
-   `$sme.Batches[].id#value` and `$sme.Batches[].status#value` must both hold
-   inside one item `Batches[i]`. Scopes nest: with `A[].B[].x`, `A[].B[].y`
-   and `A[].z`, `x` and `y` must hold in one item of `A[].B[]`, and that item
-   and `z` must belong to one item of `A[]`. A path equal to the scope path
-   reads the list item itself.
-3. Paths without a shared list wildcard, such as `A` and `B`, `X[].a` and
-   `Y[].b`, or a concrete index and a wildcard such as `Batches[0].id` and
-   `Batches[].status`, only share the evaluated resource: each is evaluated
-   on its own. Terms without an idShort path, such as `$sm` fields, are
-   evaluated the same way.
+For nested lists, `A[].B[].x` and `A[].B[].y` must hold in one `B` item.
+An additional condition on `A[].z` must hold on that item's parent.
+A nested logical `$match` keeps these bindings. Conditions on the same
+element still share its row, including any language or key bindings.
 
-The SQL translation selects the list item in an `EXISTS` subquery and
-evaluates each path in its own `EXISTS` over the descendants of that item.
-`$not` of such a `$match` is its exact negation, including unknown terms of
-ABAC conditions. These scopes apply where Submodel Element fields are
-translated into correlated subqueries: query conditions and ABAC formulas.
-Fragment filter conditions and row-local reads keep evaluating all terms on
-the current row.
+Distinct explicit SME paths must share a list wildcard. Wildcards at the
+same depth must identify the same list. BaSyx also rejects a fixed index
+and a wildcard for the same list in one logical `$match`. Part 2 does not
+specify how to combine these selectors. Queries with incompatible paths
+return HTTP 422 with a Result. Policy loading rejects the same combinations.
+Use `$and` for independent comparisons, or put each list's conditions in
+a separate `$match` under `$and`.
+
+In query conditions and ABAC formulas, SQL selects the item once per
+shared list level. Fixed suffixes use indexed path equality. A remaining
+wildcard uses the escaped descendant check. A guarded `$not` requires a
+visible item with the requested fields. Negated policies use SQL `ANY`
+to preserve an indeterminate cast without duplicating nested queries.
+Row-local and fragment collectors retain their existing correlation rules.
 
 ### Explicit row-local fragment matching
 

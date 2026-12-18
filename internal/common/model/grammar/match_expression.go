@@ -32,6 +32,8 @@ package grammar
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strings"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 )
@@ -282,4 +284,72 @@ func AssertMatchExpressionConstraints(obj MatchExpression) error {
 		}
 	}
 	return nil
+}
+
+type incompatibleMatchPaths struct{}
+
+func (incompatibleMatchPaths) Error() string {
+	return "GRAMMAR-MATCH-LIST: distinct $match Submodel Element paths must share the same list wildcard and compatible nested indices"
+}
+
+func (incompatibleMatchPaths) HTTPStatus() int { return http.StatusUnprocessableEntity }
+
+// Part 2, Match of Elements in Lists. Compare the original field paths before
+// simplification or visibility guards can remove or add operands.
+func validateMatchPaths(terms []MatchExpression) error {
+	if len(terms) == 0 {
+		return nil
+	}
+	var first string
+	prefixes := make(map[int]string)
+	indices := make(map[string]string)
+	incompatible := func(field ModelStringPattern) bool {
+		path, ok := smeIDShortPathFromField(string(field))
+		if !ok {
+			return false
+		}
+		if first == "" {
+			first = path
+		}
+		if path != first && (!strings.Contains(first, "[]") || !strings.Contains(path, "[]")) {
+			return true
+		}
+		return incompatibleMatchIndices(path, prefixes, indices)
+	}
+	for _, term := range terms {
+		if _, found := findMatchExpressionField(term, incompatible); found {
+			return incompatibleMatchPaths{}
+		}
+	}
+	return nil
+}
+
+// Record the selector used at each list and the list at each wildcard depth.
+// A fixed outer selector may precede a shared wildcard, e.g. A[0].B[].
+func incompatibleMatchIndices(path string, prefixes map[int]string, indices map[string]string) bool {
+	depth := 0
+	for i := 0; i < len(path); i++ {
+		if path[i] != '[' {
+			continue
+		}
+		end := strings.IndexByte(path[i:], ']')
+		if end < 0 {
+			return true
+		}
+		prefix, index := path[:i], path[i:i+end+1]
+		if prev, seen := indices[prefix]; seen && prev != index {
+			return true
+		}
+		indices[prefix] = index
+		i += end
+		if index != smeListWildcard {
+			continue
+		}
+		if prev, seen := prefixes[depth]; seen && prev != prefix {
+			return true
+		}
+		prefixes[depth] = prefix
+		depth++
+	}
+	return false
 }

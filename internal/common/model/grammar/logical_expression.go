@@ -416,6 +416,9 @@ func AssertLogicalExpressionRequired(obj LogicalExpression) error {
 
 // AssertLogicalExpressionConstraints checks if the values respects the defined constraints
 func AssertLogicalExpressionConstraints(obj LogicalExpression) error {
+	if err := validateMatchPaths(obj.Match); err != nil {
+		return err
+	}
 	for _, el := range obj.And {
 		if err := AssertLogicalExpressionConstraints(el); err != nil {
 			return err

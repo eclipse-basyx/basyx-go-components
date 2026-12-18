@@ -1468,54 +1468,7 @@ func buildInlineExistsExpression(resolved []ResolvedFieldPath, predicate exp.Exp
 	if err != nil {
 		return nil, err
 	}
-	ds, err := buildExistsJoinDataset(plan)
-	if err != nil {
-		return nil, err
-	}
 
-	groupKey, err := cfg.GroupKeyForBase(plan.BaseAlias)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.RootJoinKey == nil {
-		return nil, fmt.Errorf("missing root join key for EXISTS")
-	}
-	rootKey := cfg.RootJoinKey()
-	rootAlias := ""
-	if cfg.RootJoinKeyAlias != nil {
-		rootAlias = strings.TrimSpace(cfg.RootJoinKeyAlias())
-	}
-	aliasCollision := false
-	if rootAlias != "" {
-		for _, a := range plan.ExpandedAliases {
-			if a == rootAlias {
-				aliasCollision = true
-				break
-			}
-		}
-	}
-
-	whereExpr := andBindingsForResolvedFieldPaths(resolved, predicate)
-	matchExists, err := renderInlineExistsExpression(
-		ds,
-		plan,
-		groupKey,
-		rootKey,
-		whereExpr,
-		correlationMode,
-		collector,
-		aliasCollision,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	return matchExists, nil
-}
-
-// buildExistsJoinDataset selects 1 from the base table of plan and joins every
-// expanded alias after its dependencies.
-func buildExistsJoinDataset(plan existsJoinPlan) (*goqu.SelectDataset, error) {
 	d := goqu.Dialect("postgres")
 	ds := d.From(goqu.T(plan.BaseTable).As(plan.BaseAlias)).Select(goqu.L("1"))
 
@@ -1558,7 +1511,44 @@ func buildExistsJoinDataset(plan existsJoinPlan) (*goqu.SelectDataset, error) {
 		}
 	}
 
-	return ds, nil
+	groupKey, err := cfg.GroupKeyForBase(plan.BaseAlias)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.RootJoinKey == nil {
+		return nil, fmt.Errorf("missing root join key for EXISTS")
+	}
+	rootKey := cfg.RootJoinKey()
+	rootAlias := ""
+	if cfg.RootJoinKeyAlias != nil {
+		rootAlias = strings.TrimSpace(cfg.RootJoinKeyAlias())
+	}
+	aliasCollision := false
+	if rootAlias != "" {
+		for _, a := range plan.ExpandedAliases {
+			if a == rootAlias {
+				aliasCollision = true
+				break
+			}
+		}
+	}
+
+	whereExpr := andBindingsForResolvedFieldPaths(resolved, predicate)
+	matchExists, err := renderInlineExistsExpression(
+		ds,
+		plan,
+		groupKey,
+		rootKey,
+		whereExpr,
+		correlationMode,
+		collector,
+		aliasCollision,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return matchExists, nil
 }
 
 func visibilityWitnessForResolved(resolved []ResolvedFieldPath) exp.Expression {
@@ -2642,7 +2632,10 @@ func resolvedPredicateExists(
 	if err != nil {
 		return nil, err
 	}
-	return threeValuedExists(match, unknown), nil
+	return goqu.Case().
+		When(match, goqu.L("TRUE")).
+		When(unknown, goqu.L("NULL::boolean")).
+		Else(goqu.L("FALSE")), nil
 }
 
 func evaluateStandaloneBoolCast(
@@ -2899,26 +2892,6 @@ func (le *LogicalExpression) EvaluateToExpressionWithNegatedFragments(
 	return goqu.Or(mainExpr, fragmentGuard), resolved, nil
 }
 
-// evaluateMatchExpressions renders the terms of a $match that must hold for the same element.
-func evaluateMatchExpressions(match []MatchExpression, collector *ResolvedFieldPathCollector) (resolvedSQLPredicate, error) {
-	if len(match) == 0 {
-		return resolvedSQLPredicate{}, fmt.Errorf("GRAMMAR-SQLMATCH-EMPTY: match expression list is empty")
-	}
-	var expressions []exp.Expression
-	var predicate resolvedSQLPredicate
-	for i, m := range match {
-		child, err := evaluateMatchExpressionSQL(m, collector)
-		if err != nil {
-			return resolvedSQLPredicate{}, fmt.Errorf("GRAMMAR-SQLMATCH-EVALTERM: error evaluating match expression at index %d: %w", i, err)
-		}
-		expressions = append(expressions, child.expression)
-		predicate.fields = append(predicate.fields, child.fields...)
-		predicate.mayBeUnknown = predicate.mayBeUnknown || child.mayBeUnknown
-	}
-	predicate.expression = goqu.And(expressions...)
-	return predicate, nil
-}
-
 // evaluateMatchExpressionSQL renders one $match term as an SQL predicate.
 func evaluateMatchExpressionSQL(me MatchExpression, collector *ResolvedFieldPathCollector) (resolvedSQLPredicate, error) {
 	if me.Indeterminate {
@@ -2956,9 +2929,6 @@ func evaluateMatchExpressionSQL(me MatchExpression, collector *ResolvedFieldPath
 	}
 	if len(me.Regex) > 0 {
 		return evaluateMatchStringOperation(me.Regex, "$regex", collector)
-	}
-	if len(me.Match) > 0 {
-		return evaluateMatchExpressions(me.Match, collector)
 	}
 	return resolvedSQLPredicate{}, fmt.Errorf("GRAMMAR-SQLMATCH-NOOPERATION: match expression has no valid operation")
 }

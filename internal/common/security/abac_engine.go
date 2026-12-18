@@ -116,11 +116,32 @@ func ParseAccessModel(b []byte, apiRouter *api.Mux, basePath string) (*AccessMod
 // derives the semantic read rules. Every load path must use it, so stored
 // policies are checked like configured ones.
 func compileAccessModel(model *AccessModel) (*AccessModel, error) {
+	for i, rule := range model.rules {
+		if err := rule.validateExpressions(); err != nil {
+			return nil, fmt.Errorf("ABAC-COMPILE-EXPRESSION: rule %d: %w", i+1, err)
+		}
+	}
 	if err := prepareRuleRoutes(model.rules, model.basePath); err != nil {
 		return nil, err
 	}
 	model.semanticReadRules = buildSemanticReadRules(model.rules, model.basePath)
 	return model, nil
+}
+
+func (rule materializedRule) validateExpressions() error {
+	if rule.lexpr != nil {
+		if err := grammar.AssertLogicalExpressionConstraints(*rule.lexpr); err != nil {
+			return err
+		}
+	}
+	for _, filter := range rule.filterList {
+		if filter.CONDITION != nil {
+			if err := grammar.AssertLogicalExpressionConstraints(*filter.CONDITION); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // BasePath returns the access-model context path used to match IDENTIFIABLE routes.

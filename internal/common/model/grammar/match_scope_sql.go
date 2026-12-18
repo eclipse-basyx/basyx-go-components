@@ -33,19 +33,7 @@ import (
 	"github.com/doug-martin/goqu/v9/exp"
 )
 
-const (
-	// matchScopeAliasPrefix names the derived table that exposes the list item
-	// row of a $match scope to the conditions evaluated inside it.
-	matchScopeAliasPrefix = "match_scope_"
-	// matchScopeGroupKeyAlias is the projected group key of a scope row.
-	matchScopeGroupKeyAlias = "authorization_group_key"
-	// smeSubmodelIDColumn and smeIDShortPathColumn are the submodel element
-	// columns that correlate a descendant with its list item. A scope row
-	// exposes its own values under the same names.
-	smeSubmodelIDColumn  = "submodel_id"
-	smeIDShortPathColumn = "idshort_path"
-	smeListWildcard      = "[]"
-)
+const smeListWildcard = "[]"
 
 // matchPathGroup holds the terms of a logical $match that read the same SME
 // idShort path. path is empty for terms that read no SME element, such as
@@ -54,21 +42,16 @@ type matchPathGroup struct {
 	path         string
 	bindingAlias string
 	terms        []resolvedSQLPredicate
+	mayBeUnknown bool
 }
 
-// matchScope is a list item shared by at least two SME paths of a logical
-// $match. path is an idShort path prefix ending in a list wildcard; the root
-// scope has an empty path and stands for the evaluated resource itself.
+// All wildcards at the same depth must name one list (Part 2, Match of
+// Elements in Lists). Each level can therefore have at most one nested list.
 type matchScope struct {
 	path         string
-	bindingAlias string
-	members      []matchScopeMember
-}
-
-// matchScopeMember is either a path group or a nested scope.
-type matchScopeMember struct {
-	group *matchPathGroup
-	scope *matchScope
+	groups       []*matchPathGroup
+	nested       *matchScope
+	mayBeUnknown bool
 }
 
 // matchScopeRef names the rendered row of an enclosing scope.
@@ -77,45 +60,88 @@ type matchScopeRef struct {
 	path  string
 }
 
-// matchScopeRenderer renders a scope tree into correlated EXISTS subqueries.
+// matchScopeRenderer binds each list level to its own item row.
 type matchScopeRenderer struct {
-	collector *ResolvedFieldPathCollector
-	aliases   int
+	collector      *ResolvedFieldPathCollector
+	aliases        int
+	visibilityOnly bool
 }
 
-// evaluateLogicalMatch renders a logical $match.
-//
-// When all terms read at most one SME idShort path, or the collector does not
-// render SME fields through EXISTS, the terms are evaluated on one shared row
-// exactly as before. Otherwise terms are grouped by their SME path. Paths that
-// share a list wildcard prefix are evaluated inside one item of that list: a
-// scope EXISTS selects the item row and every path group becomes its own
-// EXISTS over the item's descendants. Groups without a shared wildcard and
-// terms without an SME path only share the evaluated resource.
+// evaluateLogicalMatch resolves each operand once. A single element still uses
+// the original shared row, including its language or reference key bindings.
 func evaluateLogicalMatch(match []MatchExpression, collector *ResolvedFieldPathCollector) (exp.Expression, []ResolvedFieldPath, error) {
-	predicate, err := evaluateMatchExpressions(match, collector)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !collector.rendersMatchScopes(predicate.fields) {
-		return predicate.apply(collector)
-	}
 	terms, err := flattenMatchTerms(match, collector)
 	if err != nil {
 		return nil, nil, err
 	}
-	groups, grouped := groupMatchTermsBySMEPath(terms)
+	predicate := combineMatchTerms(terms)
+	if !collector.rendersMatchScopes(predicate.fields) {
+		return predicate.apply(collector)
+	}
+	groups, context, grouped := groupMatchTermsBySMEPath(terms)
 	if !grouped {
 		return predicate.apply(collector)
 	}
-	root := &matchScope{}
-	populateMatchScope(root, groups)
-	renderer := matchScopeRenderer{collector: collector}
-	expression, err := renderer.renderMembers(root, nil)
+	root, err := newMatchScope(groups)
+	if err != nil {
+		return nil, nil, err
+	}
+	expression, err := renderMatchRoot(root, context, collector, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("GRAMMAR-SQLMATCH-RENDERSCOPE: %w", err)
 	}
-	return expression, predicate.fields, nil
+	if visibilityWitnessForResolved(predicate.fields) == nil {
+		return expression, predicate.fields, nil
+	}
+
+	// A surrounding $not needs proof that the fields are visible together.
+	// Returning their flat bindings would require one row to have both paths.
+	visible, err := renderMatchRoot(root, context, collector, true)
+	if err != nil {
+		return nil, nil, fmt.Errorf("GRAMMAR-SQLMATCH-VISIBILITY: %w", err)
+	}
+	return expression, []ResolvedFieldPath{{visibilityWitness: visible}}, nil
+}
+
+// In shell queries one referenced Submodel must satisfy both the $sm terms
+// and every list predicate. The existing AAS join plan binds that Submodel.
+func renderMatchRoot(root *matchScope, context *matchPathGroup, collector *ResolvedFieldPathCollector, visibilityOnly bool) (exp.Expression, error) {
+	r := matchScopeRenderer{collector: collector, visibilityOnly: visibilityOnly}
+	if collector.root == CollectorRootAAS {
+		sm, err := NewResolvedFieldPathCollectorForRoot(CollectorRootSM)
+		if err != nil {
+			return nil, err
+		}
+		sm.preserveUnknownConditions = collector.preserveUnknownConditions
+		r.collector = sm
+	}
+	body, err := r.renderScope(root, nil)
+	if err != nil {
+		return nil, err
+	}
+	if context == nil && collector.root != CollectorRootAAS {
+		return body, nil
+	}
+	var outer resolvedSQLPredicate
+	if context != nil {
+		outer = r.groupPredicate(context)
+	}
+	if collector.root == CollectorRootAAS {
+		outer.fields = append(outer.fields, ResolvedFieldPath{Column: "submodel.id"})
+		outer.mayBeUnknown = outer.mayBeUnknown || root.mayBeUnknown
+		if context == nil {
+			outer.expression = body
+		} else {
+			outer.expression = goqu.And(outer.expression, body)
+		}
+		expression, _, err := outer.apply(collector)
+		return expression, err
+	}
+	condition, _, err := outer.apply(collector)
+	if err != nil {
+		return nil, err
+	}
+	return goqu.And(condition, body), nil
 }
 
 // rendersMatchScopes reports whether a $match over fields reads several SME
@@ -125,10 +151,12 @@ func (c *ResolvedFieldPathCollector) rendersMatchScopes(fields []ResolvedFieldPa
 	if c == nil || c.matchFragment != nil || c.smeRowAlias != "" {
 		return false
 	}
-	if len(resolvedSMEIDShortPaths(fields)) < 2 {
+	switch c.root {
+	case CollectorRootAAS, CollectorRootSM, CollectorRootSME:
+		return len(resolvedSMEIDShortPaths(fields)) > 1 && !c.canEvaluateInline(fields)
+	default:
 		return false
 	}
-	return !c.canEvaluateInline(fields) && resolvedNeedsCTE(fields)
 }
 
 // flattenMatchTerms evaluates the terms of a $match, replacing each nested
@@ -136,7 +164,7 @@ func (c *ResolvedFieldPathCollector) rendersMatchScopes(fields []ResolvedFieldPa
 func flattenMatchTerms(match []MatchExpression, collector *ResolvedFieldPathCollector) ([]resolvedSQLPredicate, error) {
 	terms := make([]resolvedSQLPredicate, 0, len(match))
 	for i, m := range match {
-		if isNestedMatchExpression(m) {
+		if len(m.Match) > 0 && !m.Indeterminate && m.Boolean == nil {
 			nested, err := flattenMatchTerms(m.Match, collector)
 			if err != nil {
 				return nil, err
@@ -153,36 +181,29 @@ func flattenMatchTerms(match []MatchExpression, collector *ResolvedFieldPathColl
 	return terms, nil
 }
 
-// isNestedMatchExpression reports whether evaluateMatchExpressionSQL renders
-// me as a nested $match.
-func isNestedMatchExpression(me MatchExpression) bool {
-	if len(me.Match) == 0 || me.Indeterminate || me.Boolean != nil {
-		return false
-	}
-	return len(me.Eq)+len(me.Ne)+len(me.Gt)+len(me.Ge)+len(me.Lt)+len(me.Le) == 0 &&
-		len(me.Contains)+len(me.StartsWith)+len(me.EndsWith)+len(me.Regex) == 0
-}
-
 // groupMatchTermsBySMEPath groups terms by the SME idShort path they read, in
 // the order of first appearance. It reports false when a term reads more
 // than one path, which the scope tree cannot place.
-func groupMatchTermsBySMEPath(terms []resolvedSQLPredicate) ([]*matchPathGroup, bool) {
+func groupMatchTermsBySMEPath(terms []resolvedSQLPredicate) ([]*matchPathGroup, *matchPathGroup, bool) {
 	groups := make([]*matchPathGroup, 0, len(terms))
 	byPath := make(map[string]*matchPathGroup, len(terms))
 	for _, term := range terms {
 		path, bindingAlias, ok := matchTermSMEPath(term)
 		if !ok {
-			return nil, false
+			return nil, nil, false
 		}
 		group, exists := byPath[path]
 		if !exists {
 			group = &matchPathGroup{path: path, bindingAlias: bindingAlias}
 			byPath[path] = group
-			groups = append(groups, group)
+			if path != "" {
+				groups = append(groups, group)
+			}
 		}
 		group.terms = append(group.terms, term)
+		group.mayBeUnknown = group.mayBeUnknown || term.mayBeUnknown
 	}
-	return groups, true
+	return groups, byPath[""], len(groups) > 1
 }
 
 // matchTermSMEPath returns the SME idShort path a term reads and the alias of
@@ -190,7 +211,7 @@ func groupMatchTermsBySMEPath(terms []resolvedSQLPredicate) ([]*matchPathGroup, 
 func matchTermSMEPath(term resolvedSQLPredicate) (path string, bindingAlias string, ok bool) {
 	for _, field := range term.fields {
 		for _, binding := range field.ArrayBindings {
-			if !strings.HasSuffix(binding.Alias, "."+smeIDShortPathColumn) || binding.Index.stringValue == nil {
+			if !strings.HasSuffix(binding.Alias, ".idshort_path") || binding.Index.stringValue == nil {
 				continue
 			}
 			value := *binding.Index.stringValue
@@ -203,100 +224,47 @@ func matchTermSMEPath(term resolvedSQLPredicate) (path string, bindingAlias stri
 	return path, bindingAlias, true
 }
 
-// populateMatchScope places groups below scope. Groups whose next list
-// wildcard prefix after the scope path is shared with another group form a
-// nested scope; all other groups are evaluated directly in scope.
-func populateMatchScope(scope *matchScope, groups []*matchPathGroup) {
-	buckets := make([][]*matchPathGroup, 0, len(groups))
-	bucketByPrefix := make(map[string]int, len(groups))
+// newMatchScope starts at the deepest wildcard shared by all groups.
+// A single deeper path needs no additional scope because it already reads
+// one element row within the current item.
+func newMatchScope(groups []*matchPathGroup) (*matchScope, error) {
+	scope := &matchScope{}
 	for _, group := range groups {
-		prefix := nextListWildcardPrefix(group.path, len(scope.path))
-		index, exists := bucketByPrefix[prefix]
-		if prefix == "" || !exists {
-			index = len(buckets)
-			buckets = append(buckets, nil)
-			if prefix != "" {
-				bucketByPrefix[prefix] = index
-			}
+		end := strings.LastIndex(group.path, smeListWildcard)
+		if end < 0 {
+			return nil, incompatibleMatchPaths{}
 		}
-		buckets[index] = append(buckets[index], group)
-	}
-	for _, bucket := range buckets {
-		if len(bucket) == 1 {
-			scope.members = append(scope.members, matchScopeMember{group: bucket[0]})
-			continue
+		prefix := group.path[:end+len(smeListWildcard)]
+		if scope.path == "" || len(prefix) < len(scope.path) {
+			scope.path = prefix
 		}
-		child := &matchScope{path: longestSharedListWildcardPrefix(bucket), bindingAlias: bucket[0].bindingAlias}
-		populateMatchScope(child, bucket)
-		scope.members = append(scope.members, matchScopeMember{scope: child})
+		scope.mayBeUnknown = scope.mayBeUnknown || group.mayBeUnknown
 	}
-}
-
-// nextListWildcardPrefix returns the prefix of path that ends with the first
-// list wildcard at or after start, or "" if there is none.
-func nextListWildcardPrefix(path string, start int) string {
-	if path == "" || start >= len(path) {
-		return ""
-	}
-	index := strings.Index(path[start:], smeListWildcard)
-	if index < 0 {
-		return ""
-	}
-	return path[:start+index+len(smeListWildcard)]
-}
-
-// longestSharedListWildcardPrefix returns the longest prefix ending in a list
-// wildcard that contains the paths of all groups.
-func longestSharedListWildcardPrefix(groups []*matchPathGroup) string {
-	first := groups[0].path
-	shared := ""
-	for end := len(nextListWildcardPrefix(first, 0)); end > 0; end = len(nextListWildcardPrefix(first, end)) {
-		if !allSMEPathsWithin(groups, first[:end]) {
-			break
-		}
-		shared = first[:end]
-	}
-	return shared
-}
-
-// allSMEPathsWithin reports whether every group path is prefix or one of its
-// descendants.
-func allSMEPathsWithin(groups []*matchPathGroup, prefix string) bool {
+	var deeper []*matchPathGroup
 	for _, group := range groups {
-		if !smePathWithin(group.path, prefix) {
-			return false
+		suffix, ok := strings.CutPrefix(group.path, scope.path)
+		if !ok {
+			return nil, incompatibleMatchPaths{}
+		}
+		if strings.Contains(suffix, smeListWildcard) {
+			deeper = append(deeper, group)
+		} else {
+			scope.groups = append(scope.groups, group)
 		}
 	}
-	return true
-}
-
-// smePathWithin reports whether path is prefix or a descendant of it.
-func smePathWithin(path string, prefix string) bool {
-	if !strings.HasPrefix(path, prefix) {
-		return false
+	if len(deeper) < 2 {
+		scope.groups = append(scope.groups, deeper...)
+		return scope, nil
 	}
-	rest := path[len(prefix):]
-	return rest == "" || rest[0] == '.' || rest[0] == '['
+	nested, err := newMatchScope(deeper)
+	scope.nested = nested
+	return scope, err
 }
 
-// mayBeUnknown reports whether any term below the scope can be SQL NULL.
-func (s *matchScope) mayBeUnknown() bool {
-	for _, member := range s.members {
-		if member.scope != nil && member.scope.mayBeUnknown() {
-			return true
-		}
-		if member.group != nil && member.group.predicate().mayBeUnknown {
-			return true
-		}
-	}
-	return false
-}
-
-// predicate combines the terms of a group into one predicate.
-func (g *matchPathGroup) predicate() resolvedSQLPredicate {
+func combineMatchTerms(terms []resolvedSQLPredicate) resolvedSQLPredicate {
 	var predicate resolvedSQLPredicate
-	expressions := make([]exp.Expression, 0, len(g.terms))
-	for _, term := range g.terms {
+	expressions := make([]exp.Expression, 0, len(terms))
+	for _, term := range terms {
 		expressions = append(expressions, term.expression)
 		predicate.fields = append(predicate.fields, term.fields...)
 		predicate.mayBeUnknown = predicate.mayBeUnknown || term.mayBeUnknown
@@ -308,35 +276,38 @@ func (g *matchPathGroup) predicate() resolvedSQLPredicate {
 	return predicate
 }
 
-// renderMembers renders the members of scope and combines them with AND.
-// parent is nil for the root scope.
+func (r *matchScopeRenderer) groupPredicate(group *matchPathGroup) resolvedSQLPredicate {
+	predicate := combineMatchTerms(group.terms)
+	if r.visibilityOnly {
+		predicate.expression = goqu.L("TRUE")
+		predicate.mayBeUnknown = false
+	}
+	return predicate
+}
+
 func (r *matchScopeRenderer) renderMembers(scope *matchScope, parent *matchScopeRef) (exp.Expression, error) {
-	conditions := make([]exp.Expression, 0, len(scope.members))
-	for _, member := range scope.members {
-		condition, err := r.renderMember(member, parent)
+	conditions := make([]exp.Expression, 0, len(scope.groups)+1)
+	for _, group := range scope.groups {
+		expr, err := r.renderScopedGroup(group, parent)
 		if err != nil {
 			return nil, err
 		}
-		conditions = append(conditions, condition)
+		conditions = append(conditions, expr)
+	}
+	if scope.nested != nil {
+		nested, err := r.renderScope(scope.nested, parent)
+		if err != nil {
+			return nil, err
+		}
+		conditions = append(conditions, nested)
 	}
 	return goqu.And(conditions...), nil
-}
-
-func (r *matchScopeRenderer) renderMember(member matchScopeMember, parent *matchScopeRef) (exp.Expression, error) {
-	if member.scope != nil {
-		return r.renderScope(member.scope, parent)
-	}
-	if parent == nil {
-		expression, _, err := member.group.predicate().apply(r.collector)
-		return expression, err
-	}
-	return r.renderScopedGroup(member.group, parent)
 }
 
 // renderScopedGroup renders a path group as an EXISTS over the element rows
 // that are the scope row itself or one of its descendants.
 func (r *matchScopeRenderer) renderScopedGroup(group *matchPathGroup, parent *matchScopeRef) (exp.Expression, error) {
-	predicate := group.predicate()
+	predicate := r.groupPredicate(group)
 	expression := predicate.expression
 	if witness := visibilityWitnessForResolved(predicate.fields); witness != nil {
 		expression = goqu.And(witness, expression)
@@ -345,15 +316,7 @@ func (r *matchScopeRenderer) renderScopedGroup(group *matchPathGroup, parent *ma
 	if err != nil {
 		return nil, err
 	}
-	match, err := buildInlineExistsExpression(predicate.fields, goqu.And(correlation, expression), r.collector)
-	if err != nil || !r.preserveUnknown(predicate.mayBeUnknown) {
-		return match, err
-	}
-	unknown, err := buildInlineExistsExpression(predicate.fields, goqu.And(correlation, goqu.L("(?) IS NULL", expression)), r.collector)
-	if err != nil {
-		return nil, err
-	}
-	return threeValuedExists(match, unknown), nil
+	return resolvedPredicateExists(predicate.fields, goqu.And(correlation, expression), r.collector, r.preserveUnknown(predicate.mayBeUnknown))
 }
 
 // scopedGroupCorrelation binds the element row of group to the scope row:
@@ -364,90 +327,46 @@ func scopedGroupCorrelation(group *matchPathGroup, parent *matchScopeRef) (exp.E
 	if !ok {
 		return nil, fmt.Errorf("GRAMMAR-SQLMATCH-GROUPALIAS: cannot extract alias from binding alias %q", group.bindingAlias)
 	}
-	if group.path != parent.path {
+	suffix := strings.TrimPrefix(group.path, parent.path)
+	if strings.Contains(suffix, smeListWildcard) {
 		return buildSMEDescendantCorrelation(element, parent.alias), nil
 	}
+	var target exp.Expression = goqu.I(parent.alias + ".idshort_path")
+	if suffix != "" {
+		target = goqu.L("(? || ?)", target, suffix)
+	}
 	return goqu.And(
-		goqu.I(element+"."+smeSubmodelIDColumn).Eq(goqu.I(parent.alias+"."+smeSubmodelIDColumn)),
-		goqu.I(element+"."+smeIDShortPathColumn).Eq(goqu.I(parent.alias+"."+smeIDShortPathColumn)),
+		goqu.I(element+".submodel_id").Eq(goqu.I(parent.alias+".submodel_id")),
+		goqu.I(element+".idshort_path").Eq(target),
 	), nil
 }
 
-// renderScope renders a scope as an EXISTS over the list item rows of its
-// path whose members all hold. Under preserved unknown conditions the result
-// is TRUE if some item satisfies all members, NULL if no item does but some
-// item has an unknown member and no false one, and FALSE otherwise.
+// Each scope scans item rows of its owning Submodel. ANY preserves SQL
+// unknown for negated policies without rendering the entire subtree twice.
 func (r *matchScopeRenderer) renderScope(scope *matchScope, parent *matchScopeRef) (exp.Expression, error) {
 	r.aliases++
-	ref := &matchScopeRef{alias: fmt.Sprintf("%s%d", matchScopeAliasPrefix, r.aliases), path: scope.path}
+	ref := &matchScopeRef{alias: fmt.Sprintf("match_scope_%d", r.aliases), path: scope.path}
 	body, err := r.renderMembers(scope, ref)
 	if err != nil {
 		return nil, err
 	}
-	match, err := r.scopeItemExists(scope, parent, ref, body)
-	if err != nil || !r.preserveUnknown(scope.mayBeUnknown()) {
-		return match, err
-	}
-	unknown, err := r.scopeItemExists(scope, parent, ref, goqu.L("(?) IS NULL", body))
-	if err != nil {
-		return nil, err
-	}
-	return threeValuedExists(match, unknown), nil
-}
-
-// scopeItemExists renders EXISTS over the list item rows of scope for which
-// condition holds. The item row is selected in a derived table that exposes
-// its group key, submodel id and idShort path under ref.alias, so conditions
-// can correlate with it while reusing the element alias of the join plan.
-func (r *matchScopeRenderer) scopeItemExists(scope *matchScope, parent *matchScopeRef, ref *matchScopeRef, condition exp.Expression) (exp.Expression, error) {
-	element, ok := leadingAlias(scope.bindingAlias)
-	if !ok {
-		return nil, fmt.Errorf("GRAMMAR-SQLMATCH-SCOPEALIAS: cannot extract alias from binding alias %q", scope.bindingAlias)
-	}
-	resolved := []ResolvedFieldPath{wrapBindingsAsResolvedPath([]ArrayIndexBinding{{Alias: scope.bindingAlias, Index: NewArrayIndexString(scope.path)}})}
 	cfg := r.collector.effectiveJoinConfig()
-	plan, err := buildJoinPlanForResolvedWithConfig(resolved, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("GRAMMAR-SQLMATCH-SCOPEPLAN: %w", err)
-	}
-	ds, err := buildExistsJoinDataset(plan)
-	if err != nil {
-		return nil, fmt.Errorf("GRAMMAR-SQLMATCH-SCOPEJOIN: %w", err)
-	}
-	groupKey, err := cfg.GroupKeyForBase(plan.BaseAlias)
-	if err != nil {
-		return nil, fmt.Errorf("GRAMMAR-SQLMATCH-SCOPEGROUPKEY: %w", err)
-	}
 	if cfg.RootJoinKey == nil {
-		return nil, fmt.Errorf("GRAMMAR-SQLMATCH-SCOPEROOTKEY: missing root join key for EXISTS")
+		return nil, fmt.Errorf("GRAMMAR-SQLMATCH-SCOPEROOTKEY: missing root join key")
 	}
-	items := ds.Select(
-		groupKey.As(matchScopeGroupKeyAlias),
-		goqu.I(element+"."+smeSubmodelIDColumn).As(smeSubmodelIDColumn),
-		goqu.I(element+"."+smeIDShortPathColumn).As(smeIDShortPathColumn),
-	).Where(andBindingsForResolvedFieldPaths(resolved, nil))
-	conditions := []exp.Expression{goqu.I(ref.alias + "." + matchScopeGroupKeyAlias).Eq(cfg.RootJoinKey())}
+	items := goqu.Dialect("postgres").From(goqu.T("submodel_element").As(ref.alias)).Where(
+		goqu.I(ref.alias+".submodel_id").Eq(cfg.RootJoinKey()),
+		goqu.L("? ~ ?", goqu.I(ref.alias+".idshort_path"), smeIDShortPathRegex(scope.path)),
+	)
 	if parent != nil {
-		conditions = append(conditions, buildSMEDescendantCorrelation(ref.alias, parent.alias))
+		items = items.Where(buildSMEDescendantCorrelation(ref.alias, parent.alias))
 	}
-	conditions = append(conditions, condition)
-	return goqu.Exists(
-		goqu.Dialect("postgres").
-			From(items.As(ref.alias)).
-			Select(goqu.L("1")).
-			Where(goqu.And(conditions...)),
-	), nil
+	if r.preserveUnknown(scope.mayBeUnknown) {
+		return goqu.L("TRUE = ANY ?", items.Select(body)), nil
+	}
+	return goqu.Exists(items.Select(goqu.L("1")).Where(body)), nil
 }
 
 func (r *matchScopeRenderer) preserveUnknown(mayBeUnknown bool) bool {
-	return mayBeUnknown && r.collector != nil && r.collector.preserveUnknownConditions
-}
-
-// threeValuedExists combines an EXISTS for a matching row and an EXISTS for a
-// row with an unknown result into TRUE, NULL or FALSE.
-func threeValuedExists(match exp.Expression, unknown exp.Expression) exp.Expression {
-	return goqu.Case().
-		When(match, goqu.L("TRUE")).
-		When(unknown, goqu.L("NULL::boolean")).
-		Else(goqu.L("FALSE"))
+	return mayBeUnknown && r.collector.preserveUnknownConditions
 }
