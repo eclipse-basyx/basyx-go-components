@@ -270,6 +270,35 @@ func TestMatchRequiresCompatibleListPaths(t *testing.T) {
 	}
 }
 
+func TestMatchValidatesCompleteFieldIdentifiers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		field string
+		valid bool
+	}{
+		{"$sme#value", false},
+		{"$sm#idShort", true},
+		{"$sm#semanticId.keys[].value", false},
+		{"$sme.A[].x#semanticId.keys[].type", true},
+		{"$sme.A[].y#value", true},
+		{"$sme.A[].y#semanticId.keys[].type", false},
+		{"$sme.A[].x#semanticId.keys[0].type", false},
+		{"$sme.A[].B[].y#value", false},
+	} {
+		raw := fmt.Sprintf(`{"$match":[
+			{"$eq":[{"$field":"$sme.A[].x#semanticId.keys[].value"},{"$strVal":"urn:id"}]},
+			{"$eq":[{"$field":"%s"},{"$strVal":"Property"}]}]}`, tc.field)
+		expr := parseLogicalExpression(t, raw)
+		for range 2 {
+			err := AssertLogicalExpressionConstraints(expr)
+			if (err == nil) != tc.valid {
+				t.Errorf("field %s: expected valid=%v, got %v", tc.field, tc.valid, err)
+			}
+			expr.Match[0], expr.Match[1] = expr.Match[1], expr.Match[0]
+		}
+	}
+}
+
 func TestMatchIndependentTermStaysOutsideTheListScope(t *testing.T) {
 	t.Parallel()
 

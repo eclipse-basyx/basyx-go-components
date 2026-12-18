@@ -656,10 +656,16 @@ func siblingMatchItem(elements ...any) map[string]any {
 
 // Part 2, Match of Elements in Lists, Note 1 and Query Evaluation Semantics.
 func TestQueryRejectsIncompatibleMatchScopes(t *testing.T) {
-	for _, other := range []string{"$sme.Lots[].lotNo#value", "$sme.Batches[1].id#value"} {
+	for _, other := range []string{
+		"$sme.Lots[].lotNo#value",
+		"$sme.Batches[1].id#value",
+		"$sme#value",
+		"$sme.Batches[].status#semanticId.keys[].value",
+	} {
 		status, body, err := requestJSON(http.MethodPost, submodelRepositoryBaseURL+"/query/submodels", map[string]any{
 			"$condition": map[string]any{"$match": []any{
 				equalsCondition("$sme.Batches[].status#value", "ready"),
+				equalsCondition("$sme.Batches[].id#semanticId.keys[].value", "urn:id"),
 				equalsCondition(other, "B-18"),
 			}},
 		})

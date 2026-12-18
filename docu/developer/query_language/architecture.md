@@ -684,8 +684,11 @@ An additional condition on `A[].z` must hold on that item's parent.
 A nested logical `$match` keeps these bindings. Conditions on the same
 element still share its row, including any language or key bindings.
 
-Distinct explicit SME paths must share a list wildcard. Wildcards at the
-same depth must identify the same list. BaSyx also rejects a fixed index
+Distinct SME paths must share a list wildcard. An unqualified `$sme#value`
+cannot identify the item. A scalar `$sm#idShort` can constrain its Submodel.
+Wildcards at the same depth must identify the same list, including attributes
+after `#`. For example, `A[].x#semanticId.keys[]` and `A[].y#semanticId.keys[]`
+refer to different key lists. BaSyx also rejects a fixed index
 and a wildcard for the same list in one logical `$match`. Part 2 does not
 specify how to combine these selectors. Queries with incompatible paths
 return HTTP 422 with a Result. Policy loading rejects the same combinations.

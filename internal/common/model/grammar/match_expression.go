@@ -289,7 +289,7 @@ func AssertMatchExpressionConstraints(obj MatchExpression) error {
 type incompatibleMatchPaths struct{}
 
 func (incompatibleMatchPaths) Error() string {
-	return "GRAMMAR-MATCH-LIST: distinct $match Submodel Element paths must share the same list wildcard and compatible nested indices"
+	return "GRAMMAR-MATCH-LIST: $match Submodel Element paths must share a list wildcard and compatible nested indices"
 }
 
 func (incompatibleMatchPaths) HTTPStatus() int { return http.StatusUnprocessableEntity }
@@ -301,25 +301,34 @@ func validateMatchPaths(terms []MatchExpression) error {
 		return nil
 	}
 	var first string
+	var otherList bool
 	prefixes := make(map[int]string)
 	indices := make(map[string]string)
 	incompatible := func(field ModelStringPattern) bool {
-		path, ok := smeIDShortPathFromField(string(field))
-		if !ok {
+		if ModelFieldRoot(field) != "$sme" {
+			otherList = otherList || strings.Contains(string(field), smeListWildcard)
 			return false
 		}
+		// Keep the root so an unqualified $sme cannot stand in for a list item.
+		path, _, _ := strings.Cut(string(field), "#")
 		if first == "" {
 			first = path
 		}
 		if path != first && (!strings.Contains(first, "[]") || !strings.Contains(path, "[]")) {
 			return true
 		}
-		return incompatibleMatchIndices(path, prefixes, indices)
+		// Attribute lists such as #semanticId.keys[] add another list level.
+		return incompatibleMatchIndices(string(field), prefixes, indices)
 	}
 	for _, term := range terms {
 		if _, found := findMatchExpressionField(term, incompatible); found {
 			return incompatibleMatchPaths{}
 		}
+	}
+	// A scalar $sm condition can constrain the parent, but a wildcard
+	// under a different root cannot refer to this SME list.
+	if otherList && len(prefixes) > 0 {
+		return incompatibleMatchPaths{}
 	}
 	return nil
 }
