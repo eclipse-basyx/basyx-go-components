@@ -307,12 +307,14 @@ func validateMatchPaths(terms []MatchExpression) error {
 	incompatible := func(field ModelStringPattern) bool {
 		// Expand implicit selectors on this copy, just as SQL generation does.
 		normalizeSemanticShorthand(&Value{Field: &field})
+		// supplementalSemanticIDValuePattern permits an omitted selector.
+		identifier := strings.Replace(string(field), "#supplementalSemanticIds.", "#supplementalSemanticIds[].", 1)
 		if ModelFieldRoot(field) != "$sme" {
-			otherList = otherList || strings.Contains(string(field), smeListWildcard)
+			otherList = otherList || strings.Contains(identifier, smeListWildcard)
 			return false
 		}
 		// Keep the root so an unqualified $sme cannot stand in for a list item.
-		path, _, _ := strings.Cut(string(field), "#")
+		path, _, _ := strings.Cut(identifier, "#")
 		if first == "" {
 			first = path
 		}
@@ -320,7 +322,7 @@ func validateMatchPaths(terms []MatchExpression) error {
 			return true
 		}
 		// Attribute lists such as #semanticId.keys[] add another list level.
-		return incompatibleMatchIndices(string(field), prefixes, indices)
+		return incompatibleMatchIndices(identifier, prefixes, indices)
 	}
 	for _, term := range terms {
 		if _, found := findMatchExpressionField(term, incompatible); found {

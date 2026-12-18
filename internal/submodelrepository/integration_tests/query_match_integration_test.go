@@ -670,6 +670,7 @@ func TestQueryRejectsIncompatibleMatchScopes(t *testing.T) {
 		"$sme#value",
 		"$sme.Batches[].status#semanticId.keys[].value",
 		"$sme.Batches[].status#supplementalSemanticIds",
+		"$sme.Batches[].status#supplementalSemanticIds.keys[0].value",
 	} {
 		status, body, err := requestJSON(http.MethodPost, submodelRepositoryBaseURL+"/query/submodels", map[string]any{
 			"$condition": map[string]any{"$match": []any{

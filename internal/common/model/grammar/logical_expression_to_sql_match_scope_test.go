@@ -286,6 +286,11 @@ func TestMatchValidatesCompleteFieldIdentifiers(t *testing.T) {
 		{"$sme.A[].x#semanticId", false},
 		{"$sme.A[].y#supplementalSemanticIds", false},
 		{"$sme.A[].y#supplementalSemanticIds[].keys[0].value", false},
+		{"$sme.A[].y#supplementalSemanticIds.keys[0].value", false},
+		{"$sme.A[].y#supplementalSemanticIds[].type", false},
+		{"$sme.A[].y#supplementalSemanticIds.type", false},
+		{"$sme.A[].y#supplementalSemanticIds[0].type", true},
+		{"$sm#supplementalSemanticIds.type", false},
 		{"$sme.A[].y#semanticId", true},
 		{"$sme.A[].B[].y#value", false},
 	} {
