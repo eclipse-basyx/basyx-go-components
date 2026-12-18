@@ -35,6 +35,8 @@ import (
 
 const smeListWildcard = "[]"
 
+var matchPathPattern = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_", smeListWildcard, "[%]")
+
 // matchPathGroup holds the terms of a logical $match that read the same SME
 // idShort path. path is empty for terms that read no SME element, such as
 // $sm fields or constants.
@@ -286,9 +288,17 @@ func (r *matchScopeRenderer) groupPredicate(group *matchPathGroup) resolvedSQLPr
 }
 
 func (r *matchScopeRenderer) renderMembers(scope *matchScope, parent *matchScopeRef) (exp.Expression, error) {
+	// Give the planner one child path it can filter before looking up
+	// siblings. Pick it by path so swapping comparisons keeps the same plan.
+	var firstPath string
+	for _, group := range scope.groups {
+		if firstPath == "" || group.path < firstPath {
+			firstPath = group.path
+		}
+	}
 	conditions := make([]exp.Expression, 0, len(scope.groups)+1)
 	for _, group := range scope.groups {
-		expr, err := r.renderScopedGroup(group, parent)
+		expr, err := r.renderScopedGroup(group, parent, len(scope.groups) > 1 && group.path == firstPath)
 		if err != nil {
 			return nil, err
 		}
@@ -306,39 +316,47 @@ func (r *matchScopeRenderer) renderMembers(scope *matchScope, parent *matchScope
 
 // renderScopedGroup renders a path group as an EXISTS over the element rows
 // that are the scope row itself or one of its descendants.
-func (r *matchScopeRenderer) renderScopedGroup(group *matchPathGroup, parent *matchScopeRef) (exp.Expression, error) {
+func (r *matchScopeRenderer) renderScopedGroup(group *matchPathGroup, parent *matchScopeRef, prefilter bool) (exp.Expression, error) {
 	predicate := r.groupPredicate(group)
 	expression := predicate.expression
 	if witness := visibilityWitnessForResolved(predicate.fields); witness != nil {
 		expression = goqu.And(witness, expression)
 	}
-	correlation, err := scopedGroupCorrelation(group, parent)
-	if err != nil {
-		return nil, err
-	}
-	return resolvedPredicateExists(predicate.fields, goqu.And(correlation, expression), r.collector, r.preserveUnknown(predicate.mayBeUnknown))
-}
-
-// scopedGroupCorrelation binds the element row of group to the scope row:
-// a group on the scope path reads the scope row itself, any other group one
-// of its descendants.
-func scopedGroupCorrelation(group *matchPathGroup, parent *matchScopeRef) (exp.Expression, error) {
-	element, ok := leadingAlias(group.bindingAlias)
-	if !ok {
-		return nil, fmt.Errorf("GRAMMAR-SQLMATCH-GROUPALIAS: cannot extract alias from binding alias %q", group.bindingAlias)
-	}
+	unknown := r.preserveUnknown(predicate.mayBeUnknown)
 	suffix := strings.TrimPrefix(group.path, parent.path)
 	if strings.Contains(suffix, smeListWildcard) {
-		return buildSMEDescendantCorrelation(element, parent.alias), nil
+		element, ok := leadingAlias(group.bindingAlias)
+		if !ok {
+			return nil, fmt.Errorf("GRAMMAR-SQLMATCH-GROUPALIAS: cannot extract alias from binding alias %q", group.bindingAlias)
+		}
+		descendant := buildSMEDescendantCorrelation(element, parent.alias)
+		return resolvedPredicateExists(predicate.fields, goqu.And(descendant, expression), r.collector, unknown)
 	}
+
+	// The item already belongs to the outer Submodel. Correlate only to
+	// that item so PostgreSQL can probe (submodel_id, idshort_path) and
+	// stop at the page limit instead of hashing every child in the table.
+	cfg := r.collector.effectiveJoinConfig()
+	setJoinPlanRootKey(&cfg, parent.alias, "submodel_id")
+	collector := NewResolvedFieldPathCollectorWithConfig(&cfg)
 	var target exp.Expression = goqu.I(parent.alias + ".idshort_path")
 	if suffix != "" {
 		target = goqu.L("(? || ?)", target, suffix)
 	}
-	return goqu.And(
-		goqu.I(element+".submodel_id").Eq(goqu.I(parent.alias+".submodel_id")),
-		goqu.I(element+".idshort_path").Eq(target),
-	), nil
+	// Exact equality replaces the leading SME path pattern. Preserve any
+	// subsequent attribute bindings and the original terms for visibility.
+	for i, field := range predicate.fields {
+		if bindings := field.ArrayBindings; len(bindings) > 0 && bindings[0].Alias == group.bindingAlias {
+			predicate.fields[i].ArrayBindings = bindings[1:]
+		}
+	}
+	path := goqu.I(group.bindingAlias)
+	if prefilter && suffix != "" {
+		// The static pattern can discard unrelated paths even on a miss.
+		// The equality below still enforces the exact item and suffix.
+		expression = goqu.And(expression, goqu.L("? LIKE ? ESCAPE '!'", path, matchPathPattern.Replace(group.path)))
+	}
+	return resolvedPredicateExists(predicate.fields, goqu.And(path.Eq(target), expression), collector, unknown)
 }
 
 // Each scope scans item rows of its owning Submodel. ANY preserves SQL

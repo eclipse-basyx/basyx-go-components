@@ -189,8 +189,20 @@ func TestMatchSiblingListElementsShareListItem(t *testing.T) {
 			t.Errorf("missing indexed equality %s in %s", want, got)
 		}
 	}
-	if strings.Contains(got, " LIKE ") {
-		t.Errorf("fixed suffixes should use equality: %s", got)
+	// A second reference to the outer Submodel can make PostgreSQL hash the
+	// entire child table even for the first page. Only the item needs it.
+	if strings.Count(got, `"submodel"."id"`) != 1 || strings.Count(got, `= "match_scope_1"."submodel_id"`) != 2 {
+		t.Errorf("both siblings must correlate directly to the item: %s", got)
+	}
+	if strings.Count(got, " ~ ") != 1 {
+		t.Errorf("only the list item needs a regex: %s", got)
+	}
+	reversed := parseLogicalExpression(t, issueMatchRaw)
+	reversed.Match[0], reversed.Match[1] = reversed.Match[1], reversed.Match[0]
+	for _, sql := range []string{got, renderMatchSQL(t, reversed, mustCollectorForRoot(t, "$sm"))} {
+		if strings.Count(sql, " LIKE ") != 1 || !strings.Contains(sql, `LIKE 'Batches[%].id' ESCAPE '!'`) {
+			t.Errorf("expected one static child filter in either operand order: %s", sql)
+		}
 	}
 }
 
@@ -234,7 +246,7 @@ func TestMatchNestedListScopes(t *testing.T) {
 			t.Errorf("want %d occurrences of %s, got %d", count, want, got)
 		}
 	}
-	if !strings.Contains(got, `'^A\[[0-9]+\]\.z$'`) {
+	if !strings.Contains(got, `"match_scope_1"."idshort_path" || '.z'`) {
 		t.Errorf("missing z group:\n%s", got)
 	}
 }
@@ -404,16 +416,26 @@ func TestMatchScopeEscapesIDShortPathMetacharacters(t *testing.T) {
 	if strings.Contains(sql, list) {
 		t.Fatalf("idShort path text must not reach the SQL text:\n%s", sql)
 	}
-	if !strings.Contains(sql, `AS "match_scope_1"`) || !containsArg(args, ".a") || !containsArg(args, ".b") {
+	if !strings.Contains(sql, `AS "match_scope_1"`) || !containsArg(args, ".a") || !containsArg(args, ".b") || !containsArg(args, "L!%!_!!(x[%].a") {
 		t.Fatalf("sibling paths must share an escaped item scope:\n%s", sql)
 	}
+	if !containsArg(args, `^L%_!\(x\[[0-9]+\]$`) {
+		t.Errorf("missing quoted list item pattern in %v", args)
+	}
+}
+
+func TestMatchKeepsUnboundDescendantAndKeySelectors(t *testing.T) {
+	t.Parallel()
+	got := renderMatchSQLForRoot(t, `{"$match":[
+		{"$eq":[{"$field":"$sme.A[].x#semanticId.keys[1].value"},{"$strVal":"urn:key"}]},
+		{"$eq":[{"$field":"$sme.A[].B[].y#value"},{"$strVal":"Y"}]}]}`, "$sm")
 	for _, want := range []string{
-		`^L%_!\(x\[[0-9]+\]$`,
-		`^L%_!\(x\[[0-9]+\]\.a$`,
-		`^L%_!\(x\[[0-9]+\]\.b$`,
+		`"sme_semantic_id_reference_key"."position" = 1`,
+		`'^A\[[0-9]+\]\.B\[[0-9]+\]\.y$'`,
+		` LIKE `,
 	} {
-		if !containsArg(args, want) {
-			t.Errorf("missing quoted regular expression %s in %v", want, args)
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %s", want, got)
 		}
 	}
 }

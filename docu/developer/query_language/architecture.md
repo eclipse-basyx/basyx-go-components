@@ -698,8 +698,12 @@ Use `$and` for independent comparisons, or put each list's conditions in
 a separate `$match` under `$and`.
 
 In query conditions and ABAC formulas, SQL selects the item once per
-shared list level. Fixed suffixes use indexed path equality. A remaining
-wildcard uses the escaped descendant check. A guarded `$not` requires a
+shared list level. Fixed child paths use the item's Submodel ID and
+exact path, so PostgreSQL can use `ix_sme_sub_path` and stop at the page
+limit. For siblings, one static path filter also lets PostgreSQL discard
+unrelated paths before looking up the remaining children. The exact
+comparison keeps the children on one item. A remaining wildcard uses
+the escaped descendant check. A guarded `$not` requires a
 visible item with the requested fields. Negated policies use SQL `ANY`
 to preserve an indeterminate cast without duplicating nested queries.
 Row-local and fragment collectors retain their existing correlation rules.
