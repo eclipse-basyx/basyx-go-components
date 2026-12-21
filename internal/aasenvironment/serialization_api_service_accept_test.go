@@ -59,6 +59,14 @@ func TestNegotiateSerializationContentTypeSupportsAASXAliasMediaTypes(t *testing
 	}
 }
 
+func TestNegotiateSerializationContentTypeDefaultsToAASZip(t *testing.T) {
+	for _, acceptHeader := range []string{"", "*/*", "application/*", "text/html, */*;q=0.8"} {
+		contentType, err := negotiateSerializationContentType(acceptHeader)
+		require.NoError(t, err)
+		require.Equal(t, "application/aas+zip", contentType, acceptHeader)
+	}
+}
+
 func TestResolveSerializationFormatWritesXMLSpecIntoAASZipPackage(t *testing.T) {
 	format, err := resolveSerializationFormat("application/aas+zip")
 	require.NoError(t, err)

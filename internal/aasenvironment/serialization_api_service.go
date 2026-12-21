@@ -55,7 +55,7 @@ const (
 
 	serializationContentTypeJSON       = "application/json"
 	serializationContentTypeXML        = "application/xml"
-	serializationContentTypeAASXXML    = "application/aasx+xml"
+	serializationContentTypeDefault    = "application/aas+zip"
 	serializationAASXXMLSpecURI        = "/aasx/xml/content.xml"
 	serializationAASXJSONSpecURI       = "/aasx/json/content.json"
 	serializationAASXSupplementaryRoot = "/aasx/files"
@@ -1109,12 +1109,13 @@ func parseMediaType(contentType string) (string, error) {
 // negotiateSerializationContentType resolves the effective serialization media
 // type from the HTTP Accept header value.
 //
-// Empty or wildcard values default to AASX XML. Unsupported values yield a bad
-// request error.
+// Empty or wildcard values default to application/aas+zip, the AASX media type
+// of Part 2 V3.2 and Part 5, packaged with an XML model part. Unsupported values
+// yield a bad request error.
 func negotiateSerializationContentType(acceptHeader string) (string, error) {
 	trimmedAccept := strings.TrimSpace(acceptHeader)
 	if trimmedAccept == "" {
-		return serializationContentTypeAASXXML, nil
+		return serializationContentTypeDefault, nil
 	}
 
 	for _, part := range strings.Split(trimmedAccept, ",") {
@@ -1125,7 +1126,7 @@ func negotiateSerializationContentType(acceptHeader string) (string, error) {
 
 		switch {
 		case mediaType == "*/*", mediaType == "application/*":
-			return serializationContentTypeAASXXML, nil
+			return serializationContentTypeDefault, nil
 		case mediaType == serializationContentTypeJSON, mediaType == serializationContentTypeXML, common.IsAASXMediaType(mediaType):
 			return mediaType, nil
 		}

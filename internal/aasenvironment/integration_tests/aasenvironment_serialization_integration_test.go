@@ -320,13 +320,15 @@ func TestSerializationDownloadAASZipReturnsXMLPackageWithRequestedContentType(t 
 	resetDatabaseForUploadIT(t, serializationIntegrationDSN)
 	postJSONFixture(t, serializationBaseURL+"/shells", "testdata/serialization_asset_administration_shell.json", http.StatusCreated)
 
-	payload, header := requestSerialization(t, "application/aas+zip", []string{serializationFixtureAASID}, nil, false)
+	for _, accept := range []string{"application/aas+zip", "", "*/*"} {
+		payload, header := requestSerialization(t, accept, []string{serializationFixtureAASID}, nil, false)
 
-	require.Equal(t, "application/aas+zip", header.Get("Content-Type"))
-	specParts, closePackage := readAASXSpecPartsFromPayload(t, payload)
-	defer closePackage()
-	require.Len(t, specParts, 1)
-	require.Equal(t, "/aasx/xml/content.xml", specParts[0].URI.String())
+		require.Equal(t, "application/aas+zip", header.Get("Content-Type"), "Accept %q", accept)
+		specParts, closePackage := readAASXSpecPartsFromPayload(t, payload)
+		require.Len(t, specParts, 1)
+		require.Equal(t, "/aasx/xml/content.xml", specParts[0].URI.String())
+		closePackage()
+	}
 }
 
 func TestSerializationAASXRoundTripsThroughVerifyAndUploadWithItsContentType(t *testing.T) {
