@@ -80,18 +80,42 @@
     "expectedStatus": 201
   },
   {
-    "context": "Shells POST - admin allowed",
+    "context": "Shells POST - admin with CREATE and no UPDATE cannot replace existing links",
     "token": { "user": "adminuser", "password": "admin" },
     "method": "POST",
     "endpoint": "{{BASYX_IT_API_URL}}/lookup/shells/MQ",
+    "data": "postBody/replacement_specificAssetIds.json",
+    "expectedStatus": 403
+  },
+  {
+    "context": "Shells GET - stored links are preserved after denied replacement",
+    "token": { "user": "vieweruser", "password": "admin" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/lookup/shells/MQ",
+    "shouldMatch": "expected/simple_specificAssetIds.json",
+    "expectedStatus": 200
+  },
+  {
+    "context": "Shells POST - admin with CREATE can create a new identifier",
+    "token": { "user": "adminuser", "password": "admin" },
+    "method": "POST",
+    "endpoint": "{{BASYX_IT_API_URL}}/lookup/shells/Mg",
     "data": "postBody/simple_specificAssetIds.json",
+    "shouldMatch": "expected/simple_specificAssetIds.json",
     "expectedStatus": 201
   },
   {
-    "context": "Shells DELETE - admin allowed (clear=10)",
+    "context": "Shells DELETE - admin may remove the editor's entry",
     "token": { "user": "adminuser", "password": "admin" },
     "method": "DELETE",
     "endpoint": "{{BASYX_IT_API_URL}}/lookup/shells/MQ",
+    "expectedStatus": 204
+  },
+  {
+    "context": "Shells DELETE - clean up the admin's created entry",
+    "token": { "user": "adminuser", "password": "admin" },
+    "method": "DELETE",
+    "endpoint": "{{BASYX_IT_API_URL}}/lookup/shells/Mg",
     "expectedStatus": 204
   },
   {

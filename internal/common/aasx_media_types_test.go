@@ -23,28 +23,34 @@
 * SPDX-License-Identifier: MIT
 ******************************************************************************/
 
-package api
+package common
 
 import (
-	"context"
-	"errors"
-	"net/http"
-
-	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
+	"os"
+	"strings"
+	"testing"
 )
 
-const errGenerateSerializationByIdsNotImplemented = "AASREPO-GENSERIALIZATIONBYIDS-NOTIMPLEMENTED"
-
-// SerializationAPIAPIService implements the Serialization API for the AAS Repository.
-type SerializationAPIAPIService struct{}
-
-// NewSerializationAPIAPIService creates a serialization API service.
-func NewSerializationAPIAPIService() *SerializationAPIAPIService {
-	return &SerializationAPIAPIService{}
-}
-
-// GenerateSerializationByIds reports that serialization is not implemented.
-func (s *SerializationAPIAPIService) GenerateSerializationByIds(_ context.Context, _ []string, _ []string, _ bool) (model.ImplResponse, error) {
-	err := errors.New(errGenerateSerializationByIdsNotImplemented)
-	return newAPIErrorResponse(err, http.StatusNotImplemented, "GenerateSerializationByIds", ""), nil
+func TestEnvironmentOpenAPIUploadMediaTypesListEveryAASXMediaType(t *testing.T) {
+	spec, err := os.ReadFile("../../cmd/aasenvironmentservice/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadParts := 0
+	for _, line := range strings.Split(string(spec), "\n") {
+		isUploadPart := strings.Contains(line, "contentType:") && strings.Contains(line, "text/xml")
+		isUnsupportedExample := strings.Contains(line, "unsupported content type") && strings.Contains(line, "supported: ")
+		if !isUploadPart && !isUnsupportedExample {
+			continue
+		}
+		uploadParts++
+		for _, mediaType := range AASXMediaTypes() {
+			if !strings.Contains(line, " "+mediaType+",") {
+				t.Errorf("upload part content types %q miss %s", strings.TrimSpace(line), mediaType)
+			}
+		}
+	}
+	if uploadParts != 3 {
+		t.Fatalf("expected the /upload and /upload-async file parts and the 415 example, found %d", uploadParts)
+	}
 }

@@ -53,3 +53,13 @@ func TestSnapshotSubmodelDescriptorMatchesIDSelectsNestedDescriptor(t *testing.T
 		map[string]any{"id": "sm-2", "idShort": "untouched"},
 	}, snapshot[descriptorSubmodelsSnapshotField])
 }
+
+func TestRemoveEmbeddedDescriptorHistoryRequiresUnambiguousMembership(t *testing.T) {
+	makeChild := func(id string) map[string]any { return map[string]any{"id": id} }
+	unique := map[string]any{descriptorSubmodelsSnapshotField: []any{makeChild("first"), makeChild("second")}}
+	require.NoError(t, removeEmbeddedDescriptorFromHistory(unique, "first"))
+	require.Equal(t, []any{makeChild("second")}, unique[descriptorSubmodelsSnapshotField])
+
+	duplicate := map[string]any{descriptorSubmodelsSnapshotField: []any{makeChild("same"), makeChild("same")}}
+	require.ErrorIs(t, removeEmbeddedDescriptorFromHistory(duplicate, "same"), errAmbiguousEmbeddedDescriptor)
+}

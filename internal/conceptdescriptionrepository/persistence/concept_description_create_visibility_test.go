@@ -63,9 +63,9 @@ func TestGetConceptDescriptionsValidatesCursorInPageQuery(t *testing.T) {
 
 	matcher := sqlmock.QueryMatcherFunc(func(_ string, actualSQL string) error {
 		for _, expected := range []string{
-			`SELECT 1 FROM "concept_description" AS "cursor_cd"`,
-			`"cursor_cd"."id" = $1`,
-			`"id" >= $2`,
+			`SELECT 1 FROM "concept_description"`,
+			`"concept_description"."id" = $1`,
+			`"concept_description"."id" >= $2`,
 		} {
 			if !strings.Contains(actualSQL, expected) {
 				return fmt.Errorf("expected SQL to contain %q, got: %s", expected, actualSQL)

@@ -1,0 +1,49 @@
+{
+  "modelType": "Submodel",
+  "id": "urn:basyx:security:match-siblings:same-item",
+  "idShort": "MatchSiblingsSameItem",
+  "submodelElements": [
+    {
+      "modelType": "SubmodelElementList",
+      "idShort": "Batches",
+      "orderRelevant": true,
+      "typeValueListElement": "SubmodelElementCollection",
+      "value": [
+        {
+          "modelType": "SubmodelElementCollection",
+          "value": [
+            {
+              "modelType": "Property",
+              "idShort": "id",
+              "valueType": "xs:string",
+              "value": "B-17"
+            },
+            {
+              "modelType": "Property",
+              "idShort": "status",
+              "valueType": "xs:string",
+              "value": "ready"
+            }
+          ]
+        },
+        {
+          "modelType": "SubmodelElementCollection",
+          "value": [
+            {
+              "modelType": "Property",
+              "idShort": "id",
+              "valueType": "xs:string",
+              "value": "B-18"
+            },
+            {
+              "modelType": "Property",
+              "idShort": "status",
+              "valueType": "xs:string",
+              "value": "inProduction"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

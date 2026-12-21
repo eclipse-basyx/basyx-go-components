@@ -95,23 +95,34 @@ func (p *Publisher) Connected() bool { return p.ctx.Err() == nil && p.connected.
 // routing is produced by Routing; envelope is transmitted unchanged. ctx bounds
 // delivery to at most ten seconds. Errors leave the outbox row pending for retry.
 func (p *Publisher) Publish(ctx context.Context, routing json.RawMessage, envelope []byte) error {
+	result := make(chan error, 1)
+	p.PublishAsync(ctx, routing, envelope, func(err error) { result <- err })
+	return <-result
+}
+
+// PublishAsync queues one CloudEvent and calls done once on rejection or broker
+// acknowledgement. The callback runs on the producer and must not block.
+func (p *Publisher) PublishAsync(ctx context.Context, routing json.RawMessage, envelope []byte, done func(error)) {
 	record, err := structuredRecord(routing, envelope)
 	if err != nil {
-		return err
+		done(err)
+		return
+	}
+	if p.ctx.Err() != nil {
+		done(fmt.Errorf("KAFKA-PUBLISH-STOPPED publisher has stopped"))
+		return
 	}
 	publishCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	stop := context.AfterFunc(p.ctx, cancel)
-	defer stop()
-	if p.ctx.Err() != nil {
-		return fmt.Errorf("KAFKA-PUBLISH-STOPPED publisher has stopped")
-	}
-	err = p.client.ProduceSync(publishCtx, record).FirstErr()
-	p.connected.Store(err == nil)
-	if err != nil {
-		return fmt.Errorf("KAFKA-PUBLISH-DELIVERY: %w", brokerErrorCause(err))
-	}
-	return nil
+	p.client.Produce(publishCtx, record, func(_ *kgo.Record, err error) {
+		stop()
+		cancel()
+		p.connected.Store(err == nil)
+		if err != nil {
+			err = fmt.Errorf("KAFKA-PUBLISH-DELIVERY: %w", brokerErrorCause(err))
+		}
+		done(err)
+	})
 }
 
 func brokerErrorCause(err error) error {

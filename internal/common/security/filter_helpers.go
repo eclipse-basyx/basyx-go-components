@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/builder"
@@ -406,6 +407,9 @@ func evaluateFragmentFilterPredicate(
 	fragment grammar.FragmentStringPattern,
 	collector *grammar.ResolvedFieldPathCollector,
 ) (exp.Expression, error) {
+	if predicate.ancestor != nil {
+		return evaluateSMEAncestorFilter(ctx, predicate, fragment, collector)
+	}
 	if predicate.Condition != nil {
 		return evaluateFragmentFilterLeaf(ctx, predicate, fragment, collector)
 	}
@@ -416,6 +420,64 @@ func evaluateFragmentFilterPredicate(
 		return evaluateFragmentFilterChildren(ctx, predicate.Or, fragment, collector, false)
 	}
 	return nil, fmt.Errorf("FILTER-EVALPRED-INVALID fragment filter predicate is empty")
+}
+
+// A container's value is traversed only below the addressed element. A
+// structural element restriction also applies above an independently addressed child.
+func evaluateSMEAncestorFilter(ctx context.Context, predicate FragmentFilterPredicate, fragment grammar.FragmentStringPattern, collector *grammar.ResolvedFieldPathCollector) (exp.Expression, error) {
+	root, _, alias, ok := collector.AuthorizationRoot()
+	if !ok || root != grammar.CollectorRootSME {
+		return nil, fmt.Errorf("SECURITY-FRAGMENTANCESTOR-ROOT: missing submodel element row")
+	}
+	scope := predicate.ancestor
+	start := scope.start
+	predicate.ancestor = nil
+	const ancestorAlias = "policy_sme_ancestor"
+	ancestor := goqu.T(ancestorAlias)
+	ancestorCollector, err := grammar.NewResolvedFieldPathCollectorForSMERow(ancestorAlias)
+	if err != nil {
+		return nil, err
+	}
+	// The ancestor's ReBAC scope is the same resource grant as the projected
+	// row. The outer authorization copy already carries the correlated grant.
+	condition, err := evaluateFragmentFilterPredicate(ctx, predicate, fragment, ancestorCollector)
+	if err != nil {
+		return nil, err
+	}
+	dialect := goqu.Dialect("postgres")
+	hidden := dialect.From(goqu.T("submodel_element").As(ancestorAlias)).Select(goqu.L("1")).
+		Where(goqu.L("(?) IS NOT TRUE", condition))
+	path := submodelElementPath(grammar.ModelStringPattern(scope.fragment))
+	if IsSMEValueField(submodelElementFragment(grammar.ModelStringPattern(scope.fragment))) {
+		hidden = hidden.Where(ancestor.Col("model_type").In(types.ModelTypeSubmodelElementCollection, types.ModelTypeSubmodelElementList))
+	}
+	row := goqu.T(alias)
+	if path != "" && !strings.Contains(path, "[]") {
+		if start != "" && !submodelElementPathCovered(start, path) {
+			return goqu.L("TRUE"), nil
+		}
+		hidden = hidden.Where(ancestor.Col("submodel_id").Eq(row.Col("submodel_id")), ancestor.Col("idshort_path").Eq(path),
+			row.Col("idshort_path").Neq(path), submodelElementPathSubtreeCondition(row.Col("idshort_path"), path))
+	} else {
+		hidden = restrictToSMEAncestors(hidden, row, ancestor, start)
+	}
+	return goqu.L("NOT ?", goqu.Exists(hidden)), nil
+}
+
+func restrictToSMEAncestors(hidden *goqu.SelectDataset, row, ancestor exp.IdentifierExpression, start string) *goqu.SelectDataset {
+	const cte = "policy_sme_ancestors"
+	dialect := goqu.Dialect("postgres")
+	item := goqu.T("policy_sme_step")
+	table := goqu.T("submodel_element").As("policy_sme_step")
+	columns := []interface{}{item.Col("id"), item.Col("parent_sme_id"), item.Col("idshort_path")}
+	seed := dialect.From(table).Select(columns...).Where(item.Col("id").Eq(row.Col("parent_sme_id")))
+	prev := goqu.T(cte)
+	step := dialect.From(table).Join(prev, goqu.On(item.Col("id").Eq(prev.Col("parent_sme_id")))).Select(columns...)
+	if start != "" {
+		seed = seed.Where(row.Col("idshort_path").Neq(start), submodelElementPathSubtreeCondition(row.Col("idshort_path"), start))
+		step = step.Where(prev.Col("idshort_path").Neq(start))
+	}
+	return hidden.WithRecursive(cte, seed.UnionAll(step)).Where(ancestor.Col("id").In(dialect.From(prev).Select(prev.Col("id"))))
 }
 
 func evaluateFragmentFilterLeaf(
@@ -486,28 +548,6 @@ func evaluateFragmentFilterChildren(
 	return goqu.Or(expressions...), nil
 }
 
-func fragmentPathMatches(fragment grammar.FragmentStringPattern, pattern grammar.FragmentStringPattern) bool {
-	if !fragmentRootsEqual(fragment, pattern) {
-		return false
-	}
-	fragmentTokens := builder.TokenizeField(string(fragment))
-	patternTokens := builder.TokenizeField(string(pattern))
-	if len(fragmentTokens) != len(patternTokens) {
-		return false
-	}
-	for i := range fragmentTokens {
-		if fragmentTokens[i].GetName() != patternTokens[i].GetName() {
-			return false
-		}
-		_, fragmentIsArray := fragmentTokens[i].(builder.ArrayToken)
-		_, patternIsArray := patternTokens[i].(builder.ArrayToken)
-		if fragmentIsArray != patternIsArray {
-			return false
-		}
-	}
-	return true
-}
-
 func buildFragmentMaskSignature(ctx context.Context, fragment grammar.FragmentStringPattern) (string, error) {
 	p := GetQueryFilter(ctx)
 	if p == nil {
@@ -544,6 +584,11 @@ func buildFragmentMaskSignature(ctx context.Context, fragment grammar.FragmentSt
 }
 
 func fragmentFilterPredicateScopeSignature(predicate FragmentFilterPredicate) string {
+	if predicate.ancestor != nil {
+		start := predicate.ancestor.start
+		predicate.ancestor = nil
+		return fmt.Sprintf("ancestor(%q,%s)", start, fragmentFilterPredicateScopeSignature(predicate))
+	}
 	if predicate.Condition != nil {
 		if predicate.global {
 			return "leaf:global"
@@ -609,6 +654,34 @@ func GetColumnSelectStatement(ctx context.Context, columns []FilterColumnSpec, c
 	return result, nil
 }
 
+// DiscoveryWriteConditions returns one database predicate per applicable write
+// rule. Each predicate can be evaluated on both sides of an update without
+// combining grants across states. A relationship grant is independent of ABAC.
+func DiscoveryWriteConditions(ctx context.Context, right grammar.RightsEnum) ([]exp.Expression, error) {
+	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootBD)
+	if err != nil {
+		return nil, err
+	}
+	var conditions []exp.Expression
+	if session := AuthorizationSessionFromContext(ctx); session != nil {
+		for _, alternative := range session.outerAccess.alternatives {
+			if !ruleAllowsRight(alternative.rights, right) {
+				continue
+			}
+			condition, _, err := alternative.formula.EvaluateToExpression(collector.ForAuthorizationPolicy())
+			if err != nil {
+				return nil, fmt.Errorf("AUTH-DISCWRITE-FORMULA: %w", err)
+			}
+			conditions = append(conditions, condition)
+		}
+	}
+	selected := context.WithValue(ctx, selectedFormulaRightKey, right)
+	if grant, ok := reBACGrantPredicate(selected, collector); ok {
+		conditions = append(conditions, grant)
+	}
+	return conditions, nil
+}
+
 // AddSMECollectionCoverageFromContext binds REFERABLE collection grants to the
 // selected element rows. Policy formulas retain their submodel-wide semantics.
 func AddSMECollectionCoverageFromContext(ctx context.Context, ds *goqu.SelectDataset, alias string) (*goqu.SelectDataset, error) {
@@ -672,36 +745,13 @@ func smeCollectionCoverageCondition(coverages []semanticObjectCoverage, alias st
 // has no QueryFilter or no formula, the original dataset is returned unchanged.
 // Errors from grammar expression evaluation are propagated to the caller.
 func AddFormulaQueryFromContext(ctx context.Context, ds *goqu.SelectDataset, collector *grammar.ResolvedFieldPathCollector) (*goqu.SelectDataset, error) {
-	grant, hasGrant := reBACGrantPredicate(ctx, collector)
-	if authorized := AuthorizedQueryFromContext(ctx); authorized != nil {
-		return addAuthorizedFormulaQuery(ctx, ds, collector, authorized, grant, hasGrant)
-	}
-
-	p := GetQueryFilter(ctx)
-	if p != nil && p.Formula != nil {
-		wc, _, err := p.Formula.EvaluateToExpression(collector.ForAuthorizationPolicy())
-		if err != nil {
-			return nil, err
-		}
-		ds = ds.Where(orReBACGrant(wc, isFalseFormula(p.Formula), grant, hasGrant))
-	}
-	return ds, nil
-}
-
-func addAuthorizedFormulaQuery(
-	ctx context.Context,
-	ds *goqu.SelectDataset,
-	collector *grammar.ResolvedFieldPathCollector,
-	authorized *AuthorizedQuery,
-	grant exp.Expression,
-	hasGrant bool,
-) (*goqu.SelectDataset, error) {
-	securityCondition, err := authorizedSecurityCondition(authorized.outer, collector)
+	authorized := AuthorizedQueryFromContext(ctx)
+	ds, err := addReadableRowCondition(ctx, ds, collector, authorized)
 	if err != nil {
 		return nil, err
 	}
-	if securityCondition != nil {
-		ds = ds.Where(orReBACGrant(securityCondition, outerAdmitsNoRow(authorized.outer), grant, hasGrant))
+	if authorized == nil {
+		return ds, nil
 	}
 	caller := authorized.callerForBackend()
 	if caller.Condition != nil {
@@ -712,6 +762,44 @@ func addAuthorizedFormulaQuery(
 		ds = ds.Where(wc)
 	}
 	return ds, nil
+}
+
+// ApplyReadableCursor validates an inclusive start against the readable rows in
+// base. Apply it before caller-selected search predicates when readable rows
+// outside the search may serve as anchors.
+func ApplyReadableCursor(ctx context.Context, base *goqu.SelectDataset, column exp.IdentifierExpression, cursor string, collector *grammar.ResolvedFieldPathCollector) (*goqu.SelectDataset, error) {
+	if cursor == "" {
+		return base, nil
+	}
+	anchor := base.ClearLimit().ClearOrder().Select(goqu.L("1")).Where(column.Eq(cursor))
+	anchor, err := addReadableRowCondition(ctx, anchor, collector, AuthorizedQueryFromContext(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("AUTH-CURSOR-READCONDITION: %w", err)
+	}
+	return base.Where(goqu.Exists(anchor), column.Gte(cursor)), nil
+}
+
+func addReadableRowCondition(ctx context.Context, ds *goqu.SelectDataset, collector *grammar.ResolvedFieldPathCollector, authorized *AuthorizedQuery) (*goqu.SelectDataset, error) {
+	grant, hasGrant := reBACGrantPredicate(ctx, collector)
+	if authorized != nil {
+		condition, err := authorizedSecurityCondition(authorized.outer, collector)
+		if err != nil {
+			return nil, err
+		}
+		if condition == nil {
+			return ds, nil
+		}
+		return ds.Where(orReBACGrant(condition, outerAdmitsNoRow(authorized.outer), grant, hasGrant)), nil
+	}
+	filter := GetQueryFilter(ctx)
+	if filter == nil || filter.Formula == nil {
+		return ds, nil
+	}
+	condition, _, err := filter.Formula.EvaluateToExpression(collector.ForAuthorizationPolicy())
+	if err != nil {
+		return nil, err
+	}
+	return ds.Where(orReBACGrant(condition, isFalseFormula(filter.Formula), grant, hasGrant)), nil
 }
 
 // authorizedSecurityCondition returns the policy condition of the outer view,
@@ -1402,8 +1490,12 @@ func smeFragmentSuffixOverlaps(
 	if fragmentSuffix == "" {
 		return true
 	}
+	fieldSuffix := semanticFragmentSuffix(field)
+	if IsSMEValueField(fragmentSuffix) && IsSMEValueField(fieldSuffix) {
+		return true
+	}
 	fragmentTokens := builder.TokenizeField("$sme#" + fragmentSuffix)
-	fieldTokens := builder.TokenizeField("$sme#" + semanticFragmentSuffix(field))
+	fieldTokens := builder.TokenizeField("$sme#" + fieldSuffix)
 	return semanticTokenPathsOverlap(fragmentTokens, fieldTokens)
 }
 

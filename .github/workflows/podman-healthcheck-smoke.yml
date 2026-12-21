@@ -12,6 +12,7 @@ on:
       - 'examples/BaSyxKafkaExample/docker-compose.yml'
       - 'examples/BaSyxAMQPExample/docker-compose.yml'
       - 'go.mod'
+      - 'scripts/collect-licenses.sh'
       - 'go.sum'
       - '.github/workflows/podman-healthcheck-smoke.yml'
   push:
@@ -26,6 +27,7 @@ on:
       - 'examples/BaSyxKafkaExample/docker-compose.yml'
       - 'examples/BaSyxAMQPExample/docker-compose.yml'
       - 'go.mod'
+      - 'scripts/collect-licenses.sh'
       - 'go.sum'
       - '.github/workflows/podman-healthcheck-smoke.yml'
 

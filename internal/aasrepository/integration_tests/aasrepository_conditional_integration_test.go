@@ -103,11 +103,11 @@ func TestWildcardsOfThumbnailUploadsReferToTheThumbnail(t *testing.T) {
 	require.Equal(t, http.StatusCreated, created.Status, string(created.Body))
 	t.Cleanup(func() { testenv.DoHTTP(t, http.MethodDelete, shellURL, nil, nil) })
 
-	image, err := os.ReadFile("testFiles/marcus.gif")
+	image, err := os.ReadFile("testFiles/thumbnail.gif")
 	require.NoError(t, err)
 	thumbnailURL := shellURL + "/asset-information/thumbnail"
 	upload := func(headers map[string]string) int {
-		return testenv.DoMultipartUpload(t, thumbnailURL, "marcus.gif", image, headers).Status
+		return testenv.DoMultipartUpload(t, thumbnailURL, "thumbnail.gif", image, headers).Status
 	}
 	require.Equal(t, http.StatusPreconditionFailed, upload(map[string]string{"If-Match": "*"}), "If-Match: * requires the thumbnail, not only its shell")
 	require.Equal(t, http.StatusNoContent, upload(map[string]string{"If-None-Match": "*"}))

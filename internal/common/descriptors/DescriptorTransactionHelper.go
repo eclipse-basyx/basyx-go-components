@@ -44,18 +44,13 @@ type DBQueryer interface {
 
 // WithTx runs the given function within a database transaction.
 // It commits on success and rolls back on error.
-func WithTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) (err error) {
+func WithTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return common.NewInternalServerError("Failed to start postgres transaction. See console for information.")
 	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			_ = tx.Rollback()
-		}
-	}()
+	defer func() { _ = common.RollbackTransaction(tx) }()
 	if err := fn(tx); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	return common.CommitTransaction(tx)

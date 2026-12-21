@@ -877,6 +877,24 @@ func TestAllSubmodelPathPageScopesStructuralRecursionToEachCandidate(t *testing.
 	require.Equal(t, int64(2), args[len(args)-1])
 }
 
+func TestPagedPathValueMaskChecksOnlyCandidateAncestors(t *testing.T) {
+	t.Parallel()
+	dialect := goqu.Dialect("postgres")
+	mask := auth.NewFragmentFilterPredicate(grammar.LogicalExpression{Boolean: new(false)}, false)
+	ctx := auth.WithQueryFilter(contextWithABACDisabled(t), &auth.QueryFilter{
+		Filters: auth.FragmentFilters{"$sme.Property#value": mask},
+	})
+	page := dialect.From(goqu.T("submodel_element").As("sme")).Where(goqu.I("sme.submodel_id").Eq(42))
+	page, err := addPagedPathVisibility(ctx, dialect, page, "deep")
+	require.NoError(t, err)
+	query, _, err := page.Prepared(true).ToSQL()
+	require.NoError(t, err)
+	require.NotContains(t, query, "visible_sme_ids")
+	require.Contains(t, query, `"sme"."parent_sme_id" IS NULL`)
+	require.Contains(t, query, `"visible_path_candidate_target"."id" = "sme"."id"`)
+	require.NotContains(t, query, "visible_submodel")
+}
+
 func TestNormalizeSMERowFiltersIgnoresOtherStructuralRoots(t *testing.T) {
 	t.Parallel()
 
@@ -914,4 +932,36 @@ func TestNormalizeSMERowFiltersDoesNotMergeFieldMasks(t *testing.T) {
 	require.NotNil(t, rowFilter.Condition)
 	require.NotNil(t, rowFilter.Condition.Boolean)
 	require.True(t, *rowFilter.Condition.Boolean)
+}
+
+func TestContainerPredicateErrorReturnsNoPathListing(t *testing.T) {
+	const fragment grammar.FragmentStringPattern = "$sme#value"
+	ctx := auth.WithQueryFilter(t.Context(), &auth.QueryFilter{Filters: auth.FragmentFilters{
+		fragment: auth.NewFragmentFilterPredicate(grammar.LogicalExpression{}, false),
+	}})
+	roots := goqu.Dialect("postgres").From("submodel")
+	filtered, err := filterExpandableContainer(ctx, roots, "parent", []grammar.FragmentStringPattern{fragment})
+	require.Error(t, err)
+	require.Nil(t, filtered)
+
+	for _, level := range []string{"core", "deep"} {
+		t.Run("addressed subtree "+level, func(t *testing.T) {
+			subtree, subtreeErr := addSMEVisibleSubtreeQueryForLevel(ctx, roots, 42, "Group", level)
+			require.EqualError(t, subtreeErr, err.Error())
+			require.Nil(t, subtree)
+		})
+	}
+
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	mock.ExpectBegin()
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	page, err := GetAllSubmodelElementPathsPageTx(ctx, tx, roots, 1, "", "", "deep")
+	require.ErrorContains(t, err, "SMREPO-GETALLSMPATH-ROWFILTER")
+	require.Empty(t, page)
+	mock.ExpectRollback()
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, mock.ExpectationsWereMet())
 }

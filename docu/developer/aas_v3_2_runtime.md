@@ -57,9 +57,7 @@ OpenAPI endpoints checked outside the history/recent/signing scope:
 
 - AAS Repository, Submodel Repository, Concept Description Repository, and AAS Environment OpenAPI files contain `/serialization`.
 - The AAS Environment `/serialization`, `/upload` and `/upload-async` endpoints are custom implemented and covered by integration tests.
-- The Submodel Repository `/serialization` route is wired and currently returns `501 Not Implemented`.
-- The standalone AAS Repository generated serialization handler is present in `pkg/aasrepositoryapi`, but it is not wired by `cmd/aasrepositoryservice`.
-- The standalone Concept Description Repository OpenAPI contains `/serialization`, but the current generated Go package only contains the interface, not a registered controller/service implementation.
+- The standalone AAS, Submodel and Concept Description Repositories serve `/serialization` with the AAS Environment implementation, reading from the shared BaSyx database.
 - AAS Repository, Submodel Repository, and AAS Environment OpenAPI files contain asynchronous operation result/status endpoints. These are separate from the new history/recent-change storage described below.
 
 ## History Model
@@ -373,11 +371,20 @@ microsecond precision. Enqueue failures must roll back the model transaction.
 
 `internal/common/eventoutbox` stores immutable envelopes and routing metadata in
 `event_outbox` (patch `1_2_1.sql`). Four workers publish committed rows through the
-`Publisher` interface. Each attempt holds a delivery-row lock for up to ten
-seconds. `FOR UPDATE SKIP LOCKED` and the earlier-pending-row check prevent
-concurrent workers from overtaking events for the same sink and mutated entity.
-PostgreSQL releases ownership on connection loss. Acknowledgments delete rows;
-failures schedule retries. Shutdown cancels workers before closing the database.
+`Publisher` interface. MQTT and AMQP claim one row per transaction. Kafka
+workers can [batch independent keys](../eventing/kafka_eventing.md#consume-events)
+and track acknowledgements per record. Workers select only the oldest pending
+event per sink and entity with `FOR UPDATE SKIP LOCKED`. They assign a fresh
+`claim_id` and set `next_attempt_at` to 30 seconds from the database clock.
+The claim commits before the ten-second publish attempt. Workers hold no
+database connection or row lock while waiting for the broker.
+
+An acknowledgement deletes the row. A rejection clears the claim and sets a
+retry time. Both operations check the claim ID so a delayed result cannot
+change a row another worker has reclaimed. On shutdown the worker tries to
+release interrupted claims immediately. After a crash another replica can
+retry the same CloudEvent ID when the claim expires. The pending row blocks
+later events for its key until delivery succeeds or an operator discards it.
 
 `internal/common/mqtt` owns topic routing, credentials, TLS, and the Paho MQTT 5
 connection. It publishes one structured JSON CloudEvent per message, with Content

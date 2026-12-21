@@ -631,13 +631,8 @@ func TestIntegration(t *testing.T) {
 			}
 			return fmt.Sprintf("Step_(%s)_%d_%s_%s", context, stepNumber, step.Method, step.Endpoint)
 		},
-		ShouldSkipStep:  shouldSkipStandaloneSerializationCheckForAASEnvironment,
 		ShouldMatchJSON: shouldMatchImportedDescriptionResponseForAASEnvironment,
 	})
-}
-
-func shouldSkipStandaloneSerializationCheckForAASEnvironment(step testenv.JSONSuiteStep) bool {
-	return os.Getenv("BASYX_AASENVIRONMENT_SERVICE") == "1" && isGETPath(step, "/serialization")
 }
 
 func shouldMatchImportedDescriptionResponseForAASEnvironment(step testenv.JSONSuiteStep) bool {
@@ -1645,7 +1640,7 @@ func TestThumbnailAttachmentOperations(t *testing.T) {
 	aasID := fmt.Sprintf("https://example.com/ids/aas/thumbnail_test_%d", time.Now().UnixNano())
 	aasIdentifier := base64.RawURLEncoding.EncodeToString([]byte(aasID))
 	thumbnailEndpoint := fmt.Sprintf("%s/shells/%s/asset-information/thumbnail", baseURL, aasIdentifier)
-	testFilePath := "testFiles/marcus.gif"
+	testFilePath := "testFiles/thumbnail.gif"
 
 	statusCode, err := createAASForThumbnailTest(baseURL, aasID)
 	require.NoError(t, err, "AAS creation failed")
@@ -1671,7 +1666,7 @@ func TestThumbnailAttachmentOperations(t *testing.T) {
 	})
 
 	t.Run("1_Upload_Thumbnail", func(t *testing.T) {
-		uploadStatus, uploadErr := uploadThumbnail(thumbnailEndpoint, testFilePath, "marcus.gif")
+		uploadStatus, uploadErr := uploadThumbnail(thumbnailEndpoint, testFilePath, "thumbnail.gif")
 		require.NoError(t, uploadErr, "Thumbnail upload failed")
 		assert.Equal(t, http.StatusNoContent, uploadStatus, "Expected 204 No Content for thumbnail upload")
 	})
@@ -1702,7 +1697,7 @@ func TestThumbnailAttachmentOperations(t *testing.T) {
 		thumbnailPath, ok := thumbnail["path"].(string)
 		require.True(t, ok, "thumbnail.path should be a string")
 		assert.True(t, strings.HasPrefix(thumbnailPath, "/aasx/files/"), "thumbnail.path should use a managed AASX part path")
-		assert.True(t, strings.HasSuffix(thumbnailPath, "/marcus.gif"), "thumbnail.path should preserve the safe filename")
+		assert.True(t, strings.HasSuffix(thumbnailPath, "/thumbnail.gif"), "thumbnail.path should preserve the safe filename")
 
 		thumbnailContentType, ok := thumbnail["contentType"].(string)
 		require.True(t, ok, "thumbnail.contentType should be a string")
@@ -1781,7 +1776,7 @@ func TestThumbnailAttachmentOperations(t *testing.T) {
 		nonExistingID := base64.RawStdEncoding.EncodeToString([]byte("https://example.com/ids/aas/non_existing_thumbnail_test"))
 		nonExistingEndpoint := fmt.Sprintf("%s/shells/%s/asset-information/thumbnail", baseURL, nonExistingID)
 
-		uploadStatus, uploadErr := uploadThumbnail(nonExistingEndpoint, testFilePath, "marcus.gif")
+		uploadStatus, uploadErr := uploadThumbnail(nonExistingEndpoint, testFilePath, "thumbnail.gif")
 		require.NoError(t, uploadErr, "Upload request for non-existing AAS should complete")
 		assert.Equal(t, http.StatusNotFound, uploadStatus, "Expected 404 Not Found for non-existing AAS")
 	})
@@ -1798,7 +1793,7 @@ func TestDeleteAssetAdministrationShellUnlinksThumbnailLargeObject(t *testing.T)
 	createAASForLargeObjectCleanupTest(t, baseURL, aasID)
 	defer deleteAASForLargeObjectCleanupTest(t, aasEndpoint)
 
-	uploadStatus, uploadErr := uploadThumbnail(thumbnailEndpoint, "testFiles/marcus.gif", "marcus.gif")
+	uploadStatus, uploadErr := uploadThumbnail(thumbnailEndpoint, "testFiles/thumbnail.gif", "thumbnail.gif")
 	require.NoError(t, uploadErr)
 	require.Equal(t, http.StatusNoContent, uploadStatus)
 	require.Greater(t, countPostgresLargeObjects(t, integrationTestDSN), baselineCount)
@@ -1820,7 +1815,7 @@ func TestPutAssetAdministrationShellUnlinksReplacedThumbnailLargeObject(t *testi
 	createAASForLargeObjectCleanupTest(t, baseURL, aasID)
 	defer deleteAASForLargeObjectCleanupTest(t, aasEndpoint)
 
-	uploadStatus, uploadErr := uploadThumbnail(thumbnailEndpoint, "testFiles/marcus.gif", "marcus.gif")
+	uploadStatus, uploadErr := uploadThumbnail(thumbnailEndpoint, "testFiles/thumbnail.gif", "thumbnail.gif")
 	require.NoError(t, uploadErr)
 	require.Equal(t, http.StatusNoContent, uploadStatus)
 	require.Greater(t, countPostgresLargeObjects(t, integrationTestDSN), baselineCount)
@@ -1840,7 +1835,7 @@ func TestFullAssetAdministrationShellPutPreservesOwnedManagedThumbnail(t *testin
 
 	createAASForLargeObjectCleanupTest(t, baseURL, aasID)
 	defer deleteAASForLargeObjectCleanupTest(t, aasEndpoint)
-	uploadStatus, uploadErr := uploadThumbnail(thumbnailEndpoint, "testFiles/marcus.gif", "marcus.gif")
+	uploadStatus, uploadErr := uploadThumbnail(thumbnailEndpoint, "testFiles/thumbnail.gif", "thumbnail.gif")
 	require.NoError(t, uploadErr)
 	require.Equal(t, http.StatusNoContent, uploadStatus)
 
@@ -1857,7 +1852,7 @@ func TestFullAssetAdministrationShellPutPreservesOwnedManagedThumbnail(t *testin
 	content, _, downloadStatus, downloadErr := downloadThumbnail(thumbnailEndpoint)
 	require.NoError(t, downloadErr)
 	require.Equal(t, http.StatusOK, downloadStatus)
-	expectedContent, readErr := os.ReadFile("testFiles/marcus.gif")
+	expectedContent, readErr := os.ReadFile("testFiles/thumbnail.gif")
 	require.NoError(t, readErr)
 	require.Equal(t, expectedContent, content)
 	updatedShell, updatedStatus, updatedErr := getJSONResponse(aasEndpoint)
@@ -1934,7 +1929,7 @@ func TestContractThumbnailGetReturnsDetectedContentType(t *testing.T) {
 	require.NoError(t, err, "AAS creation failed")
 	require.Equal(t, http.StatusCreated, statusCode, "Expected 201 Created for AAS creation")
 
-	testFilePath := "testFiles/marcus.gif"
+	testFilePath := "testFiles/thumbnail.gif"
 	expectedContentType := "image/gif"
 	expectedContent, readErr := os.ReadFile(testFilePath)
 	require.NoError(t, readErr, "Failed to read thumbnail test file")
@@ -2022,11 +2017,15 @@ func TestMain(m *testing.M) {
 		{Name: "event-feed-api", EnvVar: "BASYX_IT_EVENT_FEED_API_PORT"},
 		{Name: "db", EnvVar: "BASYX_IT_DB_PORT"},
 		{Name: "invalid-api", EnvVar: "BASYX_IT_INVALID_API_PORT"},
+		{Name: "sm-api", EnvVar: "BASYX_IT_SM_API_PORT"},
+		{Name: "cd-api", EnvVar: "BASYX_IT_CD_API_PORT"},
 	})
 	mqttBrokerURL = "mqtt://" + strings.TrimPrefix(runtime.LocalURL("mqtt"), "http://")
 	aasRepositoryBaseURL = runtime.LocalURL("api")
 	aasRepositoryEventFeedBaseURL = runtime.LocalURL("event-feed-api")
 	aasRepositoryInvalidBaseURL = runtime.LocalhostURL("invalid-api")
+	submodelRepositoryBaseURL = runtime.LocalURL("sm-api")
+	conceptDescriptionRepositoryBaseURL = runtime.LocalURL("cd-api")
 	integrationTestDSN = runtime.PostgresURL("db", "basyxTestDB")
 
 	os.Exit(testenv.RunComposeTestMain(m, testenv.ComposeTestMainOptions{
@@ -2037,7 +2036,12 @@ func TestMain(m *testing.M) {
 		HealthURL:       aasRepositoryBaseURL + "/health",
 		HealthTimeout:   150 * time.Second,
 		WaitForReady: func() error {
-			return testenv.WaitHealthyURL(aasRepositoryEventFeedBaseURL+"/health", 150*time.Second)
+			for _, baseURL := range []string{aasRepositoryEventFeedBaseURL, submodelRepositoryBaseURL, conceptDescriptionRepositoryBaseURL} {
+				if err := testenv.WaitHealthyURL(baseURL+"/health", 150*time.Second); err != nil {
+					return err
+				}
+			}
+			return nil
 		},
 	}))
 }

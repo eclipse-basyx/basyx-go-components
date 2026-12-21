@@ -94,8 +94,8 @@ func TestSearchAASIDsByAssetLinks_ValidatesCursorInPageQuery(t *testing.T) {
 
 	matcher := sqlmock.QueryMatcherFunc(func(_ string, actualSQL string) error {
 		for _, expected := range []string{
-			`SELECT 1 FROM "aas_identifier" AS "cursor_ai"`,
-			`"cursor_ai"."aasid" = $1`,
+			`SELECT 1 FROM "aas_identifier"`,
+			`"aas_identifier"."aasid" = $1`,
 			`"aas_identifier"."aasid" >= $2`,
 		} {
 			if !strings.Contains(actualSQL, expected) {

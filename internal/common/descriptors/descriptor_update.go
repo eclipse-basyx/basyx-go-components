@@ -76,32 +76,12 @@ func (p descriptorPayloadUpdatePlan) changed() bool {
 	return p.description || p.displayName || p.administration || p.extensions
 }
 
-// LockAdministrationShellDescriptorUpsertTx takes the lock that serializes
-// upserts of the AAS descriptor aasID, whether or not the descriptor exists.
-// Later locks of the same descriptor in the transaction are reentrant.
-func LockAdministrationShellDescriptorUpsertTx(ctx context.Context, tx *sql.Tx, aasID string) error {
-	return lockAASDescriptorUpsertTx(ctx, tx, aasID)
-}
-
 // LockAdministrationShellDescriptorForUpdateTx locks an existing AAS
 // descriptor and returns its stable internal descriptor id.
 func LockAdministrationShellDescriptorForUpdateTx(ctx context.Context, tx *sql.Tx, aasID string) (int64, error) {
-	if err := lockAASDescriptorUpsertTx(ctx, tx, aasID); err != nil {
+	if err := LockAdministrationShellDescriptorsTx(ctx, tx, aasID); err != nil {
 		return 0, err
 	}
-	descriptorID, found, err := selectAASDescriptorIDForUpdateTx(ctx, tx, aasID)
-	if err != nil {
-		return 0, common.NewInternalServerError("AASDESC-UPDATE-LOCK-SELECT " + err.Error())
-	}
-	if !found {
-		return 0, common.NewErrNotFound("AAS Descriptor not found")
-	}
-	return descriptorID, nil
-}
-
-// LockExistingAdministrationShellDescriptorForUpdateTx locks an existing AAS
-// descriptor without taking the advisory lock used to serialize upserts.
-func LockExistingAdministrationShellDescriptorForUpdateTx(ctx context.Context, tx *sql.Tx, aasID string) (int64, error) {
 	descriptorID, found, err := selectAASDescriptorIDForUpdateTx(ctx, tx, aasID)
 	if err != nil {
 		return 0, common.NewInternalServerError("AASDESC-UPDATE-LOCK-SELECT " + err.Error())

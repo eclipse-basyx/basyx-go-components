@@ -114,6 +114,12 @@ Patch `1_2_5.sql` changes `basic_event_element.last_update`, `min_interval`, and
 
 The patch rewrites `basic_event_element` under an exclusive lock in one transaction. Stop all services sharing the database, take a restorable backup, and run the Configuration Service alone before starting the upgraded services; upgraded binaries refuse to start before the schema is `v1.2.5`.
 
+### v1.2.6 Outbox Delivery Claims
+
+Stop all services sharing the database, take a restorable backup and run the Configuration Service before starting the upgraded services. Replace any previous `amqpoutbox` binary and [update its database grants](../../eventing/amqp_eventing.md#recover-pending-deliveries-after-correcting-an-address) before using it again. Older versions can change rows while a delivery is in progress.
+
+Patch `1_2_6.sql` adds a nullable UUID column named `claim_id` to `event_outbox`. Existing rows keep their retry schedule and start without a claim. This change requires a brief exclusive table lock. If the lock cannot be acquired within five seconds, stop competing transactions and retry the upgrade.
+
 ## Enums And Integer Codes
 
 The only PostgreSQL enum type currently created by `base.sql` is `security_type`. AAS model enums such as model type, value type, key type, modelling kind, asset kind, direction, and event state are stored as integer codes. The conversion rules are implemented in Go and the AAS SDK types used by the services.

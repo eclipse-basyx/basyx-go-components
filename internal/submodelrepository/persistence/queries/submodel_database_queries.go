@@ -28,6 +28,7 @@
 package queries
 
 import (
+	"context"
 	"strconv"
 	"time"
 
@@ -37,6 +38,8 @@ import (
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
+	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 	jsoniter "github.com/json-iterator/go"
 )
 
@@ -117,6 +120,7 @@ func BuildInsertSubmodelSemanticIDReferencePayloadSQL(submodelDBID int64, semant
 
 // SelectSubmodelDataset builds the base submodel select dataset.
 func SelectSubmodelDataset(
+	ctx context.Context,
 	submodelIdentifier *string,
 	idShort *string,
 	limit *int32,
@@ -154,19 +158,17 @@ func SelectSubmodelDataset(
 		return selectDS, nil
 	}
 
+	if cursor != nil {
+		var err error
+		selectDS, err = ApplyReadableSubmodelCursor(ctx, selectDS, *cursor)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if idShort != nil && *idShort != "" {
 		selectDS = selectDS.Where(goqu.Ex{"submodel.id_short": *idShort})
 	}
 
-	if cursor != nil && *cursor != "" {
-		cursorExistsDS := dialect.From(goqu.T("submodel").As("s2")).
-			Select(goqu.L("1")).
-			Where(goqu.Ex{"s2.submodel_identifier": *cursor})
-
-		selectDS = selectDS.
-			Where(goqu.Exists(cursorExistsDS)).
-			Where(goqu.I("submodel.submodel_identifier").Gte(*cursor))
-	}
 	switch {
 	case !createdFrom.IsZero() && !updatedFrom.IsZero():
 		selectDS = selectDS.Where(goqu.Or(
@@ -193,28 +195,13 @@ func SelectSubmodelDataset(
 // SelectSubmodelIdentifierDataset builds the IDs-only page used by reference
 // representations. The payload join remains available to authorization
 // collectors, but payload columns are not projected or materialized.
-func SelectSubmodelIdentifierDataset(
-	idShort string,
-	limit int32,
-	cursor string,
-) *goqu.SelectDataset {
+func SelectSubmodelIdentifierDataset(limit int32) *goqu.SelectDataset {
 	dialect := goqu.Dialect(common.Dialect)
 	selectDS := dialect.From("submodel").
 		Join(goqu.T("submodel_payload"), goqu.On(goqu.Ex{"submodel.id": goqu.I("submodel_payload.submodel_id")})).
 		Select(goqu.I("submodel.submodel_identifier")).
 		Order(goqu.I("submodel.submodel_identifier").Asc())
 
-	if idShort != "" {
-		selectDS = selectDS.Where(goqu.Ex{"submodel.id_short": idShort})
-	}
-	if cursor != "" {
-		cursorExistsDS := dialect.From(goqu.T("submodel").As("cursor_submodel")).
-			Select(goqu.L("1")).
-			Where(goqu.Ex{"cursor_submodel.submodel_identifier": cursor})
-		selectDS = selectDS.
-			Where(goqu.Exists(cursorExistsDS)).
-			Where(goqu.I("submodel.submodel_identifier").Gte(cursor))
-	}
 	if limit == 0 {
 		//nolint:gosec // the built-in default limit fits into int32
 		limit = int32(common.DefaultConfig.ServerPaginationDefaultLimit)
@@ -276,6 +263,18 @@ func BuildSubmodelListSQLWithReferenceOwnerID(
 		Select(projections...).
 		Order(goqu.I(dataAlias + ".sort_submodel_identifier").Asc()).
 		ToSQL()
+}
+
+// ApplyReadableSubmodelCursor binds a list or path cursor to a readable Submodel.
+func ApplyReadableSubmodelCursor(ctx context.Context, roots *goqu.SelectDataset, cursor string) (*goqu.SelectDataset, error) {
+	if cursor == "" {
+		return roots, nil
+	}
+	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootSM)
+	if err != nil {
+		return nil, common.NewInternalServerError("SMREPO-CURSOR-COLLECTOR " + err.Error())
+	}
+	return auth.ApplyReadableCursor(ctx, roots, goqu.I("submodel.submodel_identifier"), cursor, collector)
 }
 
 // SelectVisibleSubmodelDataset builds a submodel visibility check dataset.

@@ -39,6 +39,7 @@ import (
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	commonmodel "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
@@ -1044,6 +1045,33 @@ func TestUpdateSubmodelElementValueOnlyModelTypeLookupFails(t *testing.T) {
 
 	err = sut.UpdateSubmodelElementValueOnly(contextWithABACDisabled(t), "sm", "path", json.RawMessage(`1`))
 	require.Error(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestValuePatchLocksSubmodelBeforeVisibility(t *testing.T) {
+	previous := history.ActiveConfig()
+	history.Configure(history.Config{EvidenceEnabled: true})
+	t.Cleanup(func() { history.Configure(previous) })
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	const id = "urn:example:submodel:patch"
+	deny := false
+	update := grammar.LogicalExpression{Boolean: &deny}
+	ctx := auth.WithQueryFilter(contextWithABACDisabled(t), &auth.QueryFilter{
+		Formula: &update, FormulasByRight: map[grammar.RightsEnum]grammar.LogicalExpression{grammar.RightsEnumUPDATE: update},
+	})
+	mock.ExpectBegin()
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(history.TableSubmodel+":"+id, int64(0)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT "id" FROM "submodel".*FOR UPDATE`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
+	mock.ExpectQuery(`SELECT "id" FROM "submodel".*FALSE`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectRollback()
+	repository := &SubmodelDatabase{db: db}
+	err = repository.UpdateSubmodelValueOnly(ctx, id, map[string]json.RawMessage{})
+	require.Truef(t, common.IsErrDenied(err), "expected a policy denial: %v", err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

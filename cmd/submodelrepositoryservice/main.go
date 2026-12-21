@@ -39,7 +39,6 @@ import (
 	aasregistrydb "github.com/eclipse-basyx/basyx-go-components/internal/aasregistry/persistence"
 	aasrepositorydb "github.com/eclipse-basyx/basyx-go-components/internal/aasrepository/persistence"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
-	"github.com/eclipse-basyx/basyx-go-components/internal/common/binarycontent"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/eventfeed"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/eventfeedsetup"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
@@ -49,6 +48,7 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/security/abacpolicy"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/security/rebac"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/telemetry"
+	cdrdb "github.com/eclipse-basyx/basyx-go-components/internal/conceptdescriptionrepository/persistence"
 	smregistrydb "github.com/eclipse-basyx/basyx-go-components/internal/smregistry/persistence"
 	"github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/api"
 	persistencepostgresql "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence"
@@ -170,13 +170,18 @@ func runServer(ctx context.Context, configPath string) error {
 	if err != nil {
 		return err
 	}
+	cdDatabase, err := cdrdb.NewConceptDescriptionBackendFromPools(pools.Writer, pools.Reader, cfg.Server.StrictVerification)
+	if err != nil {
+		return err
+	}
 
 	persistence := &aasenvironment.Persistence{
-		DB:                 sharedDB,
-		AASRegistry:        aasRegistryPersistence,
-		AASRepository:      aasRepositoryPersistence,
-		SubmodelRegistry:   smRegistryPersistence,
-		SubmodelRepository: smDatabase,
+		DB:                           sharedDB,
+		AASRegistry:                  aasRegistryPersistence,
+		AASRepository:                aasRepositoryPersistence,
+		SubmodelRegistry:             smRegistryPersistence,
+		SubmodelRepository:           smDatabase,
+		ConceptDescriptionRepository: cdDatabase,
 	}
 	enableReferencingAASDescriptorEmbeddingSync := registrySyncConfig.SubmodelRegistryIntegration
 	eventFeedModule, eventFeedErr := eventfeed.NewModule(sharedDB, common.NewEventFeedConfig(cfg))
@@ -198,9 +203,6 @@ func runServer(ctx context.Context, configPath string) error {
 	)
 	smSvc.SetEventFeed(eventFeedModule)
 	smCtrl := openapi.NewSubmodelRepositoryAPIAPIController(smSvc, "", cfg.Server.StrictVerification)
-
-	serializationSvc := api.NewSerializationAPIAPIService()
-	serializationCtrl := openapi.NewSerializationAPIAPIController(serializationSvc, "")
 
 	// ==== Description Service ====
 	descSvc := api.NewDescriptionAPIAPIService()
@@ -229,15 +231,12 @@ func runServer(ctx context.Context, configPath string) error {
 	abacpolicy.RegisterManagementRoutesIfEnabled(cfg, apiRouter, abacRepo, "submodelrepositoryservice")
 	rebac.ExemptManagementMutationRoutes(versioningGuard, rebacRuntime, rebac.KindSubmodel)
 	rebac.RegisterManagementRoutes(apiRouter, rebacRuntime, rebac.KindSubmodel)
+	uploadStager := aasenvironment.NewRepositoryUploadStager(sharedDB)
 	if cfg.Server.VerificationEndpointAvailable {
-		common.AddVerificationEndpoint(apiRouter, cfg, binarycontent.NewStager(sharedDB))
+		common.AddVerificationEndpoint(apiRouter, cfg, uploadStager)
 	}
 
 	for operation, rt := range smCtrl.Routes() {
-		versioningGuard.ClassifyRoute(operation, rt.Method, rt.Pattern)
-		apiRouter.Method(rt.Method, rt.Pattern, conditionalGuard.Wrap(rt.Pattern, rt.HandlerFunc))
-	}
-	for operation, rt := range serializationCtrl.Routes() {
 		versioningGuard.ClassifyRoute(operation, rt.Method, rt.Pattern)
 		apiRouter.Method(rt.Method, rt.Pattern, conditionalGuard.Wrap(rt.Pattern, rt.HandlerFunc))
 	}
@@ -246,6 +245,7 @@ func runServer(ctx context.Context, configPath string) error {
 		apiRouter.Method(rt.Method, rt.Pattern, conditionalGuard.Wrap(rt.Pattern, rt.HandlerFunc))
 	}
 
+	aasenvironment.RegisterRepositorySerializationAPI(apiRouter, persistence, uploadStager)
 	eventFeedModule.RegisterRoutes(apiRouter)
 
 	// Mount protected API under base path

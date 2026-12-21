@@ -27,6 +27,7 @@
 package kafka
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"strconv"
@@ -132,32 +133,49 @@ func (c Config) validateSASL() error {
 	}
 	return nil
 }
-func (c Config) mechanism() (sasl.Mechanism, error) {
+func (c Config) credentials() (string, string, error) {
 	username, err := brokersecurity.ReadCredential("KAFKA", c.Username, c.UsernameFile)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
 	password, err := brokersecurity.ReadCredential("KAFKA", c.Password, c.PasswordFile)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
 	if username == "" || password == "" {
-		return nil, fmt.Errorf("KAFKA-CONFIG-SASL credentials must not be empty")
+		return "", "", fmt.Errorf("KAFKA-CONFIG-SASL credentials must not be empty")
 	}
-	switch c.SASLMechanism {
-	case "PLAIN":
-		return plain.Auth{User: username, Pass: password}.AsMechanism(), nil
-	case "SCRAM-SHA-256":
-		return scram.Auth{User: username, Pass: password}.AsSha256Mechanism(), nil
-	default:
-		return scram.Auth{User: username, Pass: password}.AsSha512Mechanism(), nil
-	}
+	return username, password, nil
 }
+
+func (c Config) mechanism() (sasl.Mechanism, error) {
+	// Validate at startup, then read the configured files for each SASL session.
+	if _, _, err := c.credentials(); err != nil {
+		return nil, err
+	}
+	if c.SASLMechanism == "PLAIN" {
+		return plain.Plain(func(context.Context) (plain.Auth, error) {
+			user, pass, err := c.credentials()
+			return plain.Auth{User: user, Pass: pass}, err
+		}), nil
+	}
+	auth := func(context.Context) (scram.Auth, error) {
+		user, pass, err := c.credentials()
+		return scram.Auth{User: user, Pass: pass}, err
+	}
+	if c.SASLMechanism == "SCRAM-SHA-256" {
+		return scram.Sha256(auth), nil
+	}
+	return scram.Sha512(auth), nil
+}
+
 func (c Config) clientOptions() ([]kgo.Opt, error) {
 	opts := []kgo.Opt{kgo.SeedBrokers(c.Brokers...), kgo.ClientID(c.ClientID), kgo.RequiredAcks(kgo.AllISRAcks()),
 		kgo.RecordPartitioner(kgo.StickyKeyPartitioner(nil)), kgo.AllowIdempotentProduceCancellation(),
 		kgo.RecordDeliveryTimeout(10 * time.Second), kgo.ProduceRequestTimeout(5 * time.Second), kgo.RequestTimeoutOverhead(time.Second),
-		kgo.DialTimeout(5 * time.Second), kgo.MaxBufferedRecords(4)}
+		kgo.DialTimeout(5 * time.Second),
+		// Four workers can each submit eight records without waiting for a timer.
+		kgo.ProducerLinger(0), kgo.MaxBufferedRecords(32)}
 	if c.ProducerBatchMaxBytes != 0 {
 		opts = append(opts, kgo.ProducerBatchMaxBytes(c.ProducerBatchMaxBytes), kgo.BrokerMaxWriteBytes(max(100<<20, c.ProducerBatchMaxBytes)))
 	}

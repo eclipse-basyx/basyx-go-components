@@ -43,6 +43,18 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 )
 
+func TestDetectUploadFormatAcceptsEveryAASXMediaType(t *testing.T) {
+	for _, mediaType := range common.AASXMediaTypes() {
+		format, contentType, err := detectUploadFormat("", mediaType, nil)
+		if err != nil || format != "aasx" || contentType != mediaType {
+			t.Fatalf("expected %s to upload as aasx, got %q, %q, %v", mediaType, format, contentType, err)
+		}
+	}
+	if _, _, err := detectUploadFormat("", "application/pdf", nil); err == nil || !strings.Contains(err.Error(), "application/aas+zip") {
+		t.Fatalf("expected the unsupported type error to list application/aas+zip, got %v", err)
+	}
+}
+
 func TestUploadProcessingStatus_PropagatesWrappedCommonErrors(t *testing.T) {
 	testCases := []struct {
 		name   string

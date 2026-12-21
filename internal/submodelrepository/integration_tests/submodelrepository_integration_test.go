@@ -1954,7 +1954,7 @@ func expectedSignedSubmodelPayload(t *testing.T, expectedJWSPath string) []byte 
 func TestFileAttachmentOperations(t *testing.T) {
 	baseURL := submodelRepositoryBaseURL
 	submodelID := "aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9Pbmx5RmlsZVN1Ym1vZGVsX1Rlc3Q" // base64 encoded: http://iese.fraunhofer.de/id/sm/OnlyFileSubmodel_Test
-	testFilePath := "testFiles/marcus.gif"
+	testFilePath := "testFiles/thumbnail.gif"
 	weakFileContent := []byte{0x00, 0x01, 0x02, 0x03}
 	fileElementEndpoint := fmt.Sprintf("%s/submodels/%s/submodel-elements/DemoFile", baseURL, submodelID)
 	attachmentEndpoint := fileElementEndpoint + "/attachment"
@@ -1981,17 +1981,17 @@ func TestFileAttachmentOperations(t *testing.T) {
 	})
 
 	t.Run("1_Upload_File_Attachment", func(t *testing.T) {
-		statusCode, err := uploadFileAttachment(attachmentEndpoint, testFilePath, "marcus.gif")
+		statusCode, err := uploadFileAttachment(attachmentEndpoint, testFilePath, "thumbnail.gif")
 		require.NoError(t, err, "File upload failed")
 		assert.Equal(t, http.StatusNoContent, statusCode, "Expected 204 No Content for file upload")
 		firstManagedPath = getFileElementValue(t, fileElementEndpoint)
 		assert.True(t, strings.HasPrefix(firstManagedPath, "/aasx/files/"), "File value should use a managed AASX part path")
-		assert.True(t, strings.HasSuffix(firstManagedPath, "/marcus.gif"), "File value should preserve the safe filename")
+		assert.True(t, strings.HasSuffix(firstManagedPath, "/thumbnail.gif"), "File value should preserve the safe filename")
 	})
 
 	t.Run("2_Identical_Reupload_Reuses_Content_And_Rotates_Path", func(t *testing.T) {
 		largeObjectCount := countPostgresLargeObjects(t, submodelRepositoryIntegrationTestDSN)
-		statusCode, err := uploadFileAttachment(attachmentEndpoint, testFilePath, "marcus.gif")
+		statusCode, err := uploadFileAttachment(attachmentEndpoint, testFilePath, "thumbnail.gif")
 		require.NoError(t, err, "Identical file reupload failed")
 		require.Equal(t, http.StatusNoContent, statusCode, "Expected 204 No Content for identical reupload")
 		assert.Equal(t, largeObjectCount, countPostgresLargeObjects(t, submodelRepositoryIntegrationTestDSN), "Identical bytes should reuse the canonical Large Object")
@@ -2121,7 +2121,7 @@ func TestDeleteSubmodelElementByPathUnlinksFileAttachmentLargeObject(t *testing.
 	defer deleteSubmodelForLargeObjectCleanupTest(t, baseURL, encodedSubmodelID)
 
 	attachmentEndpoint := fmt.Sprintf("%s/submodels/%s/submodel-elements/%s/attachment", baseURL, encodedSubmodelID, url.PathEscape(filePath))
-	statusCode, err := uploadFileAttachment(attachmentEndpoint, "testFiles/marcus.gif", "marcus.gif")
+	statusCode, err := uploadFileAttachment(attachmentEndpoint, "testFiles/thumbnail.gif", "thumbnail.gif")
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNoContent, statusCode)
 	require.Greater(t, countPostgresLargeObjects(t, submodelRepositoryIntegrationTestDSN), baselineCount)
@@ -2153,7 +2153,7 @@ func TestPutParentSubmodelElementUnlinksNestedFileAttachmentLargeObject(t *testi
 	defer deleteSubmodelForLargeObjectCleanupTest(t, baseURL, encodedSubmodelID)
 
 	attachmentEndpoint := fmt.Sprintf("%s/submodels/%s/submodel-elements/%s/attachment", baseURL, encodedSubmodelID, url.PathEscape(nestedFilePath))
-	statusCode, err := uploadFileAttachment(attachmentEndpoint, "testFiles/marcus.gif", "marcus.gif")
+	statusCode, err := uploadFileAttachment(attachmentEndpoint, "testFiles/thumbnail.gif", "thumbnail.gif")
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNoContent, statusCode)
 	require.Greater(t, countPostgresLargeObjects(t, submodelRepositoryIntegrationTestDSN), baselineCount)
@@ -2268,7 +2268,7 @@ func TestUploadAttachmentToNonFileSubmodelElementReturnsMethodNotAllowed(t *test
 	})
 
 	attachmentEndpoint := fmt.Sprintf("%s/submodels/%s/submodel-elements/%s/attachment", baseURL, submodelIDEncoded, nonFileElementIDShort)
-	statusCode, err = uploadFileAttachment(attachmentEndpoint, "testFiles/marcus.gif", "should-fail.gif")
+	statusCode, err = uploadFileAttachment(attachmentEndpoint, "testFiles/thumbnail.gif", "should-fail.gif")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusMethodNotAllowed, statusCode, "Expected 405 Method Not Allowed when uploading attachment to non-File SME")
 

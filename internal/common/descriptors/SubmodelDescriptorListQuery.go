@@ -293,6 +293,7 @@ func buildAuthorizedSubmodelDescriptorListQuery(
 		createdFrom,
 		updatedFrom,
 		scope,
+		"",
 	)
 	if err != nil {
 		return nil, err
@@ -351,7 +352,7 @@ func buildStandaloneSubmodelDescriptorListQuery(
 	scope submodelDescriptorListScope,
 ) (*goqu.SelectDataset, error) {
 	dialect := goqu.Dialect(common.Dialect)
-	visibleRows, maskRuntime, maskedColumns, err := buildAuthorizedSubmodelDescriptorRows(ctx, dialect, createdFrom, updatedFrom, scope)
+	visibleRows, maskRuntime, maskedColumns, err := buildAuthorizedSubmodelDescriptorRows(ctx, dialect, createdFrom, updatedFrom, scope, cursor)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +361,6 @@ func buildStandaloneSubmodelDescriptorListQuery(
 		visibleRows,
 		submodelDescriptorPageColumns(goqu.T(standaloneVisibleAlias), maskRuntime, maskedColumns),
 		peekLimit,
-		cursor,
 		scope.identifiable,
 	)
 
@@ -392,13 +392,13 @@ func buildStandaloneSubmodelDescriptorIdentifierQuery(
 	scope submodelDescriptorListScope,
 ) (*goqu.SelectDataset, error) {
 	dialect := goqu.Dialect(common.Dialect)
-	visibleRows, _, _, err := buildAuthorizedSubmodelDescriptorRows(ctx, dialect, time.Time{}, time.Time{}, scope)
+	visibleRows, _, _, err := buildAuthorizedSubmodelDescriptorRows(ctx, dialect, time.Time{}, time.Time{}, scope, cursor)
 	if err != nil {
 		return nil, err
 	}
 	visible := goqu.T(standaloneVisibleAlias)
 	columns := []interface{}{visible.Col(common.ColDescriptorID), visible.Col(common.ColAASID)}
-	return buildStandaloneSubmodelDescriptorPage(dialect, visibleRows, columns, peekLimit, cursor, scope.identifiable), nil
+	return buildStandaloneSubmodelDescriptorPage(dialect, visibleRows, columns, peekLimit, scope.identifiable), nil
 }
 
 const standaloneVisibleAlias = "visible_submodel_descriptors"
@@ -411,26 +411,12 @@ func buildStandaloneSubmodelDescriptorPage(
 	visibleRows *goqu.SelectDataset,
 	columns []interface{},
 	peekLimit int32,
-	cursor string,
 	identifiable string,
 ) *goqu.SelectDataset {
 	visible := goqu.T(standaloneVisibleAlias)
 	page := dialect.From(visibleRows.As(standaloneVisibleAlias)).Select(columns...)
 	if identifiable != "" {
 		page = page.Where(visible.Col(common.ColAASID).Eq(identifiable))
-	}
-	if cursor != "" {
-		cursorSource := goqu.T(common.TblSubmodelDescriptor).As("submodel_descriptor_cursor")
-		cursorExists := dialect.From(cursorSource).
-			Select(goqu.L("1")).
-			Where(
-				cursorSource.Col(common.ColAASID).Eq(cursor),
-				cursorSource.Col(common.ColAASDescriptorID).IsNull(),
-			)
-		page = page.Where(
-			goqu.Exists(cursorExists),
-			visible.Col(common.ColAASID).Gte(cursor),
-		)
 	}
 	return page.
 		Order(
@@ -471,6 +457,7 @@ func buildAuthorizedSubmodelDescriptorRows(
 	createdFrom time.Time,
 	updatedFrom time.Time,
 	scope submodelDescriptorListScope,
+	standaloneCursor string,
 ) (*goqu.SelectDataset, *auth.SharedFragmentMaskRuntime, []auth.MaskedInnerColumnSpec, error) {
 	submodel := goqu.T(common.TblSubmodelDescriptor).As(common.AliasSubmodelDescriptor)
 	payload := goqu.T(common.TblDescriptorPayload).As("submodel_descriptor_payload")
@@ -524,13 +511,6 @@ func buildAuthorizedSubmodelDescriptorRows(
 	} else {
 		query = query.Where(submodel.Col(common.ColAASDescriptorID).Eq(*scope.aasDescriptorID))
 	}
-	query = applySubmodelDescriptorTimeFilters(
-		query,
-		common.AliasSubmodelDescriptor,
-		createdFrom,
-		updatedFrom,
-	)
-
 	if maskRuntime != nil && scope.aasDescriptorID == nil {
 		query, err = maskRuntime.ApplyFilters(ctx, query, collector)
 		if err != nil {
@@ -543,6 +523,17 @@ func buildAuthorizedSubmodelDescriptorRows(
 			return nil, nil, nil, err
 		}
 	}
+	query, err = auth.ApplyReadableCursor(ctx, query, submodel.Col(common.ColAASID), standaloneCursor, collector)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	query = applySubmodelDescriptorTimeFilters(
+		query,
+		common.AliasSubmodelDescriptor,
+		createdFrom,
+		updatedFrom,
+	)
+
 	shouldEnforce, err := auth.ShouldEnforceFormula(ctx)
 	if err != nil {
 		return nil, nil, nil, common.NewInternalServerError("SMDESC-LIST-SHOULDENFORCE " + err.Error())

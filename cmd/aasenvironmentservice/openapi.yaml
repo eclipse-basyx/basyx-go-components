@@ -1155,6 +1155,11 @@ paths:
                 description: AASX package
                 type: string
                 format: binary
+            application/asset-administration-shell-package:
+              schema:
+                description: AASX package
+                type: string
+                format: binary
             application/aas+zip:
               schema:
                 description: AASX package
@@ -1200,6 +1205,10 @@ paths:
         Uploads an AAS Environment payload from multipart/form-data.
 
         Supported media types for the multipart `file` part:
+        - `application/aas+zip`
+        - `application/asset-administration-shell-package`
+        - `application/asset-administration-shell-package+xml`
+        - `application/asset-administration-shell-package+json`
         - `application/aasx+xml`
         - `application/aasx+json`
         - `application/asset-administration-shell+xml`
@@ -1239,7 +1248,7 @@ paths:
                 - file
             encoding:
               file:
-                contentType: application/aasx+xml, application/aasx+json, application/asset-administration-shell+xml, application/asset-administration-shell+json, application/json, application/xml, text/xml
+                contentType: application/aas+zip, application/asset-administration-shell-package, application/asset-administration-shell-package+xml, application/asset-administration-shell-package+json, application/aasx+xml, application/aasx+json, application/asset-administration-shell+xml, application/asset-administration-shell+json, application/json, application/xml, text/xml
       responses:
         '200':
           description: File uploaded successfully
@@ -1321,7 +1330,7 @@ paths:
                 messages:
                     - code: AASENV-HANDLEUPLOAD-UNSUPPORTEDFORMAT
                       messageType: Error
-                      text: 'unsupported content type "text/plain", supported: application/aasx+xml, application/aasx+json, application/asset-administration-shell+xml, application/asset-administration-shell+json, application/json, application/xml, text/xml'
+                      text: 'unsupported content type "text/plain", supported: application/aas+zip, application/asset-administration-shell-package, application/asset-administration-shell-package+xml, application/asset-administration-shell-package+json, application/aasx+xml, application/aasx+json, application/asset-administration-shell+xml, application/asset-administration-shell+json, application/json, application/xml, text/xml'
         '500':
           description: Internal server error
           content:
@@ -1372,7 +1381,7 @@ paths:
                 - file
             encoding:
               file:
-                contentType: application/aasx+xml, application/aasx+json, application/asset-administration-shell+xml, application/asset-administration-shell+json, application/json, application/xml, text/xml
+                contentType: application/aas+zip, application/asset-administration-shell-package, application/asset-administration-shell-package+xml, application/asset-administration-shell-package+json, application/aasx+xml, application/aasx+json, application/asset-administration-shell+xml, application/asset-administration-shell+json, application/json, application/xml, text/xml
       responses:
         '202':
           description: The server has accepted the upload.

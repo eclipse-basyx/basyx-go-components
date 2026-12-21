@@ -52,6 +52,7 @@ import (
 	"github.com/FriedJannik/aas-go-sdk/stringification"
 	"github.com/doug-martin/goqu/v9"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/pagination"
@@ -247,24 +248,21 @@ func insertAdministrationShellDescriptorDetailsTx(ctx context.Context, tx *sql.T
 	return createSubModelDescriptors(tx, sql.NullInt64{Int64: descriptorID, Valid: true}, aasd.SubmodelDescriptors)
 }
 
-func lockAASDescriptorUpsertTx(ctx context.Context, tx *sql.Tx, aasID string) error {
-	sqlStr, args, err := buildAASDescriptorUpsertLockSQL(aasID)
-	if err != nil {
-		return common.NewInternalServerError("AASDESC-LOCKAASUPSERT-BUILDSQL " + err.Error())
+// LockAdministrationShellDescriptorsTx serializes descriptors and Discovery
+// entries, including identifiers that do not yet exist. Use the same key as
+// the descriptor history writer before taking any row or relationship locks.
+func LockAdministrationShellDescriptorsTx(ctx context.Context, tx *sql.Tx, aasIDs ...string) error {
+	if len(aasIDs) == 0 {
+		return nil
 	}
-
-	if _, err = tx.ExecContext(ctx, sqlStr, args...); err != nil {
-		return common.NewInternalServerError("AASDESC-LOCKAASUPSERT-EXECSQL " + err.Error())
+	q, args, err := common.PostgreSQLIdentifierLocks(history.TableDescriptor, aasIDs...).Prepared(true).ToSQL()
+	if err != nil {
+		return common.NewInternalServerError("AASDESC-LOCK-BUILDSQL " + err.Error())
+	}
+	if _, err = tx.ExecContext(ctx, q, args...); err != nil {
+		return common.NewInternalServerError("AASDESC-LOCK-EXECSQL " + err.Error())
 	}
 	return nil
-}
-
-func buildAASDescriptorUpsertLockSQL(aasID string) (string, []any, error) {
-	return goqu.
-		Dialect(common.Dialect).
-		Select(goqu.Func("pg_advisory_xact_lock", goqu.Func("hashtextextended", "aas_descriptor:"+aasID, int64(0)))).
-		Prepared(true).
-		ToSQL()
 }
 
 func selectAASDescriptorIDForUpdateTx(ctx context.Context, tx *sql.Tx, aasID string) (int64, bool, error) {
@@ -489,13 +487,13 @@ func buildListAASDescriptorPageQuery(
 			common.TAASDescriptor.Col(common.ColAASID).As("sort_aas_id"),
 		)
 
-	ds, err := auth.AddFormulaQueryFromContext(ctx, ds, collector)
+	ds, err := auth.ApplyReadableCursor(ctx, ds, common.TAASDescriptor.Col(common.ColAASID), cursor, collector)
 	if err != nil {
 		return nil, err
 	}
-
-	if cursor != "" {
-		ds = ds.Where(common.TAASDescriptor.Col(common.ColAASID).Gte(cursor))
+	ds, err = auth.AddFormulaQueryFromContext(ctx, ds, collector)
+	if err != nil {
+		return nil, err
 	}
 
 	if assetType != "" {
@@ -611,7 +609,6 @@ func ListAssetAdministrationShellDescriptorIdentifiers(
 	if err != nil {
 		return nil, "", err
 	}
-	page = requireAASDescriptorCursorExists(page, cursor)
 	sqlStr, args, err := page.Prepared(true).ToSQL()
 	if err != nil {
 		return nil, "", common.NewInternalServerError("AASREG-LISTAASIDS-BUILDQUERY " + err.Error())
@@ -637,18 +634,6 @@ func ListAssetAdministrationShellDescriptorIdentifiers(
 
 	identifiers, nextCursor := applyCursorLimit(identifiers, limit, func(identifier string) string { return identifier })
 	return identifiers, nextCursor, nil
-}
-
-func requireAASDescriptorCursorExists(page *goqu.SelectDataset, cursor string) *goqu.SelectDataset {
-	if cursor == "" {
-		return page
-	}
-	cursorAAS := goqu.T(common.TblAASDescriptor).As("cursor_aas")
-	cursorExists := goqu.Dialect(common.Dialect).From(cursorAAS).
-		Select(goqu.L("1")).
-		Where(cursorAAS.Col(common.ColAASID).Eq(cursor)).
-		Limit(1)
-	return page.Where(goqu.Exists(cursorExists))
 }
 
 // ExistsAASByID performs a lightweight existence check for an AAS by its Id

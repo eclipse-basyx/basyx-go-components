@@ -286,13 +286,10 @@ func buildAuthorizedSubmodelPaths(
 		}
 	}
 
-	var err error
 	if level == "core" {
 		candidate = candidate.Where(goqu.I("sme.parent_sme_id").IsNull())
-		candidate, err = addSMERowFilterQueries(ctx, candidate)
-	} else {
-		candidate, err = addCandidatePathAncestorVisibilityQuery(ctx, dialect, candidate)
 	}
+	candidate, err := addPagedPathVisibility(ctx, dialect, candidate, level)
 	if err != nil {
 		return nil, common.NewInternalServerError("SMREPO-GETALLSMPATH-ROWFILTER " + err.Error())
 	}
@@ -330,13 +327,22 @@ func buildAuthorizedSubmodelPaths(
 	return query, nil
 }
 
-func addCandidatePathAncestorVisibilityQuery(
+func addPagedPathVisibility(
 	ctx context.Context,
 	dialect goqu.DialectWrapper,
 	query *goqu.SelectDataset,
+	level string,
 ) (*goqu.SelectDataset, error) {
+	if level == "core" {
+		return addSMERowFilterQueries(ctx, query)
+	}
+	query, err := auth.AddSMECollectionCoverageFromContext(ctx, query, "sme")
+	if err != nil {
+		return nil, err
+	}
 	filterCtx, fragments, err := normalizeSMERowFilters(ctx)
-	if err != nil || len(fragments) == 0 {
+	valueFragments := containerValueFragments(ctx)
+	if err != nil || (len(fragments) == 0 && len(valueFragments) == 0) {
 		return query, err
 	}
 
@@ -354,7 +360,7 @@ func addCandidatePathAncestorVisibilityQuery(
 		).
 		Where(
 			goqu.I(targetAlias+".id").Eq(goqu.I("sme.id")),
-			goqu.I(targetAlias+".submodel_id").Eq(goqu.I("visible_submodel.submodel_id")),
+			goqu.I(targetAlias+".submodel_id").Eq(goqu.I("sme.submodel_id")),
 		)
 	target, err = addNormalizedSMERowFilterQueries(filterCtx, target, fragments, targetAlias)
 	if err != nil {
@@ -379,12 +385,20 @@ func addCandidatePathAncestorVisibilityQuery(
 		return nil, err
 	}
 
+	parent, err = filterExpandableContainer(ctx, parent, parentAlias, valueFragments)
+	if err != nil {
+		return nil, err
+	}
 	ancestors := target.UnionAll(parent)
 	visibleRoot := dialect.From(goqu.T(ancestorCTE)).
 		WithRecursive(ancestorCTE+"(sme_id,parent_sme_id,submodel_id)", ancestors).
 		Select(goqu.L("1")).
 		Where(goqu.I(ancestorCTE + ".parent_sme_id").IsNull()).
 		Limit(1)
+	if len(fragments) == 0 {
+		// Root paths have no container value to cross.
+		return query.Where(goqu.Or(goqu.I("sme.parent_sme_id").IsNull(), goqu.Exists(visibleRoot))), nil
+	}
 	return query.Where(goqu.Exists(visibleRoot)), nil
 }
 

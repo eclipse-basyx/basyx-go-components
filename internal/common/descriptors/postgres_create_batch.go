@@ -32,6 +32,7 @@ import (
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/doug-martin/goqu/v9"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 )
@@ -55,6 +56,9 @@ func BuildAdministrationShellDescriptorCreateBatch(
 ) (*common.PostgreSQLBatch, error) {
 	descriptor = fillAASDescriptorCreator(descriptor, auth.ReBACCreatorReference(ctx))
 	batch := &common.PostgreSQLBatch{}
+	if err := batch.AppendDataset(common.PostgreSQLIdentifierLocks(history.TableDescriptor, descriptor.Id)); err != nil {
+		return nil, common.NewInternalServerError("AASDESC-CREATE-LOCKSQL " + err.Error())
+	}
 	descriptorID := common.PostgreSQLCurrentSequenceValue(common.TblDescriptor, common.ColID)
 
 	if err := batch.AppendDataset(goqu.Insert(common.TblDescriptor).Rows(goqu.Record{})); err != nil {

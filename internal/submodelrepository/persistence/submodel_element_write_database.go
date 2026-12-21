@@ -40,7 +40,9 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/conditional"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/createprecheck"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 	submodelpath "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/path"
 	submodelqueries "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/queries"
@@ -563,7 +565,8 @@ func (s *SubmodelDatabase) PutSubmodelElementInTransaction(
 	if err != nil {
 		return false, err
 	}
-	if err = s.ensurePutResultIsVisibleAndValidTx(ctx, tx, submodelID, idShortPath, shouldEnforce); err != nil {
+	writtenPath := submodelelements.ResolveUpdatedPath(idShortPath, submodelElement, true)
+	if err = s.ensurePutResultIsVisibleAndValidTx(ctx, tx, submodelID, writtenPath, shouldEnforce); err != nil {
 		return false, err
 	}
 
@@ -836,13 +839,13 @@ func (s *SubmodelDatabase) UpdateSubmodelElement(ctx context.Context, submodelID
 		return err
 	}
 
+	updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, isPut)
 	if shouldEnforce {
-		if err = s.ensureUpdatedSubmodelElementIsVisible(ctx, tx, submodelID, idShortOrPath); err != nil {
+		if err = s.ensureUpdatedSubmodelElementIsVisible(ctx, tx, submodelID, updatedPath); err != nil {
 			return err
 		}
 	}
 
-	updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, isPut)
 	if err = s.verifyUpdatedSubmodelElementTx(ctx, tx, submodelID, updatedPath, submodelElement); err != nil {
 		return err
 	}
@@ -997,7 +1000,7 @@ func (s *SubmodelDatabase) UpdateSubmodelElementValueOnly(ctx context.Context, s
 		return common.NewErrBadRequest("SMREPO-UPDSMEVALONLY-PATHS " + err.Error())
 	}
 	target := valueOnlyTarget{rootPaths: []string{idShortOrPath}, addressedPaths: addressedPaths}
-	if err = s.applyValueOnlyTx(ctx, tx, submodelID, target, func(roots map[string]*gen.ValueOnlySchemaNode) ([]gen.ValueOnlyUpdate, error) {
+	if err = s.applyValueOnlyTx(ctx, tx, submodelID, nil, target, func(roots map[string]*gen.ValueOnlySchemaNode) ([]gen.ValueOnlyUpdate, error) {
 		return gen.DecodeValueOnly(valueOnly, roots[idShortOrPath])
 	}); err != nil {
 		return err
@@ -1028,12 +1031,7 @@ func (s *SubmodelDatabase) UpdateSubmodelValueOnly(ctx context.Context, submodel
 	if err != nil {
 		return err
 	}
-	if shouldEnforce {
-		if err = s.ensureSubmodelUpdateStateVisible(ctx, tx, submodelID, "existing"); err != nil {
-			return err
-		}
-	}
-	previousSnapshot, err := s.beginSubmodelMutationTx(ctx, tx, submodelID)
+	lockedID, previousSnapshot, err := s.prepareValuePatchTx(ctx, tx, submodelID, shouldEnforce)
 	if err != nil {
 		return err
 	}
@@ -1043,7 +1041,7 @@ func (s *SubmodelDatabase) UpdateSubmodelValueOnly(ctx context.Context, submodel
 	if err != nil {
 		return err
 	}
-	if err = s.applyValueOnlyTx(ctx, tx, submodelID, target, func(roots map[string]*gen.ValueOnlySchemaNode) ([]gen.ValueOnlyUpdate, error) {
+	if err = s.applyValueOnlyTx(ctx, tx, submodelID, lockedID, target, func(roots map[string]*gen.ValueOnlySchemaNode) ([]gen.ValueOnlyUpdate, error) {
 		return gen.DecodeSubmodelValueOnly(valueOnly, roots)
 	}); err != nil {
 		return err
@@ -1056,7 +1054,7 @@ func (s *SubmodelDatabase) UpdateSubmodelValueOnly(ctx context.Context, submodel
 		})
 	}
 	if shouldEnforce {
-		if err = s.ensureSubmodelUpdateStateVisible(ctx, tx, submodelID, "prospective"); err != nil {
+		if err = ensureLockedValuePatchVisible(ctx, tx, submodelID); err != nil {
 			return err
 		}
 	}
@@ -1065,6 +1063,42 @@ func (s *SubmodelDatabase) UpdateSubmodelValueOnly(ctx context.Context, submodel
 		return err
 	}
 	return common.CommitTransaction(tx)
+}
+
+const valuePatchDenied = "SMREPO-UPDSMVALONLY-DENIED Submodel value update is not permitted"
+
+func (s *SubmodelDatabase) prepareValuePatchTx(ctx context.Context, tx *sql.Tx, submodelID string, enforce bool) (*int, map[string]any, error) {
+	if !enforce {
+		previous, err := s.beginSubmodelMutationTx(ctx, tx, submodelID)
+		return nil, previous, err
+	}
+	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodelID); err != nil {
+		return nil, nil, err
+	}
+	id, err := persistenceutils.GetSubmodelDatabaseIDForUpdateContext(ctx, tx, submodelID)
+	if errors.Is(err, sql.ErrNoRows) {
+		missing := common.NewErrNotFound("SMREPO-UPDSMVALONLY-NOTFOUND submodel not found")
+		return nil, nil, auth.MissingWriteTargetError(ctx, tx, auth.SemanticResourceSM, grammar.RightsEnumUPDATE, missing, common.NewErrDenied(valuePatchDenied))
+	}
+	if err != nil {
+		return nil, nil, common.NewInternalServerError("SMREPO-UPDSMVALONLY-LOCK " + err.Error())
+	}
+	if err := ensureLockedValuePatchVisible(ctx, tx, submodelID); err != nil {
+		return nil, nil, err
+	}
+	previous, err := s.loadLockedSubmodelHistorySnapshot(ctx, tx, submodelID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &id, previous, touchSubmodel(ctx, tx, submodelID, conditional.OpUpdate)
+}
+
+func ensureLockedValuePatchVisible(ctx context.Context, tx *sql.Tx, submodelID string) error {
+	visible, err := submodelMatchesWriteFormula(ctx, tx, submodelID)
+	if err != nil || visible {
+		return err
+	}
+	return common.NewErrDenied(valuePatchDenied)
 }
 
 type valueOnlyDecodeFunc func(roots map[string]*gen.ValueOnlySchemaNode) ([]gen.ValueOnlyUpdate, error)
@@ -1090,16 +1124,19 @@ func submodelValueOnlyTarget(idShorts []string, valueOnly map[string]json.RawMes
 
 // applyValueOnlyTx loads the stored schema of the addressed elements once, decodes the complete payload
 // against it and applies the resulting updates. Nothing is written when any part of the payload is invalid.
-func (s *SubmodelDatabase) applyValueOnlyTx(ctx context.Context, tx *sql.Tx, submodelID string, target valueOnlyTarget, decode valueOnlyDecodeFunc) error {
-	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseIDForNoKeyUpdateContext(ctx, tx, submodelID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return common.NewErrNotFound("SMREPO-UPDVALONLY-SMNOTFOUND Submodel with ID " + submodelID + " not found")
-	}
-	if err != nil {
-		return common.NewInternalServerError("SMREPO-UPDVALONLY-GETSMDBID " + err.Error())
+func (s *SubmodelDatabase) applyValueOnlyTx(ctx context.Context, tx *sql.Tx, submodelID string, lockedID *int, target valueOnlyTarget, decode valueOnlyDecodeFunc) error {
+	if lockedID == nil {
+		id, err := persistenceutils.GetSubmodelDatabaseIDForNoKeyUpdateContext(ctx, tx, submodelID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return common.NewErrNotFound("SMREPO-UPDVALONLY-SMNOTFOUND Submodel with ID " + submodelID + " not found")
+		}
+		if err != nil {
+			return common.NewInternalServerError("SMREPO-UPDVALONLY-GETSMDBID " + err.Error())
+		}
+		lockedID = &id
 	}
 	roots, err := submodelelements.LoadValueOnlySchemaTx(ctx, tx, submodelelements.ValueOnlySchemaRequest{
-		SubmodelDatabaseID: int64(submodelDatabaseID),
+		SubmodelDatabaseID: int64(*lockedID),
 		RootPaths:          target.rootPaths,
 		AddressedPaths:     target.addressedPaths,
 		TopLevel:           target.topLevel,

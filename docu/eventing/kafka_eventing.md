@@ -53,6 +53,17 @@ restrict Kafka subscribers.
 Activation settings also accept `BASYX_EVENTING_ENABLED`, `BASYX_EVENTING_SINKS`,
 and `BASYX_EVENTING_OUTBOX_ENABLED`.
 
+## Rotate SASL credentials
+
+BaSyx checks the configured credential files at startup and reads them again
+on each SASL authentication attempt. Replace the files at the same paths.
+Existing connections continue until Kafka requests reauthentication or the
+client reconnects. Changing inline credentials still requires a restart.
+
+A missing or empty file prevents startup. If a file becomes unavailable or
+empty during rotation, the next authentication fails and pending events stay
+in the outbox. The same publisher retries with the corrected files.
+
 ## Consume events
 
 Each record uses the structured JSON format defined by the
@@ -71,6 +82,20 @@ representation. `dataschema` links to the payload schema served by the API.
 Delivery is at least once: deduplicate by CloudEvents ID. Events for an entity
 share a partition and are delivered in order. Keep the partition count stable
 when relying on this ordering. There is no ordering across partitions.
+
+Four workers per sink can each submit up to eight records from different
+ordering keys in one batch. After claiming the first event, a
+worker checks up to seven nearby rows. It limits the combined envelopes,
+routing data and keys to 1 MiB. A larger first event travels alone and still
+uses the configured Kafka size limits.
+
+The producer buffers up to 32 records. Each record carries one CloudEvent.
+The worker commits its claim before publishing and releases the database
+connection. It waits for all results, removes acknowledged rows and schedules
+each rejected row for retry. A slow acknowledgement can delay the rest of that
+batch. If the worker exits before recording results, another worker can retry
+the same events when the 30-second claim expires. Even acknowledged events
+can be delivered again.
 
 ## Operate the service
 

@@ -23,29 +23,41 @@
 * SPDX-License-Identifier: MIT
 ******************************************************************************/
 
-package api
+package common
 
 import (
-	"context"
-	"errors"
-	"net/http"
-
-	"github.com/eclipse-basyx/basyx-go-components/internal/common"
-	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
+	"slices"
+	"strings"
 )
 
-const errGenerateSerializationByIdsNotImplemented = "SMREPO-GENSERIALIZATIONBYIDS-NOTIMPLEMENTED"
-
-// SerializationAPIAPIService is a service that implements the logic for the SerializationAPIAPIServicer.
-type SerializationAPIAPIService struct{}
-
-// NewSerializationAPIAPIService creates a default api service.
-func NewSerializationAPIAPIService() *SerializationAPIAPIService {
-	return &SerializationAPIAPIService{}
+// AASX package media types accepted by /serialization, /upload, /upload-async
+// and /verify. application/aas+zip is the IANA-registered type of Part 5 and
+// Part 2 V3.2; the others are earlier specification types and BaSyx aliases
+// kept for existing clients. Types ending in +json select the JSON model part.
+var aasxMediaTypes = []string{
+	"application/aas+zip",
+	"application/asset-administration-shell-package",
+	"application/asset-administration-shell-package+xml",
+	"application/asset-administration-shell-package+json",
+	"application/aasx+xml",
+	"application/aasx+json",
+	"application/asset-administration-shell+xml",
+	"application/asset-administration-shell+json",
 }
 
-// GenerateSerializationByIds returns the requested serialization for the given identifiers.
-func (s *SerializationAPIAPIService) GenerateSerializationByIds(_ context.Context, _ []string, _ []string, _ bool) (model.ImplResponse, error) {
-	err := errors.New(errGenerateSerializationByIdsNotImplemented)
-	return common.NewErrorResponse(err, http.StatusNotImplemented, "SubmodelRepository", "GenerateSerializationByIds", ""), nil
+// AASXMediaTypes returns the accepted AASX package media types, preferred first.
+func AASXMediaTypes() []string {
+	return slices.Clone(aasxMediaTypes)
+}
+
+// IsAASXMediaType reports whether a lower-case media type without parameters
+// names an AASX package.
+func IsAASXMediaType(mediaType string) bool {
+	return slices.Contains(aasxMediaTypes, mediaType)
+}
+
+// IsJSONAASXMediaType reports whether an AASX media type asks for the JSON
+// model part instead of the XML one.
+func IsJSONAASXMediaType(mediaType string) bool {
+	return IsAASXMediaType(mediaType) && strings.HasSuffix(mediaType, "+json")
 }

@@ -36,8 +36,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/eclipse-basyx/basyx-go-components/internal/aasenvironment"
+	aasrepositorydb "github.com/eclipse-basyx/basyx-go-components/internal/aasrepository/persistence"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
-	"github.com/eclipse-basyx/basyx-go-components/internal/common/binarycontent"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	commonmodel "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/security/abacpolicy"
@@ -45,6 +46,7 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/telemetry"
 	"github.com/eclipse-basyx/basyx-go-components/internal/conceptdescriptionrepository/api"
 	"github.com/eclipse-basyx/basyx-go-components/internal/conceptdescriptionrepository/persistence"
+	submodelrepositorydb "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence"
 	openapi "github.com/eclipse-basyx/basyx-go-components/pkg/conceptdescriptionrepositoryapi/go"
 )
 
@@ -111,10 +113,11 @@ func runServer(ctx context.Context, configPath string) error {
 		return err
 	}
 
-	cdDatabase, err := persistence.NewConceptDescriptionBackendFromPools(pools.Writer, pools.Reader, cfg.Server.StrictVerification)
+	serializationPersistence, err := openPersistence(pools, cfg.Server.StrictVerification)
 	if err != nil {
 		return err
 	}
+	cdDatabase := serializationPersistence.ConceptDescriptionRepository
 
 	cdSvc := api.NewConceptDescriptionRepositoryAPIAPIService(cdDatabase)
 	cdCtrl := openapi.NewConceptDescriptionRepositoryAPIAPIController(cdSvc, "", cfg.Server.StrictVerification)
@@ -143,8 +146,9 @@ func runServer(ctx context.Context, configPath string) error {
 	abacpolicy.RegisterManagementRoutesIfEnabled(cfg, apiRouter, abacRepo, "conceptdescriptionrepositoryservice")
 	rebac.ExemptManagementMutationRoutes(versioningGuard, rebacRuntime, rebac.KindConceptDescription)
 	rebac.RegisterManagementRoutes(apiRouter, rebacRuntime, rebac.KindConceptDescription)
+	uploadStager := aasenvironment.NewRepositoryUploadStager(sharedDB)
 	if cfg.Server.VerificationEndpointAvailable {
-		common.AddVerificationEndpoint(apiRouter, cfg, binarycontent.NewStager(sharedDB))
+		common.AddVerificationEndpoint(apiRouter, cfg, uploadStager)
 	}
 
 	for operation, rt := range cdCtrl.Routes() {
@@ -156,6 +160,8 @@ func runServer(ctx context.Context, configPath string) error {
 		apiRouter.Method(rt.Method, rt.Pattern, conditionalGuard.Wrap(rt.Pattern, rt.HandlerFunc))
 	}
 
+	aasenvironment.RegisterRepositorySerializationAPI(apiRouter, serializationPersistence, uploadStager)
+
 	// Mount protected API under base path
 	r.Mount(base, apiRouter)
 
@@ -163,6 +169,29 @@ func runServer(ctx context.Context, configPath string) error {
 	slog.InfoContext(ctx, "HTTP server starting", "address", addr, "context_path", cfg.Server.ContextPath)
 
 	return common.RunHTTPServer(ctx, "CDREPO", cfg.Server, r)
+}
+
+// openPersistence opens the concept description backend and the shell and
+// submodel backends that GET /serialization reads from the shared BaSyx database.
+func openPersistence(pools *common.PostgresPools, strictVerification string) (*aasenvironment.Persistence, error) {
+	cdDatabase, err := persistence.NewConceptDescriptionBackendFromPools(pools.Writer, pools.Reader, strictVerification)
+	if err != nil {
+		return nil, err
+	}
+	aasDatabase, err := aasrepositorydb.NewAssetAdministrationShellDatabaseFromPools(pools.Writer, pools.Reader, strictVerification)
+	if err != nil {
+		return nil, err
+	}
+	submodelDatabase, err := submodelrepositorydb.NewSubmodelDatabaseFromPools(pools.Writer, pools.Reader, nil, strictVerification)
+	if err != nil {
+		return nil, err
+	}
+	return &aasenvironment.Persistence{
+		DB:                           pools.Writer,
+		AASRepository:                aasDatabase,
+		SubmodelRepository:           submodelDatabase,
+		ConceptDescriptionRepository: cdDatabase,
+	}, nil
 }
 
 func main() {

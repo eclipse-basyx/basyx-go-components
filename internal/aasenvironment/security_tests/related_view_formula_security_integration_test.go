@@ -195,3 +195,65 @@ func putSubmodelWithPropertiesUnderAAS(t *testing.T, aasID, submodelID, idShort,
 	endpoint := fmt.Sprintf("%s/shells/%s/submodels/%s", testBaseURL, common.EncodeString(aasID), common.EncodeString(submodelID))
 	assertStatus(t, http.MethodPut, endpoint, string(body), token, http.StatusCreated)
 }
+
+// Part 2, hierarchical search and Match of Elements in Lists. Adding a second
+// SME path must not let a different referenced Submodel supply the list.
+func TestSiblingMatchUsesOneVisibleSubmodel(t *testing.T) {
+	admin, editor := superpathTestTokens(t)
+	suffix := fmt.Sprint(time.Now().UnixNano())
+	split, together := "urn:split:"+suffix, "urn:together:"+suffix
+	expected := "Expected" + suffix
+	createStoryAAS(t, split, "Split", admin)
+	createStoryAAS(t, together, "Together", admin)
+	putSubmodelWithElementsUnderAAS(t, split, split+":empty", expected, admin, "Other")
+	putBatch := func(shell, name string) {
+		t.Helper()
+		id := shell + ":batches"
+		body := fmt.Sprintf(`{"id":%q,"idShort":%q,"modelType":"Submodel","submodelElements":[
+			{"modelType":"SubmodelElementList","idShort":"Batches","typeValueListElement":"SubmodelElementCollection","value":[
+				{"modelType":"SubmodelElementCollection","value":[
+					{"modelType":"Property","idShort":"id","valueType":"xs:string","value":"B-17"},
+					{"modelType":"Property","idShort":"status","valueType":"xs:string","value":"ready"}]},
+				{"modelType":"SubmodelElementCollection","value":[
+					{"modelType":"Property","idShort":"id","valueType":"xs:string","value":"B-18"},
+					{"modelType":"Property","idShort":"status","valueType":"xs:string","value":"busy"}]}]}]}`, id, name)
+		endpoint := testBaseURL + "/shells/" + common.EncodeString(shell) + "/submodels/" + common.EncodeString(id)
+		assertStatus(t, http.MethodPut, endpoint, body, admin, http.StatusCreated)
+	}
+	putBatch(split, "Other"+suffix)
+	putBatch(together, expected)
+	match := func(id string) map[string]any {
+		return map[string]any{"$match": []any{
+			equalsQueryCondition("$sme.Batches[].id#value", id),
+			equalsQueryCondition("$sme.Batches[].status#value", "ready"),
+		}}
+	}
+	same := match("B-17")
+	name := equalsQueryCondition("$sm#idShort", expected)
+	installEnvironmentRules(t, admin)
+	assertAuthorizedAASQueryIDs(t, admin, map[string]any{"$match": []any{name, same}}, together)
+	installEnvironmentRules(t, admin,
+		environmentRouteRule("/query/shells", map[string]bool{"$boolean": true}),
+		environmentRouteRule("/submodels/*", name))
+	assertAuthorizedAASQueryIDs(t, editor, same, together)
+	assertAuthorizedAASQueryIDs(t, editor, map[string]any{"$not": same})
+	assertAuthorizedAASQueryIDs(t, editor, map[string]any{"$not": match("B-18")}, together)
+
+	// An invalid cast on a matching batch leaves the policy indeterminate.
+	// When the id does not match, false AND unknown is false and $not permits.
+	endpoint := testBaseURL + "/submodels/" + common.EncodeString(together+":batches")
+	for _, test := range []struct {
+		id     string
+		status int
+	}{{"B-17", http.StatusNotFound}, {"absent", http.StatusOK}} {
+		formula := map[string]any{"$not": map[string]any{"$match": []any{
+			equalsQueryCondition("$sme.Batches[].id#value", test.id),
+			map[string]any{"$gt": []any{
+				map[string]any{"$dateTimeCast": map[string]string{"$field": "$sme.Batches[].status#value"}},
+				map[string]string{"$dateTimeVal": "2024-01-01T00:00:00Z"},
+			}},
+		}}}
+		installEnvironmentRules(t, admin, environmentRouteRule("/submodels/*", formula))
+		assertStatus(t, http.MethodGet, endpoint, "", editor, test.status)
+	}
+}

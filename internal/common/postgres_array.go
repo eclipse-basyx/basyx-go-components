@@ -27,7 +27,9 @@ package common
 
 import (
 	"database/sql/driver"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
@@ -89,4 +91,23 @@ func PostgreSQLTextArrayContains(column exp.Expression, values []string) exp.Exp
 // Prepared(true) when rendered so values remain bind parameters.
 func PostgreSQLBigIntArrayPosition(values []int64, value exp.Expression) exp.LiteralExpression {
 	return goqu.L("array_position(?::bigint[], ?)", postgresInt64Array(values), value)
+}
+
+// PostgreSQLIdentifierLocks returns transaction locks in identifier order. The
+// order is independent of database collation and duplicates use a single lock.
+func PostgreSQLIdentifierLocks(namespace string, identifiers ...string) *goqu.SelectDataset {
+	keys := make(postgresTextArray, len(identifiers))
+	for i, identifier := range identifiers {
+		keys[i] = namespace + ":" + strings.TrimSpace(identifier)
+	}
+	lock := func(key any) exp.SQLFunctionExpression {
+		return goqu.Func("pg_advisory_xact_lock", goqu.Func("hashtextextended", key, int64(0)))
+	}
+	d := goqu.Dialect(Dialect)
+	if len(keys) == 1 {
+		return d.Select(lock(keys[0]))
+	}
+	slices.Sort(keys)
+	rows := goqu.L("unnest(?::text[]) WITH ORDINALITY AS lock_keys(key, position)", slices.Compact(keys))
+	return d.From(rows).Select(lock(goqu.I("lock_keys.key"))).Order(goqu.I("lock_keys.position").Asc())
 }

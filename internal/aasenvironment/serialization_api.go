@@ -27,6 +27,7 @@ package aasenvironment
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -34,6 +35,7 @@ import (
 	"strings"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/binarycontent"
 	commonmodel "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/go-chi/chi/v5"
 )
@@ -46,6 +48,32 @@ import (
 func RegisterSerializationAPI(r chi.Router, service SerializationService) {
 	api := &serializationAPI{service: service}
 	r.Get("/serialization", api.GenerateSerializationByIDs)
+}
+
+// NewRepositoryUploadStager creates the stager a standalone repository shares
+// between its staged uploads and serializations, so that together they keep
+// one database connection free for repository work, as in the AAS Environment.
+//
+// Parameters:
+//   - db: Writer pool of the shared BaSyx database.
+//
+// Returns:
+//   - common.UploadStager: Connection-reserved stager backed by db.
+func NewRepositoryUploadStager(db *sql.DB) common.UploadStager {
+	return common.NewConnectionReservedUploadStager(binarycontent.NewStager(db), db.Stats().MaxOpenConnections, 1)
+}
+
+// RegisterRepositorySerializationAPI registers GET /serialization for a
+// standalone repository. The repository reads shells, submodels and concept
+// descriptions from the BaSyx database it shares with the other repositories.
+//
+// Parameters:
+//   - r: Router receiving the serialization route.
+//   - persistence: Shared database bundle with the AAS, submodel and concept
+//     description repository backends set.
+//   - stager: Stager from NewRepositoryUploadStager.
+func RegisterRepositorySerializationAPI(r chi.Router, persistence *Persistence, stager common.UploadStager) {
+	RegisterSerializationAPI(r, NewSerializationAPIService(persistence, stager))
 }
 
 // SerializationService defines serialization business logic without HTTP dependencies.

@@ -46,6 +46,7 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 	submodelpath "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/path"
+	submodelqueries "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/queries"
 	persistenceutils "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/utils"
 )
 
@@ -193,6 +194,40 @@ func getSubmodelElementByPathWithScope(ctx context.Context, db DBQueryer, submod
 	return rootElement, nil
 }
 
+// readCollectionParentID resolves the parent using the request's root policy.
+// An element page may also be reached through an independent grant on its subtree.
+func readCollectionParentID(ctx context.Context, db DBQueryer, submodelID string, allowElementGrant bool) (int, error) {
+	enforce, err := auth.ShouldEnforceFormula(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !enforce {
+		return persistenceutils.GetSubmodelDatabaseIDFromQueryer(db, submodelID)
+	}
+	collector, err := grammar.NewResolvedFieldPathCollectorForRoot(grammar.CollectorRootSM)
+	if err != nil {
+		return 0, err
+	}
+	parent := submodelqueries.SelectVisibleSubmodelDataset(submodelID)
+	visible, err := auth.AddFormulaQueryFromContext(ctx, parent, collector)
+	if err != nil {
+		return 0, err
+	}
+	if allowElementGrant {
+		id := goqu.I("submodel.id")
+		if grant, ok := auth.GrantedSubmodelElementExists(ctx, id); ok {
+			visible = parent.Where(goqu.Or(id.In(visible), grant))
+		}
+	}
+	query, args, err := visible.Prepared(true).ToSQL()
+	if err != nil {
+		return 0, err
+	}
+	var id int
+	err = db.QueryRowContext(ctx, query, args...).Scan(&id)
+	return id, err
+}
+
 // GetSubmodelElementPathsBySubmodelID returns submodel element paths directly from persisted idshort_path values.
 func GetSubmodelElementPathsBySubmodelID(ctx context.Context, db DBQueryer, submodelID string, level string) ([]string, error) {
 	if submodelID == "" {
@@ -202,7 +237,7 @@ func GetSubmodelElementPathsBySubmodelID(ctx context.Context, db DBQueryer, subm
 		return nil, common.NewErrBadRequest("SMREPO-GETSMEPATHS-BADLEVEL level must be one of '', 'core', or 'deep'")
 	}
 
-	submodelDatabaseID, submodelIDErr := persistenceutils.GetSubmodelDatabaseIDFromQueryer(db, submodelID)
+	submodelDatabaseID, submodelIDErr := readCollectionParentID(ctx, db, submodelID, false)
 	if submodelIDErr != nil {
 		if errors.Is(submodelIDErr, sql.ErrNoRows) {
 			return nil, common.NewErrNotFound(submodelID)
@@ -286,16 +321,17 @@ func GetSubmodelElementPathsPageBySubmodelID(ctx context.Context, db DBQueryer, 
 	if limit != nil {
 		pageLimit = *limit
 	}
-	if pageLimit == 0 {
-		return []string{}, "", nil
-	}
 
-	submodelDatabaseID, submodelIDErr := persistenceutils.GetSubmodelDatabaseIDFromQueryer(db, submodelID)
+	submodelDatabaseID, submodelIDErr := readCollectionParentID(ctx, db, submodelID, true)
 	if submodelIDErr != nil {
 		if errors.Is(submodelIDErr, sql.ErrNoRows) {
 			return nil, "", common.NewErrNotFound(submodelID)
 		}
 		return nil, "", common.NewInternalServerError("SMREPO-GETSMEPATHSPAGE-GETSMDATABASEID " + submodelIDErr.Error())
+	}
+
+	if pageLimit == 0 {
+		return []string{}, "", nil
 	}
 
 	dialect := goqu.Dialect("postgres")
@@ -324,7 +360,7 @@ func GetSubmodelElementPathsPageBySubmodelID(ctx context.Context, db DBQueryer, 
 			return nil, "", common.NewInternalServerError("SMREPO-GETSMEPATHSPAGE-ABACFORMULA " + addFormulaErr.Error())
 		}
 	}
-	query, rowFilterErr := addSMEVisibleTreeQueryForLevel(ctx, query, int64(submodelDatabaseID), level)
+	query, rowFilterErr := addPagedPathVisibility(ctx, dialect, query, level)
 	if rowFilterErr != nil {
 		return nil, "", common.NewInternalServerError("SMREPO-GETSMEPATHSPAGE-ABACFILTER " + rowFilterErr.Error())
 	}
@@ -648,7 +684,7 @@ func GetSubmodelElementReferencesBySubmodelID(ctx context.Context, db DBQueryer,
 		*limit = int(common.DefaultPageLimit(ctx))
 	}
 
-	submodelDatabaseID, submodelIDErr := persistenceutils.GetSubmodelDatabaseIDFromQueryer(db, submodelID)
+	submodelDatabaseID, submodelIDErr := readCollectionParentID(ctx, db, submodelID, true)
 	if submodelIDErr != nil {
 		if errors.Is(submodelIDErr, sql.ErrNoRows) {
 			return nil, "", common.NewErrNotFound(submodelID)
@@ -1067,17 +1103,13 @@ func buildSMEMaskRuntime(ctx context.Context, collector *grammar.ResolvedFieldPa
 				continue
 			}
 			suffix := fragmentSuffix(fragment)
-			switch suffix {
-			case "idShort":
+			switch {
+			case suffix == "idShort":
 				idShortFragments[fragment] = struct{}{}
-			case "semanticId":
+			case suffix == "semanticId" || strings.HasPrefix(suffix, "semanticId."):
 				semanticFragments[fragment] = struct{}{}
-			case "value", "valueType", "language":
+			case auth.IsSMEValueField(suffix):
 				valueFragments[fragment] = struct{}{}
-			default:
-				if strings.HasPrefix(suffix, "semanticId.") {
-					semanticFragments[fragment] = struct{}{}
-				}
 			}
 		}
 	}
@@ -1223,7 +1255,11 @@ func addSMEVisibleSubtreeQueryForLevel(
 	level string,
 ) (*goqu.SelectDataset, error) {
 	if level == "core" {
-		return addSMERowFilterQueries(ctx, query)
+		query, err := addSMERowFilterQueries(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		return constrainPathDescent(ctx, query, "sme", targetPath, containerValueFragments(ctx))
 	}
 	return addSMEVisibleSubtreeQuery(ctx, query, submodelDatabaseID, targetPath)
 }
@@ -1239,7 +1275,8 @@ func addSMEVisibleTreeQueryFromPath(
 		return nil, err
 	}
 	filterCtx, fragments, err := normalizeSMERowFilters(ctx)
-	if err != nil || len(fragments) == 0 {
+	valueFragments := containerValueFragments(ctx)
+	if err != nil || (len(fragments) == 0 && len(valueFragments) == 0) {
 		return query, err
 	}
 
@@ -1282,11 +1319,67 @@ func addSMEVisibleTreeQueryFromPath(
 		return nil, err
 	}
 
+	childQuery, err = constrainPathDescent(ctx, childQuery, childAlias, "", valueFragments)
+	if err != nil {
+		return nil, err
+	}
+
 	visibleTree := rootQuery.UnionAll(childQuery)
 	visibleIDs := dialect.From(goqu.T(visibleCTE)).Select(goqu.I(visibleIDCol))
 	return query.
 		WithRecursive(visibleCTE+"("+visibleIDCol+")", visibleTree).
 		Where(goqu.I("sme.id").In(visibleIDs)), nil
+}
+
+func containerValueFragments(ctx context.Context) []grammar.FragmentStringPattern {
+	filter := auth.GetQueryFilter(ctx)
+	if filter == nil {
+		return nil
+	}
+	fragments := make(map[grammar.FragmentStringPattern]struct{})
+	for fragment := range filter.Filters {
+		if (isSMEStructuralFragment(fragment) || strings.HasPrefix(string(fragment), "$sme#")) && auth.IsSMEValueField(fragmentSuffix(fragment)) {
+			fragments[fragment] = struct{}{}
+		}
+	}
+	return sortedFragments(fragments)
+}
+
+func constrainPathDescent(ctx context.Context, query *goqu.SelectDataset, childAlias, targetPath string, fragments []grammar.FragmentStringPattern) (*goqu.SelectDataset, error) {
+	if len(fragments) == 0 {
+		return query, nil
+	}
+	const alias = "path_container"
+	parent := goqu.T(alias)
+	visibleParent := goqu.Dialect("postgres").From(goqu.T("submodel_element").As(alias)).Select(goqu.L("1")).
+		Where(parent.Col("id").Eq(goqu.I(childAlias + ".parent_sme_id")))
+	visibleParent, err := filterExpandableContainer(ctx, visibleParent, alias, fragments)
+	if err != nil {
+		return nil, err
+	}
+	if targetPath != "" {
+		return query.Where(goqu.Or(goqu.I(childAlias+".idshort_path").Eq(targetPath), goqu.Exists(visibleParent))), nil
+	}
+	return query.Where(goqu.Exists(visibleParent)), nil
+}
+
+func filterExpandableContainer(ctx context.Context, query *goqu.SelectDataset, alias string, fragments []grammar.FragmentStringPattern) (*goqu.SelectDataset, error) {
+	if len(fragments) == 0 {
+		return query, nil
+	}
+	collector, err := grammar.NewResolvedFieldPathCollectorForSMERow(alias)
+	if err != nil {
+		return nil, err
+	}
+	conditions, err := auth.AddFilterQueriesFromContext(ctx, goqu.Dialect("postgres").Select(), fragments, collector)
+	if err != nil {
+		return nil, err
+	}
+	if conditions.GetClauses().Where() == nil {
+		return query, nil
+	}
+	nonContainer := goqu.I(alias+".model_type").NotIn(types.ModelTypeSubmodelElementCollection, types.ModelTypeSubmodelElementList)
+	return query.Where(goqu.Or(nonContainer, conditions.GetClauses().Where())), nil
 }
 
 func addSMEPathAncestorVisibilityQuery(

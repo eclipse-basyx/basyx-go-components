@@ -32,11 +32,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/doug-martin/goqu/v9"
 	_ "github.com/doug-martin/goqu/v9/dialect/postgres"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/events"
+	"github.com/google/uuid"
 )
 
 const table = "event_outbox"
@@ -107,29 +109,58 @@ func (r *Repository) Enqueue(ctx context.Context, tx *sql.Tx, sink, key string, 
 	return nil
 }
 
+// asyncPublisher completes each send exactly once, including local rejections.
+// Only publishers with this capability receive multiple claims per transaction.
+type asyncPublisher interface {
+	PublishAsync(context.Context, json.RawMessage, []byte, func(error))
+}
+
+const (
+	batchSize  = 8
+	batchBytes = 1 << 20
+)
+
 type delivery struct {
 	seq         int64
-	envelope    string
-	routing     json.RawMessage
+	envelope    []byte
+	routing     []byte
 	attempts    int
 	orderingKey string
+	publishErr  error
 }
 
 func claimQuery(sink, afterKey string) (string, []any, error) {
-	head := dialect.From(table).Select("ordering_key", "seq").Where(goqu.C("sink_id").Eq(sink)).
+	// A busy sink can skew the planner's estimate for an idle one. Read a
+	// bounded set in retry order and use it only if it covers all due rows.
+	const probeSize = 8
+	now := goqu.Func("statement_timestamp")
+	rows := dialect.From(table).Where(goqu.C("sink_id").Eq(sink))
+	due := rows.Select("ordering_key").Where(goqu.C("next_attempt_at").Lte(now))
+	probe := due.Order(goqu.C("next_attempt_at").Asc(), goqu.C("seq").Asc()).Limit(probeSize + 1)
+	sample := dialect.From("due_keys").Select("ordering_key")
+	overflow := goqu.Exists(sample.Offset(probeSize))
+
+	// Only the oldest pending event of each key can be claimed. When the
+	// probe fills, walk the ordering index once instead of rescanning due rows.
+	head := rows.Select("ordering_key", "seq").
 		Order(goqu.C("ordering_key").Asc(), goqu.C("seq").Asc()).Limit(1)
-	first := head
-	if afterKey != "" {
-		first = first.Where(goqu.C("ordering_key").Gt(afterKey))
+	headAfter := func(filters ...goqu.Expression) *goqu.SelectDataset {
+		key := sample.Where(filters...).Select(goqu.MIN("ordering_key"))
+		sparse := head.Where(goqu.L("NOT ?", overflow), goqu.C("ordering_key").Gte(key))
+		return sparse.UnionAll(head.Where(overflow).Where(filters...))
 	}
-	next := head.Where(goqu.C("ordering_key").Gt(goqu.I("heads.ordering_key")))
+	first := headAfter()
+	if afterKey != "" {
+		first = headAfter(goqu.C("ordering_key").Gt(afterKey))
+	}
+	next := headAfter(goqu.C("ordering_key").Gt(goqu.I("heads.ordering_key")))
 	step := dialect.From("heads").CrossJoin(goqu.Lateral(next).As("next_head")).
 		Select(goqu.I("next_head.ordering_key"), goqu.I("next_head.seq"))
 	ready := dialect.From(goqu.T(table).As("pending")).
 		Select(goqu.I("pending.seq"), goqu.I("pending.envelope"), goqu.I("pending.routing"), goqu.I("pending.attempts"), goqu.I("pending.ordering_key")).
-		Where(goqu.I("pending.seq").Eq(goqu.I("heads.seq")), goqu.I("pending.next_attempt_at").Lte(goqu.Func("statement_timestamp"))).
+		Where(goqu.I("pending.seq").Eq(goqu.I("heads.seq")), goqu.I("pending.next_attempt_at").Lte(now)).
 		Limit(1).ForUpdate(goqu.SkipLocked, goqu.T("pending"))
-	return dialect.From("heads").WithRecursive("heads", first.UnionAll(step)).
+	return dialect.From("heads").With("due_keys", probe).WithRecursive("heads", first.UnionAll(step)).
 		CrossJoin(goqu.Lateral(ready).As("ready")).Select(goqu.I("ready.*")).Limit(1).Prepared(true).ToSQL()
 }
 
@@ -147,21 +178,61 @@ func claimAfter(ctx context.Context, tx *sql.Tx, sink, afterKey string) (deliver
 		return delivery{}, fmt.Errorf("OUTBOX-CLAIM-SQL: %w", err)
 	}
 	var item delivery
-	var routing []byte
-	if err = tx.QueryRowContext(ctx, query, args...).Scan(&item.seq, &item.envelope, &routing, &item.attempts, &item.orderingKey); err != nil {
-		return item, err
+	if err = tx.QueryRowContext(ctx, query, args...).Scan(&item.seq, &item.envelope, &item.routing, &item.attempts, &item.orderingKey); err != nil {
+		return delivery{}, err
 	}
-	item.routing = routing
 	return item, nil
+}
+
+// Look only at the next few rows in key order. Filling a batch must not delay
+// the first delivery by scanning past an arbitrary number of future retries.
+func additionalClaims(sink, afterKey string, remaining int) (string, []any, error) {
+	key, seq := goqu.C("ordering_key"), goqu.C("seq")
+	size := goqu.L("octet_length(?) + octet_length(?) + octet_length(?::text)", key, goqu.C("envelope"), goqu.C("routing"))
+	nearby := dialect.From(table).Select(key, seq, "next_attempt_at", size.As("bytes")).
+		Where(goqu.C("sink_id").Eq(sink), key.Gt(afterKey)).
+		Order(key.Asc(), seq.Asc()).Limit(batchSize - 1)
+	// Pick the oldest row before filtering on retry time or counting bytes.
+	heads := dialect.From(nearby.As("nearby")).Distinct(key).Order(key.Asc(), seq.Asc())
+	due := goqu.C("next_attempt_at").Lte(goqu.Func("statement_timestamp"))
+	sized := dialect.From(heads.As("heads")).Where(due).
+		Select(seq, goqu.SUM("bytes").Over(goqu.W().OrderBy(key.Asc())).As("total"))
+	fitting := dialect.From(sized.As("sized")).Select(seq).Where(goqu.C("total").Lte(remaining))
+	return dialect.From(table).Select(seq, "envelope", "routing", "attempts", key).
+		Where(seq.In(fitting), due).
+		Order(key.Asc()).ForUpdate(goqu.SkipLocked).Prepared(true).ToSQL()
+}
+
+func claimBatch(ctx context.Context, tx *sql.Tx, sink string, first delivery) ([]delivery, error) {
+	items := []delivery{first}
+	remaining := batchBytes - len(first.envelope) - len(first.routing) - len(first.orderingKey)
+	if remaining <= 0 {
+		return items, nil
+	}
+	query, args, err := additionalClaims(sink, first.orderingKey, remaining)
+	if err != nil {
+		return nil, fmt.Errorf("OUTBOX-BATCH-SQL: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var item delivery
+		if err = rows.Scan(&item.seq, &item.envelope, &item.routing, &item.attempts, &item.orderingKey); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 // DeliverOne claims and attempts one eligible delivery for a destination.
 //
-// It opens its own transaction and holds a row lock during the publish attempt,
-// bounded by ctx and a ten-second timeout. Workers cannot pass an earlier pending
-// event for the same entity. PostgreSQL releases the lock on connection loss.
-// Successful acknowledgments delete the row; publish failures store a retry time.
-// Database failures roll back the delivery transaction.
+// The claim commits before the ten-second publish attempt. The pending row
+// keeps later events for the same sink and key behind it until acknowledged.
+// A failed attempt schedules a retry. An abandoned claim expires after 30 seconds.
 //
 // Parameters:
 //   - ctx: Worker context controlling the database transaction and publish deadline.
@@ -172,61 +243,193 @@ func claimAfter(ctx context.Context, tx *sql.Tx, sink, afterKey string) (deliver
 //   - bool: True once a row is claimed, including failed attempts; false when no row is ready or claiming fails.
 //   - error: Publish or database error; nil if no row is ready or an acknowledged deletion commits.
 func (r *Repository) DeliverOne(ctx context.Context, sink string, publisher Publisher) (bool, error) {
-	found, _, err := r.deliverNext(ctx, sink, publisher, "")
-	return found, err
+	result, err := r.deliverNext(ctx, sink, publisher, "", nil)
+	return result.claimed > 0, err
 }
 
-func (r *Repository) deliverNext(ctx context.Context, sink string, publisher Publisher, afterKey string) (bool, string, error) {
+type deliveryResult struct {
+	nextKey   string
+	claimed   int
+	delivered int
+}
+
+func (r *Repository) deliverNext(ctx context.Context, sink string, publisher Publisher, afterKey string, async asyncPublisher) (deliveryResult, error) {
+	batch, err := r.reserve(ctx, sink, afterKey, async != nil)
+	if err != nil && len(batch.items) == 0 {
+		return deliveryResult{nextKey: afterKey}, err
+	}
+	if len(batch.items) == 0 {
+		return deliveryResult{}, nil
+	}
+	result := deliveryResult{claimed: len(batch.items), nextKey: batch.items[len(batch.items)-1].orderingKey}
+	if err == nil {
+		publish(ctx, publisher, async, batch.items)
+		err = ctx.Err()
+	}
+	if err == nil {
+		result.delivered, err = batch.finish(ctx, r.db)
+		if err == nil || ctx.Err() == nil {
+			return result, err
+		}
+	}
+	// Release after a slow claim or interrupted delivery, including cancellation
+	// while waiting for a connection to record the broker result.
+	return result, errors.Join(err, batch.release(ctx, r.db))
+}
+
+type reservation struct {
+	id    string
+	items []delivery
+}
+
+func (b reservation) sequences() []int64 {
+	seq := make([]int64, len(b.items))
+	for i := range b.items {
+		seq[i] = b.items[i].seq
+	}
+	return seq
+}
+
+func (r *Repository) reserve(ctx context.Context, sink, afterKey string, multiple bool) (reservation, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, afterKey, fmt.Errorf("OUTBOX-DELIVER-BEGIN: %w", err)
+		return reservation{}, fmt.Errorf("OUTBOX-DELIVER-BEGIN: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	item, err := claim(ctx, tx, sink, afterKey)
+	first, err := claim(ctx, tx, sink, afterKey)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, "", nil
+		return reservation{}, nil
 	}
 	if err != nil {
-		return false, afterKey, fmt.Errorf("OUTBOX-DELIVER-CLAIM: %w", err)
+		return reservation{}, fmt.Errorf("OUTBOX-DELIVER-CLAIM: %w", err)
 	}
-	publishCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	publishErr := publisher.Publish(publishCtx, item.routing, []byte(item.envelope))
-	cancel()
-	if err = finishDelivery(ctx, tx, item, publishErr); err != nil {
-		return true, item.orderingKey, err
+	batch := reservation{id: uuid.NewString(), items: []delivery{first}}
+	// Wrapping to the same key means we just checked for later work.
+	if multiple && first.orderingKey != afterKey {
+		batch.items, err = claimBatch(ctx, tx, sink, first)
+		if err != nil {
+			return reservation{}, fmt.Errorf("OUTBOX-DELIVER-BATCH: %w", err)
+		}
+	}
+	// Keep the existing due index usable. The pending head still blocks its key.
+	started := time.Now()
+	rows := dialect.From(table).Where(goqu.C("seq").In(batch.sequences()))
+	err = updateDelivery(ctx, tx, rows, len(batch.items), goqu.Record{
+		"claim_id":        batch.id,
+		"next_attempt_at": goqu.L("? + INTERVAL '30 seconds'", goqu.Func("statement_timestamp")),
+	})
+	if err != nil {
+		return reservation{}, err
 	}
 	if err = tx.Commit(); err != nil {
-		return true, item.orderingKey, fmt.Errorf("OUTBOX-DELIVER-COMMIT: %w", err)
+		return reservation{}, fmt.Errorf("OUTBOX-CLAIM-COMMIT: %w", err)
 	}
-	return true, item.orderingKey, publishErr
+	// A stalled commit must not start a publish near the end of the lease.
+	if time.Since(started) >= 15*time.Second {
+		return batch, fmt.Errorf("OUTBOX-CLAIM-SLOW insufficient time left to publish")
+	}
+	return batch, nil
 }
 
-func finishDelivery(ctx context.Context, tx *sql.Tx, item delivery, publishErr error) error {
-	if publishErr != nil {
-		return updateDelivery(ctx, tx, item.seq, goqu.Record{
-			"attempts":        goqu.L("LEAST(? + 1, 2147483647)", goqu.C("attempts").Cast("bigint")),
-			"next_attempt_at": time.Now().UTC().Add(events.RetryDelay(item.attempts + 1)),
-		})
-	}
-	query, args, err := dialect.Delete(table).Where(goqu.C("seq").Eq(item.seq)).Prepared(true).ToSQL()
+func (b reservation) owned(seq []int64) *goqu.SelectDataset {
+	return dialect.From(table).Where(goqu.C("seq").In(seq), goqu.C("claim_id").Eq(b.id))
+}
+
+func (b reservation) release(ctx context.Context, db *sql.DB) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	// Some rows may already have been acknowledged or rescheduled.
+	query, args, err := b.owned(b.sequences()).Update().Set(goqu.Record{
+		"claim_id": nil, "next_attempt_at": goqu.Func("statement_timestamp"),
+	}).Prepared(true).ToSQL()
 	if err != nil {
-		return fmt.Errorf("OUTBOX-ACK-SQL: %w", err)
+		return fmt.Errorf("OUTBOX-RELEASE-SQL: %w", err)
 	}
-	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
-		return fmt.Errorf("OUTBOX-ACK-EXEC: %w", err)
+	if _, err = db.ExecContext(cleanup, query, args...); err != nil {
+		return fmt.Errorf("OUTBOX-RELEASE-EXEC: %w", err)
 	}
 	return nil
 }
 
-func updateDelivery(ctx context.Context, tx *sql.Tx, seq int64, fields goqu.Record) error {
-	query, args, err := dialect.Update(table).Set(fields).Where(goqu.C("seq").Eq(seq)).Prepared(true).ToSQL()
+func publish(ctx context.Context, publisher Publisher, async asyncPublisher, items []delivery) {
+	publishCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if async == nil {
+		items[0].publishErr = publisher.Publish(publishCtx, items[0].routing, items[0].envelope)
+		return
+	}
+	var pending sync.WaitGroup
+	pending.Add(len(items))
+	for i := range items {
+		async.PublishAsync(publishCtx, items[i].routing, items[i].envelope, func(err error) {
+			items[i].publishErr = err
+			pending.Done()
+		})
+	}
+	pending.Wait()
+}
+
+func (b reservation) finish(ctx context.Context, db *sql.DB) (int, error) {
+	var acknowledged, rejected []int64
+	var publishErr error
+	retry := goqu.Case()
+	for _, item := range b.items {
+		if item.publishErr == nil {
+			acknowledged = append(acknowledged, item.seq)
+			continue
+		}
+		if publishErr == nil {
+			publishErr = item.publishErr
+		}
+		rejected = append(rejected, item.seq)
+		at := time.Now().UTC().Add(events.RetryDelay(item.attempts + 1))
+		retry = retry.When(goqu.C("seq").Eq(item.seq), goqu.Cast(goqu.V(at), "timestamptz"))
+	}
+	var delivered int
+	var ackErr, retryErr error
+	if len(acknowledged) > 0 {
+		query, args, err := b.owned(acknowledged).Delete().Prepared(true).ToSQL()
+		if err != nil {
+			return 0, fmt.Errorf("OUTBOX-ACK-SQL: %w", err)
+		}
+		delivered, ackErr = executeClaim(ctx, db, query, args, len(acknowledged))
+	}
+	if len(rejected) > 0 {
+		retryErr = updateDelivery(ctx, db, b.owned(rejected), len(rejected), goqu.Record{
+			"claim_id":        nil,
+			"attempts":        goqu.L("LEAST(? + 1, 2147483647)", goqu.C("attempts").Cast("bigint")),
+			"next_attempt_at": retry,
+		})
+	}
+	return delivered, errors.Join(ackErr, retryErr, publishErr)
+}
+
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func updateDelivery(ctx context.Context, db executor, rows *goqu.SelectDataset, expected int, fields goqu.Record) error {
+	query, args, err := rows.Update().Set(fields).Prepared(true).ToSQL()
 	if err != nil {
 		return fmt.Errorf("OUTBOX-UPDATE-SQL: %w", err)
 	}
-	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
-		return fmt.Errorf("OUTBOX-UPDATE-EXEC: %w", err)
+	_, err = executeClaim(ctx, db, query, args, expected)
+	return err
+}
+
+func executeClaim(ctx context.Context, db executor, query string, args []any, expected int) (int, error) {
+	result, err := db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, fmt.Errorf("OUTBOX-CLAIM-EXEC: %w", err)
 	}
-	return nil
+	n, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("OUTBOX-CLAIM-COUNT: %w", err)
+	}
+	if n != int64(expected) {
+		return int(n), fmt.Errorf("OUTBOX-CLAIM-LOST delivery ownership changed")
+	}
+	return expected, nil
 }
 
 // Stats reads delivery queue counts and age information for a destination.

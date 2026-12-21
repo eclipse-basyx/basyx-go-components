@@ -28,6 +28,7 @@ package aasregistrydatabase
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/descriptors"
@@ -37,6 +38,8 @@ import (
 )
 
 const descriptorSubmodelsSnapshotField = "submodelDescriptors"
+
+var errAmbiguousEmbeddedDescriptor = errors.New("AASREG-HISTORY-AMBIGUOUSCHILD multiple physical children share this identifier")
 
 func (p *PostgreSQLAASRegistryDatabase) appendMutatedDescriptorHistoryTx(ctx context.Context, tx *sql.Tx, aasID string, previousSnapshot map[string]any, mutate history.SnapshotMutator) error {
 	if history.ActiveConfig().EvidenceEnabled {
@@ -51,7 +54,7 @@ func (p *PostgreSQLAASRegistryDatabase) appendMutatedDescriptorHistoryTx(ctx con
 		return history.AppendVersionTx(ctx, tx, history.TableDescriptor, aasID, history.ChangeUpdated, previousSnapshot, resultSnapshot, false)
 	}
 	err := history.AppendMutatedVersionTx(ctx, tx, history.TableDescriptor, aasID, history.ChangeUpdated, previousSnapshot, mutate)
-	if err == nil || !common.IsErrNotFound(err) {
+	if err == nil || (!common.IsErrNotFound(err) && !errors.Is(err, errAmbiguousEmbeddedDescriptor)) {
 		return err
 	}
 
@@ -84,8 +87,22 @@ func (p *PostgreSQLAASRegistryDatabase) appendReplacedSubmodelDescriptorHistoryT
 
 func (p *PostgreSQLAASRegistryDatabase) appendRemovedSubmodelDescriptorHistoryTx(ctx context.Context, tx *sql.Tx, aasID string, previousSnapshot map[string]any, submodelID string) error {
 	return p.appendMutatedDescriptorHistoryTx(ctx, tx, aasID, previousSnapshot, func(snapshot map[string]any) error {
-		return history.RemoveSnapshotArrayItem(snapshot, descriptorSubmodelsSnapshotField, snapshotSubmodelDescriptorMatchesID(submodelID))
+		return removeEmbeddedDescriptorFromHistory(snapshot, submodelID)
 	})
+}
+
+func removeEmbeddedDescriptorFromHistory(snapshot map[string]any, submodelID string) error {
+	matches := snapshotSubmodelDescriptorMatchesID(submodelID)
+	if err := history.RemoveSnapshotArrayItem(snapshot, descriptorSubmodelsSnapshotField, matches); err != nil {
+		return err
+	}
+	items, _ := snapshot[descriptorSubmodelsSnapshotField].([]any)
+	for _, item := range items {
+		if child, ok := item.(map[string]any); ok && matches(child) {
+			return errAmbiguousEmbeddedDescriptor
+		}
+	}
+	return nil
 }
 
 func snapshotSubmodelDescriptorMatchesID(submodelID string) history.SnapshotArrayItemMatcher {

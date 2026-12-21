@@ -36,6 +36,7 @@ import (
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	api "github.com/go-chi/chi/v5"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -95,6 +96,7 @@ func serveWithReBAC(t *testing.T, settings ABACSettings, method string, target s
 		result.context = r.Context()
 		w.WriteHeader(http.StatusOK)
 	}
+	router.Post("/lookup/shells/{aasIdentifier}", handler)
 	router.Get(testSubmodelRoute, handler)
 	router.Get(testSubmodelListRoute, handler)
 	router.Get("/submodels/{submodelIdentifier}/$history", handler)
@@ -202,6 +204,41 @@ func TestReBACIsSkippedWhenABACAllowsUnconditionally(t *testing.T) {
 	}
 	if ReBACGrantsFromContext(result.context) != nil {
 		t.Fatal("ABAC-only allow must not carry ReBAC grants")
+	}
+}
+
+func TestDiscoveryCreateGrantPreservesIndependentUpdatePermissions(t *testing.T) {
+	t.Parallel()
+	model, err := ParseAccessModel([]byte(`{"AllAccessPermissionRules":{"rules":[
+		{"ACL":{"ATTRIBUTES":[{"CLAIM":"sub"}],"RIGHTS":["CREATE"],"ACCESS":"ALLOW"},"OBJECTS":[{"ROUTE":"/lookup/shells/*"}],"FORMULA":{"$boolean":true}},
+		{"ACL":{"ATTRIBUTES":[{"CLAIM":"sub"}],"RIGHTS":["UPDATE"],"ACCESS":"ALLOW"},"OBJECTS":[{"ROUTE":"/lookup/shells/*"}],"FORMULA":{"$eq":[{"$field":"$bd#specificAssetIds[].value"},{"$strVal":"fixture"}]}}
+	]}}`), api.NewRouter(), "")
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name             string
+		grant            *ReBACGrantSet
+		updateConditions int
+	}{
+		{name: "field rule", updateConditions: 1},
+		{name: "field rule and scoped relationship", grant: mustGrantSet(t, func(grants *ReBACGrantSet) error {
+			return grants.AllowResources(SemanticResourceBD, []string{grantedAASUUID}, grammar.RightsEnumUPDATE)
+		}), updateConditions: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := &fakeReBACResolver{covered: true, grants: tc.grant}
+			result := serveWithReBAC(t, ABACSettings{Model: model, ReBAC: resolver}, http.MethodPost, "/lookup/shells/Zml4dHVyZQ", true)
+			require.True(t, result.called)
+			filter := GetQueryFilter(result.context)
+			require.NotNil(t, filter)
+			require.Nil(t, filter.Formula)
+			require.True(t, HasUnrestrictedFormulaForRight(result.context, grammar.RightsEnumCREATE))
+			require.False(t, HasUnrestrictedFormulaForRight(result.context, grammar.RightsEnumUPDATE))
+			require.Equal(t, []grammar.RightsEnum{grammar.RightsEnumUPDATE}, resolver.lastPend)
+			conditions, err := DiscoveryWriteConditions(result.context, grammar.RightsEnumUPDATE)
+			require.NoError(t, err)
+			require.Len(t, conditions, tc.updateConditions)
+		})
 	}
 }
 

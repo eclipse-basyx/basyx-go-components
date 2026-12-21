@@ -890,6 +890,9 @@ func (s *DPPRepositoryService) ReadDPPByProductId(ctx context.Context, productID
 //   - ImplResponse: HTTP-style response containing the historic DPP or mapped error payload
 //   - error: Unexpected service error, if one occurs outside normal response mapping
 func (s *DPPRepositoryService) ReadDPPVersionByIdAndDate(ctx context.Context, dppID string, date time.Time, representation Representation) (ImplResponse, error) {
+	if date.IsZero() {
+		return errorResponse(http.StatusNotFound, errors.New("DPP-READVERSION-NOHISTORY no passport history at requested time")), nil
+	}
 	doc, err := s.composeDPP(ctx, dppID, normalizeRepresentation(representation), date)
 	if err != nil {
 		return mapPersistenceError(err, http.StatusInternalServerError), nil

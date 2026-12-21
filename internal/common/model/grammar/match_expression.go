@@ -32,6 +32,8 @@ package grammar
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strings"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 )
@@ -282,4 +284,91 @@ func AssertMatchExpressionConstraints(obj MatchExpression) error {
 		}
 	}
 	return nil
+}
+
+type incompatibleMatchPaths struct{}
+
+func (incompatibleMatchPaths) Error() string {
+	return "GRAMMAR-MATCH-LIST: $match Submodel Element paths must share a list wildcard and compatible nested indices"
+}
+
+func (incompatibleMatchPaths) HTTPStatus() int { return http.StatusUnprocessableEntity }
+
+// Part 2, Match of Elements in Lists. Compare the original field paths before
+// simplification or visibility guards can remove or add operands.
+func validateMatchPaths(terms []MatchExpression) error {
+	if len(terms) == 0 {
+		return nil
+	}
+	var first string
+	var otherList bool
+	prefixes := make(map[int]string)
+	indices := make(map[string]string)
+	incompatible := func(field ModelStringPattern) bool {
+		// Expand implicit selectors on this copy, just as SQL generation does.
+		normalizeSemanticShorthand(&Value{Field: &field})
+		// supplementalSemanticIDValuePattern permits an omitted selector.
+		identifier := strings.Replace(string(field), "#supplementalSemanticIds.", "#supplementalSemanticIds[].", 1)
+		if ModelFieldRoot(field) != "$sme" {
+			otherList = otherList || strings.Contains(identifier, smeListWildcard)
+			return false
+		}
+		// Keep the root so an unqualified $sme cannot stand in for a list item.
+		path, _, _ := strings.Cut(identifier, "#")
+		if first == "" {
+			first = path
+		}
+		if path != first && (!strings.Contains(first, "[]") || !strings.Contains(path, "[]")) {
+			return true
+		}
+		// Attribute lists such as #semanticId.keys[] add another list level.
+		return incompatibleMatchIndices(identifier, prefixes, indices)
+	}
+	for _, term := range terms {
+		if _, found := findMatchExpressionField(term, incompatible); found {
+			return incompatibleMatchPaths{}
+		}
+	}
+	// A scalar $sm condition can constrain the parent, but a wildcard
+	// under a different root cannot refer to this SME list.
+	if otherList && len(prefixes) > 0 {
+		return incompatibleMatchPaths{}
+	}
+	return nil
+}
+
+// Record the selector used at each list and the list at each wildcard depth.
+// A fixed outer selector may precede a shared wildcard, e.g. A[0].B[].
+func incompatibleMatchIndices(path string, prefixes map[int]string, indices map[string]string) bool {
+	depth := 0
+	for i := 0; i < len(path); i++ {
+		if path[i] != '[' {
+			continue
+		}
+		end := strings.IndexByte(path[i:], ']')
+		if end < 0 {
+			return true
+		}
+		prefix, index := path[:i], path[i:i+end+1]
+		if prev, seen := indices[prefix]; seen && conflictingMatchSelectors(prefix, prev, index) {
+			return true
+		}
+		indices[prefix] = index
+		i += end
+		if index != smeListWildcard {
+			continue
+		}
+		if prev, seen := prefixes[depth]; seen && prev != prefix {
+			return true
+		}
+		prefixes[depth] = prefix
+		depth++
+	}
+	return false
+}
+
+// Separate fixed SME paths can read different children of the same parent.
+// Attribute selectors after # still bind to a single row within an SME.
+func conflictingMatchSelectors(prefix, previous, current string) bool {
+	return previous != current && (previous == smeListWildcard || current == smeListWildcard || strings.Contains(prefix, "#"))
 }

@@ -73,11 +73,15 @@ func (s *SubmodelDatabase) appendCurrentSubmodelHistoryTx(ctx context.Context, t
 }
 
 func (s *SubmodelDatabase) loadSubmodelHistorySnapshotBeforeMutationTx(ctx context.Context, tx *sql.Tx, submodelIdentifier string) (map[string]any, error) {
-	if !history.LiveSnapshotRequired() {
-		return nil, nil
-	}
 	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodelIdentifier); err != nil {
 		return nil, err
+	}
+	return s.loadLockedSubmodelHistorySnapshot(ctx, tx, submodelIdentifier)
+}
+
+func (s *SubmodelDatabase) loadLockedSubmodelHistorySnapshot(ctx context.Context, tx *sql.Tx, submodelIdentifier string) (map[string]any, error) {
+	if !history.LiveSnapshotRequired() {
+		return nil, nil
 	}
 	submodel, err := s.getSubmodelByIDInTransaction(auth.ContextWithoutQueryFilter(ctx), tx, submodelIdentifier, "deep", false, true)
 	if err != nil {

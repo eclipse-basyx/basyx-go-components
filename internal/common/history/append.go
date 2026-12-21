@@ -610,12 +610,7 @@ func lockIdentifierTx(ctx context.Context, tx *sql.Tx, table string, identifier 
 }
 
 func buildLockIdentifierQuery(table string, identifier string) (string, []any, error) {
-	lockKey := table + ":" + identifier
-	return goqu.
-		Dialect("postgres").
-		Select(goqu.Func("pg_advisory_xact_lock", goqu.Func("hashtextextended", lockKey, int64(0)))).
-		Prepared(true).
-		ToSQL()
+	return common.PostgreSQLIdentifierLocks(table, identifier).Prepared(true).ToSQL()
 }
 
 func latestRowHashTx(ctx context.Context, tx *sql.Tx, table string, identifier string) (string, error) {

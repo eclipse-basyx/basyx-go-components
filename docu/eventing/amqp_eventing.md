@@ -101,10 +101,41 @@ Only an AMQP `Accepted` outcome clears an outbox entry. Rejected, released
 acceptance is separate from downstream consumer processing. Durable messages
 require suitable durable queues and broker replication for your durability needs.
 
-Connection establishment is bounded to five seconds and delivery attempts to ten
-seconds, or an earlier caller deadline. Invalid local settings fail startup;
-broker outages do not prevent startup or model writes. Failed connections are
-recreated on retry. Each sink uses independent existing outbox workers.
+Each backend instance opens one shared AMQP connection per enabled sink in
+the background at startup. The connection appears in RabbitMQ's Connections
+tab even with an empty outbox. BaSyx opens sender links only when it has an
+event to deliver. A connected broker does not guarantee that the destination
+exists or accepts messages.
+
+Invalid local settings fail startup. Broker outages do not prevent startup or
+model writes. BaSyx reconnects even when there are no pending events. After
+a disconnect or a failed connection attempt, retries use exponential backoff
+with jitter, starting at one second and capped at one minute. Workers pause
+before claiming new rows during backoff. Workers that already claimed a row
+may still record a failed attempt.
+
+Connection establishment is bounded to five seconds and delivery attempts to
+ten seconds, or an earlier caller deadline.
+
+A rejected destination such as a missing queue uses the row's retry schedule.
+It does not pause other destinations on a healthy connection. Oversized
+messages that exceed the negotiated link limit return `AMQP-PUBLISH-SIZE`.
+The next attempt attaches a fresh sender to pick up any new limit.
+
+If a timeout interrupts a send, BaSyx detaches the sender before retrying.
+This prevents a new message from continuing an unfinished transfer. The
+connection stays open unless the broker fails to acknowledge the detach
+within one second. Waiting for link credit creates no outstanding receipt.
+
+A timeout while waiting for confirmation keeps the sender and connection
+open. The publisher counts the delivery until the broker settles it.
+An interrupted transfer may leave an unsettled delivery ID without a receipt.
+BaSyx counts those IDs conservatively until the session ends. This includes
+credit timeouts for messages that could span multiple frames, since the
+client cannot tell whether the first frame was sent.
+At 64 unconfirmed deliveries, BaSyx closes the connection to release the AMQP
+session's retained state and reconnects in the background. An event may
+have reached the broker before a timeout, so retries can produce duplicates.
 
 Pending events stay in PostgreSQL without expiry and retry indefinitely. Allow
 capacity for the expected outage; a failed event delays later events for the same
@@ -113,10 +144,71 @@ operator correction. Align broker message-size limits with PCN payload sizes.
 
 Drain pending deliveries before changing broker, sink ID, or destination.
 Destinations are stored with queued events; restarting does not rewrite them.
-Reenabling the same sink resumes its queue.
+Reenabling the same sink resumes its queue. For a wrong address, see
+[Recover pending deliveries](#recover-pending-deliveries-after-correcting-an-address).
 
 Use existing OpenTelemetry metrics, filtered by sink ID:
 
+- `basyx.eventing.broker.connected`: 1 while connected to the broker, otherwise 0.
 - `basyx.eventing.pending`: queued deliveries.
 - `basyx.eventing.pending.oldest.age`: oldest pending event age in seconds.
 - `basyx.eventing.delivery.failures`: failed attempts or worker database errors.
+
+## Recover pending deliveries after correcting an address
+
+Changing `BASYX_EVENTING_AMQP_ADDRESS` affects new events. To recover events
+queued with the wrong address, provision the correct destination, fix the
+configuration on all replicas and keep the original sink ID. Check that the
+new destination's consumers may receive the old events. A retry can deliver
+a duplicate if the original acknowledgement was lost.
+
+Build the command from the same version as the backend. Older binaries
+can change deliveries while a worker is sending them. From the repository
+root, run the following command.
+
+```sh
+go build -o amqpoutbox ./cmd/amqpoutbox
+```
+
+Set `BASYX_OUTBOX_DSN` in the operator's environment to the
+PostgreSQL connection string for the affected backend. Use a protected secret
+source and verify the database and schema before proceeding. The command uses
+database privileges directly. Grant only the permissions needed on
+`event_outbox` to a trusted operator.
+
+- All commands need `SELECT (sink_id, routing, seq, event_id, attempts)`.
+- Retry and discard also need `SELECT (claim_id, next_attempt_at)`.
+- Retry also needs `UPDATE (routing, attempts, next_attempt_at, claim_id)`.
+- Discard also needs `DELETE`. This privilege allows deleting any row in the
+  table, so keep it separate from the retry role.
+
+For example, preview rows for the default sink ID `amqp` and the old RabbitMQ
+address, then schedule them for the corrected queue.
+
+```sh
+./amqpoutbox preview amqp /queues/missing
+./amqpoutbox retry amqp /queues/missing /queues/basyx.events
+```
+
+Each command lists up to 100 matching deliveries in sequence order, including
+events that have not yet been attempted. Check the event IDs and both addresses.
+For a batch of three, type `RETRY 3` at the prompt. Retry resets the attempt
+count and makes the events due immediately. The normal worker delivers them
+with their original IDs, payloads and per-entity order. The `Committed` message
+confirms the database change. Check the broker for delivery. If no rows match,
+the command exits successfully without prompting or writing.
+
+To permanently drop the selected deliveries, use the separate discard command.
+
+```sh
+./amqpoutbox discard amqp /queues/missing
+```
+
+Review the loss count and type the exact phrase shown, for example `DISCARD 3`.
+Press Enter without a phrase to cancel. No transaction stays open at the
+prompt. The command cancels the entire batch if a selected delivery is
+actively claimed, removed or rerouted when you confirm. New arrivals stay
+untouched. After a worker crash, a claim expires 30 seconds after it began.
+Preview again after a conflict or if more rows remain. A rare address can
+require a scan of the outbox. Both the preview and the write have a
+30-second timeout.

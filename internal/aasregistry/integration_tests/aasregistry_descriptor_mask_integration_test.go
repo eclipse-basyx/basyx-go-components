@@ -26,18 +26,23 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/doug-martin/goqu/v9"
+	registry "github.com/eclipse-basyx/basyx-go-components/internal/aasregistry/persistence"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/descriptors"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
+	apis "github.com/eclipse-basyx/basyx-go-components/pkg/aasregistryapi"
+	"github.com/go-chi/chi/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 )
@@ -277,4 +282,53 @@ func descriptorFieldEquals(field grammar.ModelStringPattern, value string) gramm
 
 func logicalExpressionPointer(expression grammar.LogicalExpression) *grammar.LogicalExpression {
 	return &expression
+}
+
+func TestDescriptorReadGrantCoversEachNestedReference(t *testing.T) {
+	id := fmt.Sprintf("urn:example:aas:grant-path:%d", time.Now().UnixNano())
+	db, err := sql.Open("pgx", aasRegistryIntegrationTestDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	repository, err := registry.NewPostgreSQLAASRegistryDatabaseFromDB(db, false)
+	require.NoError(t, err)
+	raw, err := json.Marshal(multiKeyMaskDescriptorPayload(id))
+	require.NoError(t, err)
+	var descriptor model.AssetAdministrationShellDescriptor
+	require.NoError(t, json.Unmarshal(raw, &descriptor))
+	ctx := common.ContextWithConfig(context.WithoutCancel(t.Context()), &common.Config{})
+	_, err = repository.InsertAdministrationShellDescriptor(ctx, descriptor)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, repository.DeleteAssetAdministrationShellDescriptorByID(ctx, id)) })
+
+	const policy = `{"AllAccessPermissionRules":{
+		"DEFACLS":[{"name":"read","acl":{"ATTRIBUTES":[{"GLOBAL":"ANONYMOUS"}],"RIGHTS":["READ"],"ACCESS":"ALLOW"}}],
+		"rules":[
+			{"USEACL":"read","OBJECTS":[{"ROUTE":"/shell-descriptors/*"}],"FORMULA":{"$boolean":true},"FILTERLIST":[
+				{"FRAGMENT":"$aasdesc#specificAssetIds[]","CONDITION":{"$boolean":false}},
+				{"FRAGMENT":"$aasdesc#submodelDescriptors[]","CONDITION":{"$boolean":false}}]},
+			{"USEACL":"read","OBJECTS":[{"ROUTE":"/shell-descriptors/*"}],"FORMULA":{"$boolean":true},"FILTERLIST":[
+				{"FRAGMENT":"$aasdesc#specificAssetIds[].externalSubjectId","CONDITION":{"$boolean":false}},
+				{"FRAGMENT":"$aasdesc#submodelDescriptors[].semanticId","CONDITION":{"$boolean":false}}]}
+		]}}`
+	router := chi.NewRouter()
+	for _, route := range apis.NewAssetAdministrationShellRegistryAPIAPIController(nil, "").Routes() {
+		router.Method(route.Method, route.Pattern, route.HandlerFunc)
+	}
+	policyModel, err := auth.ParseAccessModel([]byte(policy), router, "")
+	require.NoError(t, err)
+	request := auth.EvalInput{Method: http.MethodGet, Path: "/shell-descriptors/" + common.EncodeString(id)}
+	decision := policyModel.AuthorizeWithFilterWithOptions(request, grammar.DefaultSimplifyOptions())
+	require.True(t, decision.Allowed)
+	full, err := repository.GetAssetAdministrationShellDescriptorByID(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, full.SpecificAssetIds[0].ExternalSubjectID())
+	require.NotNil(t, full.SubmodelDescriptors[0].SemanticId)
+	visible, err := repository.GetAssetAdministrationShellDescriptorByID(auth.WithQueryFilter(ctx, decision.QueryFilter), id)
+	require.NoError(t, err)
+	require.Len(t, visible.SpecificAssetIds, 1)
+	require.Equal(t, "SN-1000", visible.SpecificAssetIds[0].Value())
+	require.Nil(t, visible.SpecificAssetIds[0].ExternalSubjectID())
+	require.Len(t, visible.SubmodelDescriptors, 1)
+	require.Equal(t, id+":submodel", visible.SubmodelDescriptors[0].Id)
+	require.Nil(t, visible.SubmodelDescriptors[0].SemanticId)
 }

@@ -113,33 +113,55 @@ func Start(ctx context.Context, repository *Repository, sink string, publisher P
 	return w, nil
 }
 
+const (
+	idleDelay       = 250 * time.Millisecond
+	maxBackoffDelay = 5 * time.Second
+)
+
 func (w *Worker) run(ctx context.Context) {
+	async, _ := w.publisher.(asyncPublisher)
 	afterKey := ""
 	for ctx.Err() == nil {
-		found, nextKey, err := w.repository.deliverNext(ctx, w.sink, w.publisher, afterKey)
-		afterKey = nextKey
-		w.recordResult(ctx, found, err)
-		if found && err == nil {
+		if delay := w.publisherBackoff(); delay > 0 {
+			sleep(ctx, min(delay, maxBackoffDelay))
 			continue
 		}
-		timer := time.NewTimer(250 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
+		result, err := w.repository.deliverNext(ctx, w.sink, w.publisher, afterKey, async)
+		afterKey = result.nextKey
+		w.recordResult(ctx, result, err)
+		if result.delivered > 0 {
+			continue
 		}
+		sleep(ctx, idleDelay)
 	}
 }
-func (w *Worker) recordResult(ctx context.Context, found bool, err error) {
+
+// publisherBackoff returns how long the publisher defers connection attempts.
+// Claiming a row meanwhile would only spend one of its delivery attempts.
+func (w *Worker) publisherBackoff() time.Duration {
+	if backoff, ok := w.publisher.(interface{ RetryAfter() time.Duration }); ok {
+		return backoff.RetryAfter()
+	}
+	return 0
+}
+func sleep(ctx context.Context, delay time.Duration) {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
+func (w *Worker) recordResult(ctx context.Context, result deliveryResult, err error) {
 	if ctx.Err() != nil {
 		return
 	}
+	if result.delivered > 0 {
+		w.metrics.successes.Add(ctx, int64(result.delivered), w.metrics.options)
+	}
 	if err != nil {
-		w.metrics.failures.Add(ctx, 1, w.metrics.options)
+		w.metrics.failures.Add(ctx, int64(max(1, result.claimed-result.delivered)), w.metrics.options)
 		slog.WarnContext(ctx, "event delivery deferred", "error.code", "OUTBOX-WORKER-RETRY", "sink", w.sink, "error", err)
-	} else if found {
-		w.metrics.successes.Add(ctx, 1, w.metrics.options)
 	}
 }
 

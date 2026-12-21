@@ -32,12 +32,10 @@ Additional compatibility endpoint:
 
 - Submodel Repository and AAS Environment: `GET /submodels/{submodelIdentifier}/$value/$signed`
 
-Known v3.2 OpenAPI gaps in standalone services:
+Environment import and export:
 
-- Standalone AAS Repository `/serialization` is present in generated code but is not wired by the service entrypoint.
-- Standalone Concept Description Repository `/serialization` is present in the OpenAPI file but is not currently exposed by a generated controller/service.
-- Standalone Submodel Repository `/serialization` is routed but returns `501 Not Implemented`.
-- AAS Environment `/serialization`, `/upload` and `/upload-async` are implemented and should be used for environment import/export; see [Environment Serialization](#environment-serialization) and [Environment Upload](#environment-upload).
+- AAS Environment `/serialization`, `/upload` and `/upload-async` are implemented; see [Environment Serialization](#environment-serialization) and [Environment Upload](#environment-upload).
+- The standalone AAS, Submodel and Concept Description Repositories also serve `/serialization`; `/upload` and `/upload-async` are only available on the AAS Environment.
 
 ## History Configuration
 
@@ -200,11 +198,13 @@ The expected pair of terminal evidence sequence and event hash is a trust anchor
 
 ## Environment Serialization
 
-`GET /serialization` on the AAS Environment serializes only the identifiables that the request names explicitly:
+`GET /serialization` on the AAS Environment and on the standalone AAS, Submodel and Concept Description Repositories serializes only the identifiables that the request names explicitly:
 
 - `aasIds` selects Asset Administration Shells and `submodelIds` selects Submodels. Requesting an AAS does not add its Submodels; list them in `submodelIds`.
 - At least one `aasIds` or `submodelIds` value is required. A request without identifiers is rejected with `400`.
 - `includeConceptDescriptions` (default `true`) adds the Concept Descriptions that the serialized Submodels reference directly or indirectly. Every reference in a serialized Submodel or in an included Concept Description counts when its first key is a `ConceptDescription` or `GlobalReference` key, for example `semanticId`, `supplementalSemanticIds`, the `semanticIdListElement` inherited by list children, `valueId`, `isCaseOf`, and IEC 61360 `unitId` and `valueList` entries. Referenced Concept Descriptions that do not exist or that the caller may not read are omitted.
+
+The standalone repositories read shells, Submodels and Concept Descriptions from the BaSyx database they share, so any of them returns the same serialization. All repositories of a deployment must use the same database; this is already required for Submodel superpaths and registry synchronization. Scale read load with `postgres.reader` replicas instead of separate databases.
 
 The response is generated one identifiable at a time into bounded staging storage before it is sent. Memory use therefore depends on the largest single identifiable, not on the number of requested identifiables or the database size. The staged JSON, XML, or AASX specification part is limited by `general.aasxMaxPartExpandedSizeBytes`, and AASX packages are additionally limited by the other AASX limits; larger serializations are rejected with `413`. The identifiers of referenced Concept Descriptions are tracked for deduplication until the serialization ends and are limited to an estimated 16 MiB per request, which allows well over 100,000 distinct references; requests that reference more are also rejected with `413`.
 

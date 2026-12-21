@@ -1,5 +1,12 @@
 [
   {
+    "context": "Anonymous serialization denied",
+    "token": null,
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/serialization?aasIds=dXJuOmV4YW1wbGU6YWFz&submodelIds=dXJuOmV4YW1wbGU6c20",
+    "expectedStatus": 403
+  },
+  {
     "context": "Anonymous description allowed",
     "token": null,
     "method": "GET",
@@ -486,7 +493,7 @@
     "token": { "user": "userx", "password": "pwd" },
     "method": "PUT",
     "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9Pbmx5RmlsZVN1Ym1vZGVsX1Rlc3Q/submodel-elements/SecurityDeniedProperty/attachment",
-    "data": "../integration_tests/testFiles/marcus.gif",
+    "data": "../integration_tests/testFiles/thumbnail.gif",
     "headers": { "X-Upload-FileName": "hidden-probe.gif" },
     "expectedStatus": 403
   },
@@ -496,7 +503,7 @@
     "token": { "user": "userx", "password": "pwd" },
     "method": "PUT",
     "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9Pbmx5RmlsZVN1Ym1vZGVsX1Rlc3Q/submodel-elements/DemoFile/attachment",
-    "data": "../integration_tests/testFiles/marcus.gif",
+    "data": "../integration_tests/testFiles/thumbnail.gif",
     "headers": { "X-Upload-FileName": "userx-create-attempt.gif" },
     "expectedStatus": 403
   },
@@ -506,7 +513,7 @@
     "token": { "user": "admin", "password": "pwd" },
     "method": "PUT",
     "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9Pbmx5RmlsZVN1Ym1vZGVsX1Rlc3Q/submodel-elements/DemoFile/attachment",
-    "data": "../integration_tests/testFiles/marcus.gif",
+    "data": "../integration_tests/testFiles/thumbnail.gif",
     "headers": { "X-Upload-FileName": "admin-create.gif" },
     "expectedStatus": 204
   },
@@ -523,8 +530,97 @@
     "token": { "user": "userx", "password": "pwd" },
     "method": "PUT",
     "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9Pbmx5RmlsZVN1Ym1vZGVsX1Rlc3Q/submodel-elements/DemoFile/attachment",
-    "data": "../integration_tests/testFiles/marcus.gif",
+    "data": "../integration_tests/testFiles/thumbnail.gif",
     "headers": { "X-Upload-FileName": "userx-update.gif" },
     "expectedStatus": 204
+  },
+  {
+    "context": "POST match siblings submodel with one item satisfying all conditions - admin",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "POST",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels",
+    "data": "bodies/postSubmodelMatchSiblingsSameItem.json",
+    "expectedStatus": 201
+  },
+  {
+    "context": "POST match siblings submodel with conditions on different items - admin",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "POST",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels",
+    "data": "bodies/postSubmodelMatchSiblingsDifferentItems.json",
+    "expectedStatus": 201
+  },
+  {
+    "context": "GET submodel - userx allowed by $match when one list item satisfies all conditions",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOmJhc3l4OnNlY3VyaXR5Om1hdGNoLXNpYmxpbmdzOnNhbWUtaXRlbQ",
+    "expectedStatus": 200
+  },
+  {
+    "context": "GET submodel - userx denied by $match when only different list items satisfy the conditions",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOmJhc3l4OnNlY3VyaXR5Om1hdGNoLXNpYmxpbmdzOmRpZmZlcmVudC1pdGVtcw",
+    "expectedStatus": 404
+  },
+  {
+    "context": "DELETE match siblings submodel with one item satisfying all conditions - admin",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "DELETE",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOmJhc3l4OnNlY3VyaXR5Om1hdGNoLXNpYmxpbmdzOnNhbWUtaXRlbQ",
+    "expectedStatus": 204
+  },
+  {
+    "context": "DELETE match siblings submodel with conditions on different items - admin",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "DELETE",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOmJhc3l4OnNlY3VyaXR5Om1hdGNoLXNpYmxpbmdzOmRpZmZlcmVudC1pdGVtcw",
+    "expectedStatus": 204
+  },
+  {
+    "context": "POST SME seed for PUT rename check - admin",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "POST",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements",
+    "data": "bodies/post/securityRenameSource.json",
+    "expectedStatus": 201
+  },
+  {
+    "context": "PUT SME rename - userx denied if renamed element would violate formula",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "PUT",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameSource",
+    "data": "bodies/put/putSecurityRenameDenied.json",
+    "expectedStatus": 403
+  },
+  {
+    "context": "GET SME after denied rename - element kept at old path",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameSource",
+    "expectedStatus": 200
+  },
+  {
+    "context": "PUT SME rename - userx allowed if old and renamed element match formula",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "PUT",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameSource",
+    "data": "bodies/put/putSecurityRenameTarget.json",
+    "expectedStatus": 204
+  },
+  {
+    "context": "GET SME after rename - old path gone",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameSource",
+    "expectedStatus": 404
+  },
+  {
+    "context": "GET SME after rename - element at new path",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameTarget",
+    "expectedStatus": 200
   }
 ]

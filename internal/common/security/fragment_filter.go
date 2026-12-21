@@ -44,11 +44,17 @@ type FragmentFilterPredicate struct {
 	And       []FragmentFilterPredicate  `json:"$and,omitempty" yaml:"$and,omitempty" mapstructure:"$and,omitempty"`
 	Or        []FragmentFilterPredicate  `json:"$or,omitempty" yaml:"$or,omitempty" mapstructure:"$or,omitempty"`
 	fragment  *grammar.FragmentStringPattern
+	ancestor  *ancestorFragmentScope
 	global    bool
 	caller    bool
 	// reBACGrant widens a policy leaf for rows granted by ReBAC. It is only
 	// set on evaluation copies and never on caller-requested leaves.
 	reBACGrant exp.Expression
+}
+
+type ancestorFragmentScope struct {
+	fragment grammar.FragmentStringPattern
+	start    string
 }
 
 // FragmentFilterEntry associates a concrete fragment with its predicate.
@@ -136,11 +142,11 @@ func combineFragmentFilterPredicates(and bool, predicates []FragmentFilterPredic
 			}
 			continue
 		}
-		if and && len(predicate.And) > 0 && predicate.Condition == nil && len(predicate.Or) == 0 {
+		if and && predicate.ancestor == nil && len(predicate.And) > 0 && predicate.Condition == nil && len(predicate.Or) == 0 {
 			children = append(children, predicate.And...)
 			continue
 		}
-		if !and && len(predicate.Or) > 0 && predicate.Condition == nil && len(predicate.And) == 0 {
+		if !and && predicate.ancestor == nil && len(predicate.Or) > 0 && predicate.Condition == nil && len(predicate.And) == 0 {
 			children = append(children, predicate.Or...)
 			continue
 		}
@@ -159,7 +165,7 @@ func combineFragmentFilterPredicates(and bool, predicates []FragmentFilterPredic
 }
 
 func simplifyFragmentFilterPredicate(predicate FragmentFilterPredicate) FragmentFilterPredicate {
-	if predicate.Condition != nil || predicate.isZero() {
+	if predicate.ancestor != nil || predicate.Condition != nil || predicate.isZero() {
 		return predicate
 	}
 	if len(predicate.And) > 0 {
@@ -169,7 +175,7 @@ func simplifyFragmentFilterPredicate(predicate FragmentFilterPredicate) Fragment
 }
 
 func (predicate FragmentFilterPredicate) globalBooleanValue() (bool, bool) {
-	if predicate.Condition == nil || predicate.Condition.Boolean == nil || !predicate.global {
+	if predicate.Condition == nil || predicate.Condition.Boolean == nil || !predicate.global || predicate.ancestor != nil {
 		return false, false
 	}
 	return *predicate.Condition.Boolean, true

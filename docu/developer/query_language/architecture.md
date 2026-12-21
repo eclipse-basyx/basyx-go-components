@@ -670,6 +670,44 @@ This means a query can narrow a result but can never use QL to widen access
 granted by the policy. If ABAC is disabled, the query condition and request
 fragment filters are applied on their own.
 
+#### Submodel Element paths in logical `$match`
+
+[Part 2, Match of Elements in Lists](https://industrialdigitaltwin.io/aas-specifications/IDTA-01002/v3.2/query-language.html#_match_of_elements_in_lists)
+requires the comparisons to hold on the same list item. For example,
+`$sme.Batches[].id#value` and `$sme.Batches[].status#value` can read two
+different Property rows, but both must belong to one `Batches[i]`.
+In AAS Environment shell queries, the `$sm` conditions and the list must
+also belong to one referenced Submodel.
+
+For nested lists, `A[].B[].x` and `A[].B[].y` must hold in one `B` item.
+An additional condition on `A[].z` must hold on that item's parent.
+A nested logical `$match` keeps these bindings. Conditions on the same
+element still share its row, including any language or key bindings.
+
+Distinct SME paths must share a list wildcard. An unqualified `$sme#value`
+cannot identify the item. A scalar `$sm#idShort` can constrain its Submodel.
+Wildcards at the same depth must identify the same list, including attributes
+after `#`. For example, `A[].x#semanticId.keys[]` and `A[].y#semanticId.keys[]`
+refer to different key lists. Two fixed paths such as `Lots[].Parts[0]`
+and `Lots[].Parts[1]` can read different parts of the same lot. Attribute
+selectors on the same element still share a row. BaSyx rejects a fixed
+index and a wildcard for the same list in one logical `$match`. Part 2 does not
+specify how to combine these selectors. Queries with incompatible paths
+return HTTP 422 with a Result. Policy loading rejects the same combinations.
+Use `$and` for independent comparisons, or put each list's conditions in
+a separate `$match` under `$and`.
+
+In query conditions and ABAC formulas, SQL selects the item once per
+shared list level. Fixed child paths use the item's Submodel ID and
+exact path, so PostgreSQL can use `ix_sme_sub_path` and stop at the page
+limit. For siblings, one static path filter also lets PostgreSQL discard
+unrelated paths before looking up the remaining children. The exact
+comparison keeps the children on one item. A remaining wildcard uses
+the escaped descendant check. A guarded `$not` requires a
+visible item with the requested fields. Negated policies use SQL `ANY`
+to preserve an indeterminate cast without duplicating nested queries.
+Row-local and fragment collectors retain their existing correlation rules.
+
 ### Explicit row-local fragment matching
 
 Fragment filters use parent-level existential evaluation by default. A condition

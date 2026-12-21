@@ -37,6 +37,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func expectShellCreateIdentifierLock(mock sqlmock.Sqlmock, id string) {
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock\(hashtextextended\(\$1, \$2\)\)`).
+		WithArgs("aas_create:"+id, int64(0)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+}
+
+func TestShellCreateIdentifiersLockedOnceInSortedOrder(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	tx := beginMockTransaction(t, db, mock)
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock.*FROM unnest.*WITH ORDINALITY.*ORDER BY`).
+		WithArgs(int64(0), `{"aas_create:a","aas_create:b"}`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	ctx, err := LockShellCreateIdentifiersTx(t.Context(), tx, []string{"b", "a", "a"})
+	require.NoError(t, err)
+	require.NoError(t, lockAASForCreateOrPut(ctx, tx, "a"))
+	expectShellCreateIdentifierLock(mock, "c")
+	require.NoError(t, lockAASForCreateOrPut(ctx, tx, "c"))
+	otherTx := beginMockTransaction(t, db, mock)
+	expectShellCreateIdentifierLock(mock, "a")
+	require.NoError(t, lockAASForCreateOrPut(ctx, otherTx, "a"))
+	mock.ExpectRollback()
+	require.NoError(t, otherTx.Rollback())
+	mock.ExpectRollback()
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestAASRepositoryCreateExistingUnauthorizedShellDoesNotReturnConflict(t *testing.T) {
 	t.Parallel()
 
@@ -54,6 +83,7 @@ func TestAASRepositoryCreateExistingUnauthorizedShellDoesNotReturnConflict(t *te
 	aas := types.NewAssetAdministrationShell(aasID, assetInformation)
 
 	mock.ExpectBegin()
+	expectShellCreateIdentifierLock(mock, aasID)
 	mock.ExpectQuery(`SELECT "id" FROM "aas"`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(42)))
 	mock.ExpectQuery(`SELECT "id" FROM "aas"`).

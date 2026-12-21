@@ -23,32 +23,45 @@
 * SPDX-License-Identifier: MIT
 ******************************************************************************/
 
-package api
+package containerchecks
 
 import (
-	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
-
-	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
-	"github.com/stretchr/testify/require"
 )
 
-func TestGenerateSerializationByIdsReturnsNotImplemented(t *testing.T) {
-	t.Parallel()
+func TestDockerfilesShipLicenseFiles(t *testing.T) {
+	dockerfiles := findServiceDockerfiles(t)
+	if len(dockerfiles) == 0 {
+		t.Fatal("expected at least one service Dockerfile")
+	}
 
-	sut := NewSerializationAPIAPIService()
-	response, err := sut.GenerateSerializationByIds(contextWithABACDisabled(t), []string{"aas-1"}, []string{"sm-1"}, true)
+	for _, dockerfilePath := range dockerfiles {
+		serviceName := filepath.Base(filepath.Dir(dockerfilePath))
+		t.Run(serviceName, func(t *testing.T) {
+			assertDockerfileShipsLicenseFiles(t, dockerfilePath, serviceName)
+		})
+	}
+}
 
-	require.NoError(t, err)
-	require.Equal(t, http.StatusNotImplemented, response.Code)
+func assertDockerfileShipsLicenseFiles(t *testing.T, dockerfilePath string, serviceName string) {
+	t.Helper()
 
-	result, ok := response.Body.(model.Result)
-	require.True(t, ok)
-	handlers := result.Messages
-	require.Len(t, handlers, 1)
-	require.Equal(t, "Error", handlers[0].MessageType)
-	require.Equal(t, errGenerateSerializationByIdsNotImplemented, handlers[0].Text)
-	require.Equal(t, "501", handlers[0].Code)
-	require.Equal(t, "SubmodelRepository-501-GenerateSerializationByIds-NotImplemented-", handlers[0].CorrelationID)
-	require.NotEmpty(t, handlers[0].Timestamp)
+	content, err := os.ReadFile(filepath.Clean(dockerfilePath)) // #nosec G304 -- repository-local Dockerfile path discovered from cmd service directories.
+	if err != nil {
+		t.Fatalf("read %s: %v", dockerfilePath, err)
+	}
+
+	required := []string{
+		"sh scripts/collect-licenses.sh /app/third-party-licenses ./cmd/" + serviceName + " ./internal/healthprobe",
+		"COPY LICENSE NOTICE.md /licenses/",
+		"COPY --from=builder /app/third-party-licenses /licenses/third-party",
+	}
+	for _, line := range required {
+		if !strings.Contains(string(content), line) {
+			t.Errorf("%s does not contain %q", dockerfilePath, line)
+		}
+	}
 }

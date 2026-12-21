@@ -120,6 +120,47 @@ func TestResolveKeepsABACForUnknownUngrantedOrAnonymousCallers(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotReady)
 }
 
+func TestMissingWriteTargetsRequireLiveRepositoryAuthority(t *testing.T) {
+	for _, route := range []struct {
+		method, pattern, param, table string
+		kind                          auth.SemanticResourceKind
+		right                         grammar.RightsEnum
+	}{
+		{http.MethodDelete, "/shells/{aasIdentifier}", paramAAS, "aas", auth.SemanticResourceAAS, grammar.RightsEnumDELETE},
+		{http.MethodPatch, "/submodels/{submodelIdentifier}/$value", paramSubmodel, "submodel", auth.SemanticResourceSM, grammar.RightsEnumUPDATE},
+	} {
+		t.Run(route.method, func(t *testing.T) {
+			coordinator, mock := testCoordinator(t)
+			req := request(route.method, route.pattern, map[string]string{route.param: common.EncodeString("urn:missing")}, "alice", route.right)
+			expectLookup(mock, route.table, "")
+			expectDecision(mock, false)
+			grants, err := coordinator.Resolve(t.Context(), req)
+			require.NoError(t, err)
+			require.True(t, grants.IsEmpty())
+
+			expectLookup(mock, route.table, "")
+			expectDecision(mock, true)
+			grants, err = coordinator.Resolve(t.Context(), req)
+			require.NoError(t, err)
+			require.False(t, grants.IsEmpty())
+			ctx := auth.WithReBACGrants(t.Context(), grants)
+			missing := common.NewErrNotFound("TEST-NOTFOUND missing")
+			denied := common.NewErrDenied("TEST-DENIED denied")
+			mock.ExpectBegin()
+			tx, err := coordinator.db.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			expectDecision(mock, true)
+			require.ErrorIs(t, auth.MissingWriteTargetError(ctx, tx, route.kind, route.right, missing, denied), missing)
+			require.ErrorIs(t, auth.MissingWriteTargetError(ctx, tx, route.kind, grammar.RightsEnumREAD, missing, denied), denied)
+			expectDecision(mock, false)
+			require.ErrorIs(t, auth.MissingWriteTargetError(ctx, tx, route.kind, route.right, missing, denied), denied)
+			mock.ExpectRollback()
+			require.NoError(t, tx.Rollback())
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
 func TestListsAreGrantedAsQueriesOnlyWhenSomethingIsReadable(t *testing.T) {
 	t.Parallel()
 

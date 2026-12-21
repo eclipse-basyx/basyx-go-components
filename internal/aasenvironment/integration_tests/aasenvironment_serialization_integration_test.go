@@ -30,7 +30,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -46,9 +45,7 @@ import (
 	"testing"
 	"time"
 
-	aasjsonization "github.com/FriedJannik/aas-go-sdk/jsonization"
 	aastypes "github.com/FriedJannik/aas-go-sdk/types"
-	aasxmlization "github.com/FriedJannik/aas-go-sdk/xmlization"
 	aasx "github.com/aas-core-works/aas-package3-golang/v2"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/testenv"
 	"github.com/stretchr/testify/require"
@@ -249,7 +246,7 @@ func TestSerializationDownloadAASXXMLAfterThreeAASUploadRequestedAcceptFormat(t 
 				defer closePackage()
 				require.NotEmptyf(t, downloadedSpecParts, "AASX payload for Accept %q has no spec parts", testCase.accept)
 				for _, specPart := range downloadedSpecParts {
-					require.Truef(t, isXMLSpecPart(specPart), "AASX spec part for Accept %q must be XML", testCase.accept)
+					require.Truef(t, testenv.IsXMLSpecPart(specPart), "AASX spec part for Accept %q must be XML", testCase.accept)
 				}
 
 			case "aasx-json":
@@ -257,16 +254,16 @@ func TestSerializationDownloadAASXXMLAfterThreeAASUploadRequestedAcceptFormat(t 
 				defer closePackage()
 				require.NotEmptyf(t, downloadedSpecParts, "AASX payload for Accept %q has no spec parts", testCase.accept)
 				for _, specPart := range downloadedSpecParts {
-					require.Truef(t, isJSONSpecPart(specPart), "AASX spec part for Accept %q must be JSON", testCase.accept)
+					require.Truef(t, testenv.IsJSONSpecPart(specPart), "AASX spec part for Accept %q must be JSON", testCase.accept)
 				}
 
 			case "plain-xml":
-				environment, transformToEnvErr := environmentFromPlainSerializationPayload(downloadPayload, "application/xml")
+				environment, transformToEnvErr := testenv.EnvironmentFromPlainSerialization(downloadPayload, "application/xml")
 				require.NoErrorf(t, transformToEnvErr, "plain XML payload for Accept %q could not be parsed", testCase.accept)
 				require.NotNil(t, environment)
 
 			case "plain-json":
-				environment, transformToEnvErr := environmentFromPlainSerializationPayload(downloadPayload, "application/json")
+				environment, transformToEnvErr := testenv.EnvironmentFromPlainSerialization(downloadPayload, "application/json")
 				require.NoErrorf(t, transformToEnvErr, "plain JSON payload for Accept %q could not be parsed", testCase.accept)
 				require.NotNil(t, environment)
 
@@ -305,7 +302,7 @@ func TestSerializationDownloadAASXWithoutUploadContainsSameIds(t *testing.T) {
 			defer closePackage()
 			require.NotEmptyf(t, specParts, "serialization payload without upload must contain at least one AASX spec part for Accept %q", testCase.accept)
 
-			environment, transformToEnvErr := environmentFromAASXSpecParts(specParts)
+			environment, transformToEnvErr := testenv.EnvironmentFromAASXSpecParts(specParts)
 			require.NoError(t, transformToEnvErr)
 
 			require.NoError(t, requireEnvironmentContainsAllIDs(
@@ -323,13 +320,48 @@ func TestSerializationDownloadAASZipReturnsXMLPackageWithRequestedContentType(t 
 	resetDatabaseForUploadIT(t, serializationIntegrationDSN)
 	postJSONFixture(t, serializationBaseURL+"/shells", "testdata/serialization_asset_administration_shell.json", http.StatusCreated)
 
-	payload, header := requestSerialization(t, "application/aas+zip", []string{serializationFixtureAASID}, nil, false)
+	for _, accept := range []string{"application/aas+zip", "", "*/*"} {
+		payload, header := requestSerialization(t, accept, []string{serializationFixtureAASID}, nil, false)
 
-	require.Equal(t, "application/aas+zip", header.Get("Content-Type"))
-	specParts, closePackage := readAASXSpecPartsFromPayload(t, payload)
-	defer closePackage()
-	require.Len(t, specParts, 1)
-	require.Equal(t, "/aasx/xml/content.xml", specParts[0].URI.String())
+		require.Equal(t, "application/aas+zip", header.Get("Content-Type"), "Accept %q", accept)
+		specParts, closePackage := readAASXSpecPartsFromPayload(t, payload)
+		require.Len(t, specParts, 1)
+		require.Equal(t, "/aasx/xml/content.xml", specParts[0].URI.String())
+		closePackage()
+	}
+}
+
+func TestSerializationAASXRoundTripsThroughVerifyAndUploadWithItsContentType(t *testing.T) {
+	for _, accept := range []string{
+		"application/aas+zip",
+		"application/asset-administration-shell-package",
+		"application/asset-administration-shell-package+xml",
+		"application/asset-administration-shell-package+json",
+	} {
+		t.Run(accept, func(t *testing.T) {
+			resetDatabaseForUploadIT(t, serializationIntegrationDSN)
+			postJSONFixture(t, serializationBaseURL+"/shells", "testdata/serialization_asset_administration_shell.json", http.StatusCreated)
+
+			payload, header := requestSerialization(t, accept, []string{serializationFixtureAASID}, nil, false)
+			contentType := header.Get("Content-Type")
+			require.Equal(t, accept, contentType)
+			specParts, closePackage := readAASXSpecPartsFromPayload(t, payload)
+			defer closePackage()
+			require.Len(t, specParts, 1)
+			require.Equal(t, strings.HasSuffix(accept, "+json"), testenv.IsJSONSpecPart(specParts[0]))
+
+			request, err := http.NewRequest(http.MethodPost, serializationBaseURL+"/verify", bytes.NewReader(payload))
+			require.NoError(t, err)
+			request.Header.Set("Content-Type", contentType)
+			response := doHTTPIntegrationRequest(t, &http.Client{Timeout: 60 * time.Second}, request)
+			body, err := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, response.StatusCode, string(body))
+
+			uploadContent(t, "export", contentType, bytes.NewReader(payload))
+		})
+	}
 }
 
 func TestSerializationDownloadAASXWithoutUploadContainsSubsetIds(t *testing.T) {
@@ -370,7 +402,7 @@ func TestSerializationDownloadAASXWithoutUploadContainsSubsetIds(t *testing.T) {
 			defer closePackage()
 			require.NotEmptyf(t, specParts, "filtered serialization payload must contain at least one AASX spec part for Accept %q", testCase.accept)
 
-			environment, transformToEnvErr := environmentFromAASXSpecParts(specParts)
+			environment, transformToEnvErr := testenv.EnvironmentFromAASXSpecParts(specParts)
 			require.NoError(t, transformToEnvErr)
 
 			require.NoError(t, requireEnvironmentContainsAllIDs(
@@ -408,7 +440,7 @@ func TestSerializationDownloadPlainWithoutUploadContainsSameIds(t *testing.T) {
 			payload := downloadSerializationOfStoredIdentifiables(t, testCase.accept, true)
 			require.NotEmpty(t, payload)
 
-			environment, transformToEnvErr := environmentFromPlainSerializationPayload(payload, testCase.accept)
+			environment, transformToEnvErr := testenv.EnvironmentFromPlainSerialization(payload, testCase.accept)
 			require.NoError(t, transformToEnvErr)
 
 			require.NoError(t, requireEnvironmentContainsAllIDs(
@@ -557,29 +589,14 @@ func TestSerializationContainsOnlyExplicitlyRequestedIdentifiables(t *testing.T)
 			postJSONFixture(t, serializationBaseURL+"/concept-descriptions", "testdata/serialization_value_concept_description.json", http.StatusCreated)
 
 			payload := downloadAASXSerializationFilteredEnvironment(t, testCase.accept, testCase.aasIDs, testCase.submodelIDs, true)
-			environment := environmentFromSerializationPayload(t, payload, testCase.accept)
+			environment, err := testenv.EnvironmentFromSerialization(payload, testCase.accept)
+			require.NoError(t, err)
 
 			require.ElementsMatch(t, testCase.expectedAASIDs, environmentAASIDs(environment))
 			require.ElementsMatch(t, testCase.expectedSubmodelIDs, environmentSubmodelIDs(environment))
 			require.ElementsMatch(t, testCase.expectedConceptDescIDs, environmentConceptDescriptionIDs(environment))
 		})
 	}
-}
-
-func environmentFromSerializationPayload(t *testing.T, payload []byte, accept string) aastypes.IEnvironment {
-	t.Helper()
-
-	if accept == "application/json" || accept == "application/xml" {
-		environment, err := environmentFromPlainSerializationPayload(payload, accept)
-		require.NoError(t, err)
-		return environment
-	}
-
-	specParts, closePackage := readAASXSpecPartsFromPayload(t, payload)
-	t.Cleanup(closePackage)
-	environment, err := environmentFromAASXSpecParts(specParts)
-	require.NoError(t, err)
-	return environment
 }
 
 func requireEnvironmentContainsAllIDs(environment aastypes.IEnvironment, aasIDs []string, submodelIDs []string, conceptDescriptionIDs []string) error {
@@ -959,117 +976,6 @@ func readAASXSpecPartsFromPayload(t *testing.T, payload []byte) ([]*aasx.Part, f
 	}
 }
 
-// environmentFromAASXSpecParts converts AASX XML/JSON spec parts into an AAS
-// environment object.
-func environmentFromAASXSpecParts(specParts []*aasx.Part) (aastypes.IEnvironment, error) {
-	if len(specParts) == 0 {
-		return nil, fmt.Errorf("no spec parts provided")
-	}
-
-	for _, specPart := range specParts {
-		if specPart == nil {
-			continue
-		}
-
-		specContent, readErr := specPart.ReadAllBytes()
-		if readErr != nil {
-			return nil, fmt.Errorf("failed to read AASX spec content: %w", readErr)
-		}
-
-		if isJSONSpecPart(specPart) {
-			jsonable := any(nil)
-			if unmarshalErr := json.Unmarshal(specContent, &jsonable); unmarshalErr != nil {
-				return nil, fmt.Errorf("failed to unmarshal JSON spec: %w", unmarshalErr)
-			}
-
-			environment, parseErr := aasjsonization.EnvironmentFromJsonable(jsonable)
-			if parseErr != nil {
-				return nil, fmt.Errorf("failed to parse environment from JSON spec: %w", parseErr)
-			}
-			return environment, nil
-		}
-
-		if isXMLSpecPart(specPart) {
-			instance, parseErr := aasxmlization.Unmarshal(xml.NewDecoder(bytes.NewReader(specContent)))
-			if parseErr != nil {
-				return nil, fmt.Errorf("failed to parse XML spec: %w", parseErr)
-			}
-
-			environment, ok := instance.(aastypes.IEnvironment)
-			if !ok {
-				return nil, fmt.Errorf("xml spec root is %T, expected AAS environment", instance)
-			}
-
-			return environment, nil
-		}
-	}
-
-	return nil, fmt.Errorf("no supported AASX XML/JSON spec part found")
-}
-
-func environmentFromPlainSerializationPayload(payload []byte, acceptHeader string) (aastypes.IEnvironment, error) {
-	if len(payload) == 0 {
-		return nil, fmt.Errorf("payload is empty")
-	}
-
-	switch strings.ToLower(strings.TrimSpace(acceptHeader)) {
-	case "application/json":
-		jsonable := any(nil)
-		if unmarshalErr := json.Unmarshal(payload, &jsonable); unmarshalErr != nil {
-			return nil, fmt.Errorf("failed to unmarshal JSON payload: %w", unmarshalErr)
-		}
-
-		environment, parseErr := aasjsonization.EnvironmentFromJsonable(jsonable)
-		if parseErr != nil {
-			return nil, fmt.Errorf("failed to parse environment from JSON payload: %w", parseErr)
-		}
-		return environment, nil
-
-	case "application/xml":
-		instance, parseErr := aasxmlization.Unmarshal(xml.NewDecoder(bytes.NewReader(payload)))
-		if parseErr != nil {
-			return nil, fmt.Errorf("failed to parse XML payload: %w", parseErr)
-		}
-
-		environment, ok := instance.(aastypes.IEnvironment)
-		if !ok {
-			return nil, fmt.Errorf("xml payload root is %T, expected AAS environment", instance)
-		}
-
-		return environment, nil
-	default:
-		return nil, fmt.Errorf("unsupported plain serialization accept header %q", acceptHeader)
-	}
-}
-
-func isJSONSpecPart(specPart *aasx.Part) bool {
-	if specPart == nil {
-		return false
-	}
-
-	uri := ""
-	if specPart.URI != nil {
-		uri = strings.ToLower(strings.TrimSpace(specPart.URI.String()))
-	}
-	contentType := strings.ToLower(strings.TrimSpace(specPart.ContentType))
-
-	return strings.HasSuffix(uri, ".json") || strings.Contains(contentType, "json")
-}
-
-func isXMLSpecPart(specPart *aasx.Part) bool {
-	if specPart == nil {
-		return false
-	}
-
-	uri := ""
-	if specPart.URI != nil {
-		uri = strings.ToLower(strings.TrimSpace(specPart.URI.String()))
-	}
-	contentType := strings.ToLower(strings.TrimSpace(specPart.ContentType))
-
-	return strings.HasSuffix(uri, ".xml") || strings.Contains(contentType, "xml")
-}
-
 func postJSONFixture(t *testing.T, endpoint string, fixturePath string, expectedStatus int) {
 	t.Helper()
 
@@ -1120,16 +1026,22 @@ func uploadFixture(t *testing.T, fixturePath string, partContentType string) {
 	require.NoError(t, err)
 	defer func() { _ = file.Close() }()
 
+	uploadContent(t, filepath.Base(fixturePath), partContentType, file)
+}
+
+func uploadContent(t *testing.T, fileName string, partContentType string, content io.Reader) {
+	t.Helper()
+
 	payload := &bytes.Buffer{}
 	writer := multipart.NewWriter(payload)
 	partHeader := textproto.MIMEHeader{}
-	partHeader.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q; filename=%q", "file", filepath.Base(fixturePath)))
+	partHeader.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q; filename=%q", "file", fileName))
 	partHeader.Set("Content-Type", partContentType)
 
 	part, err := writer.CreatePart(partHeader)
 	require.NoError(t, err)
 
-	_, err = io.Copy(part, file)
+	_, err = io.Copy(part, content)
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
 

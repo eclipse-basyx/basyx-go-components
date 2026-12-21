@@ -1,0 +1,7 @@
+kind: added
+body: The standalone AAS, submodel and concept description repositories now serve GET /serialization like the AAS environment. They read shells, submodels and concept descriptions from the shared BaSyx database, so all repositories must use the same database.
+time: 2026-12-21T12:00:00.000000+01:00
+custom:
+    Impact: High
+    PullRequest: 1016
+    SecurityImpact: Each repository's access rules now decide access to shells, submodels and concept descriptions for /serialization, also for the types it does not store. A broad rule, such as a READ grant on ROUTE "*" in the Concept Description Repository, now also exposes the shells and submodels the other repositories store. Review the rules of every repository before upgrading and give all of them the same rules for $aas, $sm and $cd. Rules without a grant for a type refuse requested shells or submodels of that type and leave out its concept descriptions. Without ABAC, /serialization on any repository exports every shell and submodel whose identifier the caller knows and every concept description they reference, so enable ABAC on repositories that callers can reach or block /serialization at the ingress.

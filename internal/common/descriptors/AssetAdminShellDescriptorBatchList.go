@@ -134,7 +134,6 @@ func buildBatchedAASDescriptorPageQuery(
 	if err != nil {
 		return "", nil, err
 	}
-	page = requireAASDescriptorCursorExists(page, cursor)
 
 	const pageAlias = "aas_descriptor_page"
 	pageTable := goqu.T(pageAlias)

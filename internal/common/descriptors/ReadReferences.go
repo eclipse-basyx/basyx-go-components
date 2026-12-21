@@ -154,7 +154,7 @@ func ReadSubmodelSemanticReferencesBySubmodelIDs(
 	collector.AllowInlineAliases(submodelOwnerAlias, "semantic_id_reference", "semantic_id_reference_key")
 	collector.SetRootJoinKey(submodelOwnerAlias, common.ColID)
 
-	return queryReferenceRowsByOwnerIDs(
+	references, err := queryReferenceRowsByOwnerIDs(
 		ctx,
 		db,
 		submodelIDs,
@@ -171,6 +171,17 @@ func ReadSubmodelSemanticReferencesBySubmodelIDs(
 			},
 		},
 	)
+	if err != nil {
+		return nil, err
+	}
+	// The root Submodel payload stores the complete semantic ID. Its nested
+	// copy in this representation must use the same projected key sequence.
+	for _, reference := range references {
+		if stored := reference.ReferredSemanticID(); stored != nil {
+			stored.SetKeys(reference.Keys())
+		}
+	}
+	return references, nil
 }
 
 // ReadSubmodelElementSemanticReferencesByElementIDs loads filtered semantic

@@ -174,6 +174,34 @@ func TestAMQPOutboxRollbackRestartAndConcurrentOrdering(t *testing.T) {
 	received.AssertEvent(t, isolated)
 }
 
+func TestAMQPMissingQueueDoesNotDelayCorrectedDestination(t *testing.T) {
+	db := mqttTestDB(t)
+	cfg := amqpConfig()
+	repository := eventoutbox.NewRepository(db)
+	publisher := amqpPublisher(t, cfg)
+	received := testenv.SubscribeAMQP(t)
+	first := amqpEnqueue(t, db, cfg, "initial", true)
+	_, err := repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
+	require.NoError(t, err)
+	received.AssertEvent(t, first)
+	require.True(t, publisher.Connected())
+
+	stale := cfg
+	stale.Address = "/queues/missing"
+	amqpEnqueue(t, db, stale, "stale", true)
+	_, err = repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
+	require.ErrorContains(t, err, "AMQP-PUBLISH-LINK")
+	require.True(t, publisher.Connected())
+	require.Zero(t, publisher.RetryAfter())
+
+	event := amqpEnqueue(t, db, cfg, "corrected", true)
+	found, err := repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
+	require.NoError(t, err)
+	require.True(t, found)
+	received.AssertEvent(t, event)
+	require.EqualValues(t, 1, pendingCount(t, repository, cfg.SinkID))
+}
+
 func TestAMQPRejectionsKeepOutboxPending(t *testing.T) {
 	db := mqttTestDB(t)
 	for _, address := range []string{"/queues/missing", "/exchanges/unroutable"} {
@@ -197,7 +225,7 @@ func TestAMQPRejectionsKeepOutboxPending(t *testing.T) {
 	amqpEnqueue(t, db, cfg, "large", true)
 	repository := eventoutbox.NewRepository(db)
 	_, err = repository.DeliverOne(t.Context(), cfg.SinkID, amqpPublisher(t, cfg))
-	require.Error(t, err)
+	require.ErrorContains(t, err, "AMQP-PUBLISH-SIZE")
 	require.EqualValues(t, 2, pendingCount(t, repository, cfg.SinkID))
 }
 
@@ -253,15 +281,19 @@ func TestAMQPReconnectsAfterBrokerRestartWithStoredRouting(t *testing.T) {
 	db := mqttTestDB(t)
 	repository := eventoutbox.NewRepository(db)
 	received := testenv.SubscribeAMQP(t)
-	first := amqpEnqueue(t, db, cfg, "restart", true)
 	// The stored destination must win even when the live configuration has changed.
 	changed := cfg
 	changed.Address = "/queues/does-not-exist"
 	publisher := amqpPublisher(t, changed)
+	// A connection needs neither a pending event nor a valid sender address.
+	require.Eventually(t, publisher.Connected, 10*time.Second, 50*time.Millisecond)
+	first := amqpEnqueue(t, db, cfg, "restart", true)
 	_, err := repository.DeliverOne(t.Context(), cfg.SinkID, publisher)
 	require.NoError(t, err)
 	received.AssertEvent(t, first)
 	amqpBrokerCommand(t, "restart")
+	// No worker is running and the next event has not been queued yet.
+	require.Eventually(t, publisher.Connected, 30*time.Second, 100*time.Millisecond)
 	// Queues are non-durable test subscribers, so attach a fresh receiver after restart.
 	afterRestart := testenv.SubscribeAMQP(t)
 	next := amqpEnqueue(t, db, cfg, "restart", true)
@@ -270,6 +302,8 @@ func TestAMQPReconnectsAfterBrokerRestartWithStoredRouting(t *testing.T) {
 	defer worker.Stop()
 	require.Eventually(t, func() bool { return pendingCount(t, repository, cfg.SinkID) == 0 }, 30*time.Second, 100*time.Millisecond)
 	afterRestart.AssertEvent(t, next)
+	require.NoError(t, publisher.Stop(t.Context()))
+	require.False(t, publisher.Connected())
 }
 
 func amqpBrokerCommand(t *testing.T, action string) {

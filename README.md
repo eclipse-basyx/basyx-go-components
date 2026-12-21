@@ -47,6 +47,7 @@ See the [changelog](CHANGELOG.md) for release changes and upgrade considerations
   - [Database Schema](#database-schema)
   - [Frequently Asked Questions](#frequently-asked-questions)
   - [Further Reading](#further-reading)
+  - [License](#license)
 
 ---
 
@@ -62,7 +63,7 @@ The project is composed of DB-backed microservices for AAS and Submodel registri
 
 ### Prerequisites
 
-- Go >= 1.27.4
+- Go >= 1.27.5
 - Docker & Docker Compose
 - PostgreSQL 16 or newer (for local development)
 
@@ -374,7 +375,7 @@ See [structure.md](docu/developer/structure.md) and related files for details on
 - AAS environment import endpoint: `/upload` (multipart/form-data with file part `file`). The import is all-or-nothing: every resource of the file is stored, or none is.
 - Asynchronous AAS environment import: `/upload-async` accepts the same payload and returns an operation handle; poll `/upload-async/status/{handleId}` and read `/upload-async/result/{handleId}`, as for the AASX File Server's `/packages-async`.
 - Environment upload and serialization support ABAC `IDENTIFIABLE` grants for AAS, Submodels, and ConceptDescriptions. Grants stay within their object type; exports include only visible objects and filtered elements. See [environment authorization](docu/developer/security_architecture.md#environment-upload-and-serialization) for selection, binary content, and import behavior.
-- Supported upload media types: `application/aasx+xml`, `application/aasx+json`, `application/asset-administration-shell+xml`, `application/asset-administration-shell+json`, `application/json`, `application/xml`, `text/xml`
+- Supported AASX media types for `/upload`, `/upload-async`, `/verify` and `/serialization`: `application/aas+zip` (Part 5 and Part 2 V3.2), `application/asset-administration-shell-package`, `application/asset-administration-shell-package+xml`, `application/asset-administration-shell-package+json`, and the aliases `application/aasx+xml`, `application/aasx+json`, `application/asset-administration-shell+xml`, `application/asset-administration-shell+json`. For `/serialization`, types ending in `+json` select the JSON model part; `/upload` and `/verify` read whichever model part the package contains. Environment documents use `application/json` or `application/xml`, and `/upload` and `/verify` also accept `text/xml`. Without `Accept`, or with `*/*`, `/serialization` returns `application/aas+zip`.
 - Query fragment filters use existential parent-level evaluation by default. Set `"$match": true` explicitly when a request filter must be evaluated against the current fragment row. See the [query language guide](docu/developer/query_language/architecture.md#explicit-row-local-fragment-matching).
 - Query and security fragment filters cannot target the mandatory `$sm#id` or the `idShort` of a named submodel element. Explicit element `idShort` filters are permitted for direct list members; the general `$sme#idShort` filter applies only to those members. Update existing security policies containing prohibited fragments before loading them.
 - AAS v3.2 history and recent changes: [user guide](docu/user/aas_api_v3_2.md) and [runtime notes](docu/developer/aas_v3_2_runtime.md)
@@ -382,17 +383,9 @@ See [structure.md](docu/developer/structure.md) and related files for details on
 
 ## 9. Contribution Guidelines
 
-- Fork the repository and create a feature branch
-- Write clear commit messages and PR descriptions
-- Add/update GoDoc comments for all exported code
-- Run tests and linter before submitting
-- Cover new features with integration tests
-- Document public APIs in OpenAPI YAML files
-- Add a changelog fragment for every notable user-visible or security-related
-  change. Open a draft PR to obtain its number, install the CI version with
-  `go install github.com/miniscruff/changie@v1.26.0`, then run `changie new`.
-- Do not edit `CHANGELOG.md` directly. It is generated from the reviewed files
-  under `.changes/` during a release.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the Eclipse Contributor Agreement,
+the checks to run, changelog fragments and licensing. Everyone taking part
+follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## 10. Repository Automation
 
@@ -415,7 +408,7 @@ must have permission to push the generated release commit to the default branch.
 
 ## 11. Security & Supply Chain Verification
 
-- Security reporting policy: [Eclipse BaSyx SECURITY.md](https://github.com/eclipse-basyx/.github/blob/main/SECURITY.md)
+- Security reporting policy: [SECURITY.md](SECURITY.md)
 - Supply-chain trust model, signing, attestations, and SBOM verification: [docu/security/SUPPLY_CHAIN_SECURITY.md](docu/security/SUPPLY_CHAIN_SECURITY.md)
 - Security guides for administrators and API users: [docu/security/README.md](docu/security/README.md)
 - Runtime security architecture (OIDC + ABAC): [docu/developer/security_architecture.md](docu/developer/security_architecture.md)
@@ -472,3 +465,9 @@ See [docu/developer/database/](docu/developer/database/) and [sql_examples](sql_
 ---
 
 For any questions, open an issue or contact the maintainers.
+
+## License
+
+BaSyx Go Components is licensed under the [MIT License](LICENSE). Third-party
+content and dependencies are listed in [NOTICE.md](NOTICE.md), and
+[REUSE.toml](REUSE.toml) gives the license of each file.

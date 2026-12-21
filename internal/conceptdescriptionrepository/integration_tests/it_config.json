@@ -6,6 +6,12 @@
         "expectedStatus": 200
     },
     {
+        "context": "000.1 - Serialization requires identifiers",
+        "method": "GET",
+        "endpoint": "{{BASYX_IT_API_URL}}/serialization",
+        "expectedStatus": 400
+    },
+    {
         "context": "001 - Get All Concept Descriptions (Empty)",
         "method": "GET",
         "endpoint": "{{BASYX_IT_API_URL}}/concept-descriptions",

@@ -14,10 +14,10 @@
 		"expectedStatus": 200
 	},
 	{
-		"context": "002.2 - GET /serialization - not implemented",
+		"context": "002.2 - GET /serialization - identifiers required",
 		"method": "GET",
 		"endpoint": "{{BASYX_IT_API_URL}}/serialization",
-		"expectedStatus": 501
+		"expectedStatus": 400
 	},
 	{
 		"context": "003.1 - GET /shells - collection",

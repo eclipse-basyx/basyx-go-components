@@ -1,0 +1,7 @@
+kind: added
+body: Operators can use amqpoutbox to preview pending AMQP deliveries, retry them at a corrected address or confirm their permanent removal.
+time: 2026-12-17T19:44:31.613003+01:00
+custom:
+    Impact: Low
+    PullRequest: 1008
+    SecurityImpact: The command uses PostgreSQL permissions directly. Limit UPDATE and DELETE privileges to trusted operators.

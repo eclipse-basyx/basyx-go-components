@@ -9,6 +9,7 @@ on:
       - 'internal/**'
       - 'database/**'
       - 'go.mod'
+      - 'scripts/collect-licenses.sh'
       - 'go.sum'
       - '.github/workflows/vuln-scan.yml'
       - '.github/workflows/docker-release.yml'
@@ -49,7 +50,7 @@ jobs:
 
       - name: Upload SARIF report
         if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           sarif_file: trivy-repo-results.sarif
           category: trivy-repo-fs
@@ -120,7 +121,7 @@ jobs:
 
       - name: Upload SARIF report
         if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           sarif_file: trivy-image-${{ matrix.service.name }}.sarif
           category: trivy-image-${{ matrix.service.name }}
