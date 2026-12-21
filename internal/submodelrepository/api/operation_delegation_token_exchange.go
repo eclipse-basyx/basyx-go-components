@@ -171,8 +171,9 @@ func buildTokenExchangeForm(cfg common.DelegationTokenExchangeConfig, subjectTok
 	if cfg.TargetAudience != "" {
 		form.Set("audience", cfg.TargetAudience)
 	}
-	if len(cfg.Scopes) > 0 {
-		form.Set("scope", strings.Join(cfg.Scopes, " "))
+	// RFC 6749 scope tokens contain no spaces, so splitting drops blanks and padding such as "read, invoke".
+	if scope := strings.Join(strings.Fields(strings.Join(cfg.Scopes, " ")), " "); scope != "" {
+		form.Set("scope", scope)
 	}
 	return form
 }

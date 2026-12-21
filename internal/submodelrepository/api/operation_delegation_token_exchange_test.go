@@ -156,6 +156,14 @@ func TestResolveOutboundAuthorizationExchangesToken(t *testing.T) {
 	}, req.PostForm)
 }
 
+func TestBuildTokenExchangeFormNormalizesScopes(t *testing.T) {
+	form := buildTokenExchangeForm(common.DelegationTokenExchangeConfig{Scopes: []string{"read", " invoke", "", "  "}}, "subject")
+	require.Equal(t, "read invoke", form.Get("scope"))
+
+	form = buildTokenExchangeForm(common.DelegationTokenExchangeConfig{Scopes: []string{" ", ""}}, "subject")
+	require.NotContains(t, form, "scope")
+}
+
 func TestDelegatedOperationAuthorizationModes(t *testing.T) {
 	tokenServer := newTokenExchangeTestServer(t, respondTokenExchange(http.StatusOK, tokenExchangeTestSuccess))
 	target, _, authorization := newCapturingDelegationTarget(t)
