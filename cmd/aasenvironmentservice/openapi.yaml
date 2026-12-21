@@ -1330,7 +1330,7 @@ paths:
                 messages:
                     - code: AASENV-HANDLEUPLOAD-UNSUPPORTEDFORMAT
                       messageType: Error
-                      text: 'unsupported content type "text/plain", supported: application/aasx+xml, application/aasx+json, application/asset-administration-shell+xml, application/asset-administration-shell+json, application/json, application/xml, text/xml'
+                      text: 'unsupported content type "text/plain", supported: application/aas+zip, application/asset-administration-shell-package, application/asset-administration-shell-package+xml, application/asset-administration-shell-package+json, application/aasx+xml, application/aasx+json, application/asset-administration-shell+xml, application/asset-administration-shell+json, application/json, application/xml, text/xml'
         '500':
           description: Internal server error
           content:

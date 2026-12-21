@@ -31,14 +31,16 @@ import (
 	"testing"
 )
 
-func TestEnvironmentOpenAPIUploadPartsListEveryAASXMediaType(t *testing.T) {
+func TestEnvironmentOpenAPIUploadMediaTypesListEveryAASXMediaType(t *testing.T) {
 	spec, err := os.ReadFile("../../cmd/aasenvironmentservice/openapi.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	uploadParts := 0
 	for _, line := range strings.Split(string(spec), "\n") {
-		if !strings.Contains(line, "contentType:") || !strings.Contains(line, "text/xml") {
+		isUploadPart := strings.Contains(line, "contentType:") && strings.Contains(line, "text/xml")
+		isUnsupportedExample := strings.Contains(line, "unsupported content type") && strings.Contains(line, "supported: ")
+		if !isUploadPart && !isUnsupportedExample {
 			continue
 		}
 		uploadParts++
@@ -48,7 +50,7 @@ func TestEnvironmentOpenAPIUploadPartsListEveryAASXMediaType(t *testing.T) {
 			}
 		}
 	}
-	if uploadParts != 2 {
-		t.Fatalf("expected the /upload and /upload-async file parts, found %d", uploadParts)
+	if uploadParts != 3 {
+		t.Fatalf("expected the /upload and /upload-async file parts and the 415 example, found %d", uploadParts)
 	}
 }
