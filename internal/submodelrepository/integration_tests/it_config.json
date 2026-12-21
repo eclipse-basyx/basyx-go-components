@@ -13,6 +13,12 @@
         "expectedStatus": 200
     },
     {
+        "context": "Serialization requires identifiers",
+        "method": "GET",
+        "endpoint": "{{BASYX_IT_API_URL}}/serialization",
+        "expectedStatus": 400
+    },
+    {
         "context": "Get All Submodels",
         "method": "GET",
         "endpoint": "{{BASYX_IT_API_URL}}/submodels",

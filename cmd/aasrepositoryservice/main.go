@@ -49,6 +49,7 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/security/abacpolicy"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/security/rebac"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/telemetry"
+	cdrdb "github.com/eclipse-basyx/basyx-go-components/internal/conceptdescriptionrepository/persistence"
 	submodelrepositoryapi "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/api"
 	submodelrepositorydb "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence"
 	openapi "github.com/eclipse-basyx/basyx-go-components/pkg/aasrepositoryapi/go"
@@ -160,6 +161,11 @@ func runServer(ctx context.Context, configPath string) error {
 		slog.ErrorContext(ctx, "submodel persistence initialization failed", "error.code", "AASREPOSITORY-SMREPOSITORY-INIT", "error", err)
 		return err
 	}
+	cdDatabase, err := cdrdb.NewConceptDescriptionBackendFromPools(pools.Writer, pools.Reader, cfg.Server.StrictVerification)
+	if err != nil {
+		slog.ErrorContext(ctx, "concept description persistence initialization failed", "error.code", "AASREPOSITORY-CDREPOSITORY-INIT", "error", err)
+		return err
+	}
 	asyncJobManager, err := submodelrepositoryapi.NewAsyncJobManager(ctx, sharedDB)
 	if err != nil {
 		slog.ErrorContext(ctx, "async job persistence initialization failed", "error.code", "AASREPOSITORY-ASYNCJOB-INIT", "error", err)
@@ -168,10 +174,11 @@ func runServer(ctx context.Context, configPath string) error {
 	slog.InfoContext(ctx, "PostgreSQL connection established")
 
 	persistence := &aasenvironment.Persistence{
-		DB:                 sharedDB,
-		AASRegistry:        aasRegistryPersistence,
-		AASRepository:      aasDatabase,
-		SubmodelRepository: submodelDatabase,
+		DB:                           sharedDB,
+		AASRegistry:                  aasRegistryPersistence,
+		AASRepository:                aasDatabase,
+		SubmodelRepository:           submodelDatabase,
+		ConceptDescriptionRepository: cdDatabase,
 	}
 	eventFeedModule, err := eventfeed.NewModule(sharedDB, common.NewEventFeedConfig(cfg))
 	if err != nil {
@@ -191,9 +198,6 @@ func runServer(ctx context.Context, configPath string) error {
 	)
 	aasSvc.SetEventFeed(eventFeedModule)
 	aasCtrl := openapi.NewAssetAdministrationShellRepositoryAPIAPIController(aasSvc, "", cfg.Server.StrictVerification)
-
-	serializationSvc := api.NewSerializationAPIAPIService()
-	serializationCtrl := openapi.NewSerializationAPIAPIController(serializationSvc)
 
 	descSvc := openapi.NewDescriptionAPIAPIService()
 	descCtrl := openapi.NewDescriptionAPIAPIController(descSvc)
@@ -225,16 +229,12 @@ func runServer(ctx context.Context, configPath string) error {
 		apiRouter.Method(rt.Method, rt.Pattern, conditionalGuard.Wrap(rt.Pattern, rt.HandlerFunc))
 	}
 
-	for operation, rt := range serializationCtrl.Routes() {
-		versioningGuard.ClassifyRoute(operation, rt.Method, rt.Pattern)
-		apiRouter.Method(rt.Method, rt.Pattern, conditionalGuard.Wrap(rt.Pattern, rt.HandlerFunc))
-	}
-
 	for operation, rt := range descCtrl.Routes() {
 		versioningGuard.ClassifyRoute(operation, rt.Method, rt.Pattern)
 		apiRouter.Method(rt.Method, rt.Pattern, conditionalGuard.Wrap(rt.Pattern, rt.HandlerFunc))
 	}
 
+	aasenvironment.RegisterRepositorySerializationAPI(apiRouter, persistence)
 	eventFeedModule.RegisterRoutes(apiRouter)
 
 	r.Mount(base, apiRouter)

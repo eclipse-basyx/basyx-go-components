@@ -541,6 +541,13 @@ filter contained elements and fields; no separate element grants are required
 for a permitted Submodel. Explicit matching `ROUTE` grants remain alternatives
 and can intentionally grant broader access.
 
+The standalone AAS, Submodel and Concept Description Repositories serve
+`GET /serialization` with the same authorization. Each one evaluates its own
+access rules for all three object types, so a repository whose rules have no
+grant for a type refuses requested objects of that type and leaves out
+ConceptDescriptions it cannot read. Give every repository that serves
+`/serialization` the same rules for `$aas`, `$sm`, and `$cd`.
+
 Serialization applies `READ` formulas and filters before encoding JSON, XML,
 or AASX. Requests must explicitly select at least one AAS or Submodel ID;
 an omitted ID list selects no objects of that type. ConceptDescriptions are

@@ -1,0 +1,7 @@
+kind: added
+body: The standalone AAS, submodel and concept description repositories now serve GET /serialization like the AAS environment. They read shells, submodels and concept descriptions from the shared BaSyx database, so all repositories must use the same database.
+time: 2026-12-21T12:00:00.000000+01:00
+custom:
+    Impact: Low
+    PullRequest: 1015
+    SecurityImpact: Each repository authorizes the serialization with its own access rules for shells, submodels and concept descriptions. If those rules do not cover a type, a request for shells or submodels of that type is refused and concept descriptions of that type are left out, so give every repository that serves /serialization the same rules.

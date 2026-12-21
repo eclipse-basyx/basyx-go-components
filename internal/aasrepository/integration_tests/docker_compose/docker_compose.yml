@@ -118,6 +118,54 @@ services:
       db_it:
         condition: service_healthy
 
+  submodel_repository_it_shared_db:
+    build:
+      context: ../../../..
+      dockerfile: ./cmd/submodelrepositoryservice/Dockerfile
+    environment:
+      - SERVER_PORT=5004
+      - POSTGRES_HOST=db_it
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=admin123
+      - POSTGRES_DBNAME=basyxTestDB
+      - POSTGRES_MAXOPENCONNECTIONS=50
+      - POSTGRES_MAXIDLECONNECTIONS=50
+      - POSTGRES_CONNMAXLIFETIMEMINUTES=5
+      - BASYX_HISTORY_MODE=api
+      - SERVER_STRICTVERIFICATION=off
+    ports:
+      - "127.0.0.1:${BASYX_IT_SM_API_PORT:-6010}:5004"
+    depends_on:
+      basyx_configuration:
+        condition: service_completed_successfully
+      db_it:
+        condition: service_healthy
+
+  concept_description_repository_it_shared_db:
+    build:
+      context: ../../../..
+      dockerfile: ./cmd/conceptdescriptionrepositoryservice/Dockerfile
+    environment:
+      - SERVER_PORT=5004
+      - POSTGRES_HOST=db_it
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=admin123
+      - POSTGRES_DBNAME=basyxTestDB
+      - POSTGRES_MAXOPENCONNECTIONS=50
+      - POSTGRES_MAXIDLECONNECTIONS=50
+      - POSTGRES_CONNMAXLIFETIMEMINUTES=5
+      - BASYX_HISTORY_MODE=api
+      - SERVER_STRICTVERIFICATION=off
+    ports:
+      - "127.0.0.1:${BASYX_IT_CD_API_PORT:-6012}:5004"
+    depends_on:
+      basyx_configuration:
+        condition: service_completed_successfully
+      db_it:
+        condition: service_healthy
+
   basyx_configuration:
     build:
       context: ../../../..

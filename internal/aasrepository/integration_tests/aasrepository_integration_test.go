@@ -631,13 +631,8 @@ func TestIntegration(t *testing.T) {
 			}
 			return fmt.Sprintf("Step_(%s)_%d_%s_%s", context, stepNumber, step.Method, step.Endpoint)
 		},
-		ShouldSkipStep:  shouldSkipStandaloneSerializationCheckForAASEnvironment,
 		ShouldMatchJSON: shouldMatchImportedDescriptionResponseForAASEnvironment,
 	})
-}
-
-func shouldSkipStandaloneSerializationCheckForAASEnvironment(step testenv.JSONSuiteStep) bool {
-	return os.Getenv("BASYX_AASENVIRONMENT_SERVICE") == "1" && isGETPath(step, "/serialization")
 }
 
 func shouldMatchImportedDescriptionResponseForAASEnvironment(step testenv.JSONSuiteStep) bool {
@@ -2022,11 +2017,15 @@ func TestMain(m *testing.M) {
 		{Name: "event-feed-api", EnvVar: "BASYX_IT_EVENT_FEED_API_PORT"},
 		{Name: "db", EnvVar: "BASYX_IT_DB_PORT"},
 		{Name: "invalid-api", EnvVar: "BASYX_IT_INVALID_API_PORT"},
+		{Name: "sm-api", EnvVar: "BASYX_IT_SM_API_PORT"},
+		{Name: "cd-api", EnvVar: "BASYX_IT_CD_API_PORT"},
 	})
 	mqttBrokerURL = "mqtt://" + strings.TrimPrefix(runtime.LocalURL("mqtt"), "http://")
 	aasRepositoryBaseURL = runtime.LocalURL("api")
 	aasRepositoryEventFeedBaseURL = runtime.LocalURL("event-feed-api")
 	aasRepositoryInvalidBaseURL = runtime.LocalhostURL("invalid-api")
+	submodelRepositoryBaseURL = runtime.LocalURL("sm-api")
+	conceptDescriptionRepositoryBaseURL = runtime.LocalURL("cd-api")
 	integrationTestDSN = runtime.PostgresURL("db", "basyxTestDB")
 
 	os.Exit(testenv.RunComposeTestMain(m, testenv.ComposeTestMainOptions{
@@ -2037,7 +2036,12 @@ func TestMain(m *testing.M) {
 		HealthURL:       aasRepositoryBaseURL + "/health",
 		HealthTimeout:   150 * time.Second,
 		WaitForReady: func() error {
-			return testenv.WaitHealthyURL(aasRepositoryEventFeedBaseURL+"/health", 150*time.Second)
+			for _, baseURL := range []string{aasRepositoryEventFeedBaseURL, submodelRepositoryBaseURL, conceptDescriptionRepositoryBaseURL} {
+				if err := testenv.WaitHealthyURL(baseURL+"/health", 150*time.Second); err != nil {
+					return err
+				}
+			}
+			return nil
 		},
 	}))
 }

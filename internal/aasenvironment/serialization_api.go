@@ -34,6 +34,7 @@ import (
 	"strings"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/binarycontent"
 	commonmodel "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/go-chi/chi/v5"
 )
@@ -46,6 +47,21 @@ import (
 func RegisterSerializationAPI(r chi.Router, service SerializationService) {
 	api := &serializationAPI{service: service}
 	r.Get("/serialization", api.GenerateSerializationByIDs)
+}
+
+// RegisterRepositorySerializationAPI registers GET /serialization for a
+// standalone repository. The repository reads shells, submodels and concept
+// descriptions from the BaSyx database it shares with the other repositories.
+//
+// Parameters:
+//   - r: Router receiving the serialization route.
+//   - persistence: Shared database bundle with the AAS, submodel and concept
+//     description repository backends set.
+func RegisterRepositorySerializationAPI(r chi.Router, persistence *Persistence) {
+	stager := common.NewConnectionReservedUploadStager(
+		binarycontent.NewStager(persistence.DB), persistence.DB.Stats().MaxOpenConnections, 1,
+	)
+	RegisterSerializationAPI(r, NewSerializationAPIService(persistence, stager))
 }
 
 // SerializationService defines serialization business logic without HTTP dependencies.
