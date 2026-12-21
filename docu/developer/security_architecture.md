@@ -550,7 +550,10 @@ every shell and Submodel through its `/serialization`. A repository whose
 rules have no grant for a type refuses requested objects of that type and
 leaves out ConceptDescriptions it cannot read. Give every repository that
 serves `/serialization` the same rules for `$aas`, `$sm`, and `$cd`, and
-review existing `ROUTE` grants before upgrading.
+review existing `ROUTE` grants before upgrading. Without ABAC,
+`/serialization` on any repository exports every shell and Submodel whose
+identifier the caller knows, so enable ABAC on repositories that callers can
+reach or block `/serialization` at the ingress.
 
 Serialization applies `READ` formulas and filters before encoding JSON, XML,
 or AASX. Requests must explicitly select at least one AAS or Submodel ID;
