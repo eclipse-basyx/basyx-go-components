@@ -111,6 +111,7 @@ func concurrentStagingRequest(verify bool, aasx []byte, aasID string, smID strin
 		return err
 	}
 	request.Header.Set("Accept", serializationAASXContentType)
+	request.Header.Set("Content-Type", serializationAASXContentType)
 	response, err := (&http.Client{Timeout: 90 * time.Second}).Do(request)
 	if err != nil {
 		return fmt.Errorf("%s %s did not complete: %w", request.Method, request.URL.Path, err)

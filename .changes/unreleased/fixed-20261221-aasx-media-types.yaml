@@ -1,0 +1,7 @@
+kind: fixed
+body: /upload, /upload-async and /verify now accept AASX packages sent as application/aas+zip, application/asset-administration-shell-package, application/asset-administration-shell-package+xml and application/asset-administration-shell-package+json, the types /serialization returns, so an export can be sent back with its own Content-Type. /serialization also accepts application/asset-administration-shell-package. All four endpoints share one list of AASX media types, which still includes the earlier aliases.
+time: 2026-12-21T18:00:00.000000+01:00
+custom:
+    Impact: Low
+    PullRequest: 1016
+    SecurityImpact: None.

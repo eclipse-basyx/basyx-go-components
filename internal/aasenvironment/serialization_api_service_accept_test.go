@@ -31,6 +31,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	aasx "github.com/aas-core-works/aas-package3-golang/v2"
@@ -39,74 +40,27 @@ import (
 )
 
 func TestNegotiateSerializationContentTypeSupportsAASXAliasMediaTypes(t *testing.T) {
-	testCases := []struct {
-		name         string
-		acceptHeader string
-		expected     string
-	}{
-		{
-			name:         "AASZip",
-			acceptHeader: "application/aas+zip",
-			expected:     serializationContentTypeAASZip,
-		},
-		{
-			name:         "AASZipWithQuality",
-			acceptHeader: "application/aas+zip;q=1.0, application/json;q=0.5",
-			expected:     serializationContentTypeAASZip,
-		},
-		{
-			name:         "AliasXML",
-			acceptHeader: "application/asset-administration-shell+xml",
-			expected:     serializationContentTypeAASXXMLAlt,
-		},
-		{
-			name:         "AliasJSON",
-			acceptHeader: "application/asset-administration-shell+json",
-			expected:     serializationContentTypeAASXJSONAlt,
-		},
-		{
-			name:         "PackageXML",
-			acceptHeader: "application/asset-administration-shell-package+xml",
-			expected:     serializationContentTypeAASXXMLPkg,
-		},
-		{
-			name:         "PackageJSON",
-			acceptHeader: "application/asset-administration-shell-package+json",
-			expected:     serializationContentTypeAASXJSONPkg,
-		},
-		{
-			name:         "AliasXMLWithQuality",
-			acceptHeader: "application/asset-administration-shell+xml;q=1.0, application/json;q=0.5",
-			expected:     serializationContentTypeAASXXMLAlt,
-		},
-		{
-			name:         "PackageXMLWithQuality",
-			acceptHeader: "application/asset-administration-shell-package+xml;q=1.0, application/json;q=0.5",
-			expected:     serializationContentTypeAASXXMLPkg,
-		},
-		{
-			name:         "AliasJSONWithTrailingSemicolon",
-			acceptHeader: "application/asset-administration-shell+json;",
-			expected:     serializationContentTypeAASXJSONAlt,
-		},
-		{
-			name:         "PackageJSONWithTrailingSemicolon",
-			acceptHeader: "application/asset-administration-shell-package+json;",
-			expected:     serializationContentTypeAASXJSONPkg,
-		},
-	}
-
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			contentType, err := negotiateSerializationContentType(testCase.acceptHeader)
+	for _, mediaType := range common.AASXMediaTypes() {
+		t.Run(mediaType, func(t *testing.T) {
+			for _, acceptHeader := range []string{mediaType, mediaType + ";q=1.0, application/json;q=0.5", mediaType + ";"} {
+				contentType, err := negotiateSerializationContentType(acceptHeader)
+				require.NoError(t, err)
+				require.Equal(t, mediaType, contentType)
+			}
+			format, err := resolveSerializationFormat(mediaType)
 			require.NoError(t, err)
-			require.Equal(t, testCase.expected, contentType)
+			require.True(t, format.aasx)
+			expectedSpec := serializationContentTypeXML
+			if strings.HasSuffix(mediaType, "+json") {
+				expectedSpec = serializationContentTypeJSON
+			}
+			require.Equal(t, expectedSpec, format.specContentType)
 		})
 	}
 }
 
 func TestResolveSerializationFormatWritesXMLSpecIntoAASZipPackage(t *testing.T) {
-	format, err := resolveSerializationFormat(serializationContentTypeAASZip)
+	format, err := resolveSerializationFormat("application/aas+zip")
 	require.NoError(t, err)
 	require.True(t, format.aasx)
 	require.Equal(t, serializationContentTypeXML, format.specContentType)

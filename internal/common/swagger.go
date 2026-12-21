@@ -183,6 +183,17 @@ func injectEventFeedEndpoints(specContent []byte) []byte {
 	return injectPathFragment(specContent, eventFeedPathsYAML)
 }
 
+func aasxRequestBodies() string {
+	bodies := ""
+	for _, mediaType := range aasxMediaTypes {
+		bodies += "          " + mediaType + ":\n" +
+			"            schema:\n" +
+			"              type: string\n" +
+			"              format: binary\n"
+	}
+	return bodies
+}
+
 func injectVerifyEndpoint(specContent []byte) []byte {
 	if verifyPathRegex.Match(specContent) {
 		return specContent
@@ -204,14 +215,7 @@ func injectVerifyEndpoint(specContent []byte) []byte {
 		"          application/xml:\n" +
 		"            schema:\n" +
 		"              type: string\n" +
-		"          application/aasx+xml:\n" +
-		"            schema:\n" +
-		"              type: string\n" +
-		"              format: binary\n" +
-		"          application/aasx+json:\n" +
-		"            schema:\n" +
-		"              type: string\n" +
-		"              format: binary\n" +
+		aasxRequestBodies() +
 		"          multipart/form-data:\n" +
 		"            schema:\n" +
 		"              type: object\n" +

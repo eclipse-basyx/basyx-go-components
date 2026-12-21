@@ -418,11 +418,10 @@ func TestInjectVerifyEndpoint_ReflectsSupportedVerifyRequestFormats(t *testing.T
 	if strings.Contains(injected, "- type: array") {
 		t.Fatal("expected injected /verify requestBody to not allow top-level JSON arrays")
 	}
-	if !strings.Contains(injected, "application/aasx+xml:") {
-		t.Fatal("expected injected /verify requestBody to document application/aasx+xml")
-	}
-	if !strings.Contains(injected, "application/aasx+json:") {
-		t.Fatal("expected injected /verify requestBody to document application/aasx+json")
+	for _, mediaType := range AASXMediaTypes() {
+		if !strings.Contains(injected, "          "+mediaType+":\n") {
+			t.Fatalf("expected injected /verify requestBody to document %s", mediaType)
+		}
 	}
 	if !strings.Contains(injected, "Authentication is required when security is enabled") {
 		t.Fatal("expected injected /verify responses to document authentication failures")

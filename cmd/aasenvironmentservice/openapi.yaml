@@ -1155,6 +1155,11 @@ paths:
                 description: AASX package
                 type: string
                 format: binary
+            application/asset-administration-shell-package:
+              schema:
+                description: AASX package
+                type: string
+                format: binary
             application/aas+zip:
               schema:
                 description: AASX package
@@ -1200,6 +1205,10 @@ paths:
         Uploads an AAS Environment payload from multipart/form-data.
 
         Supported media types for the multipart `file` part:
+        - `application/aas+zip`
+        - `application/asset-administration-shell-package`
+        - `application/asset-administration-shell-package+xml`
+        - `application/asset-administration-shell-package+json`
         - `application/aasx+xml`
         - `application/aasx+json`
         - `application/asset-administration-shell+xml`

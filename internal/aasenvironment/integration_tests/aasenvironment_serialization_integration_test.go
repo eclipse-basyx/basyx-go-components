@@ -329,6 +329,39 @@ func TestSerializationDownloadAASZipReturnsXMLPackageWithRequestedContentType(t 
 	require.Equal(t, "/aasx/xml/content.xml", specParts[0].URI.String())
 }
 
+func TestSerializationAASXRoundTripsThroughVerifyAndUploadWithItsContentType(t *testing.T) {
+	for _, accept := range []string{
+		"application/aas+zip",
+		"application/asset-administration-shell-package",
+		"application/asset-administration-shell-package+xml",
+		"application/asset-administration-shell-package+json",
+	} {
+		t.Run(accept, func(t *testing.T) {
+			resetDatabaseForUploadIT(t, serializationIntegrationDSN)
+			postJSONFixture(t, serializationBaseURL+"/shells", "testdata/serialization_asset_administration_shell.json", http.StatusCreated)
+
+			payload, header := requestSerialization(t, accept, []string{serializationFixtureAASID}, nil, false)
+			contentType := header.Get("Content-Type")
+			require.Equal(t, accept, contentType)
+			specParts, closePackage := readAASXSpecPartsFromPayload(t, payload)
+			defer closePackage()
+			require.Len(t, specParts, 1)
+			require.Equal(t, strings.HasSuffix(accept, "+json"), testenv.IsJSONSpecPart(specParts[0]))
+
+			request, err := http.NewRequest(http.MethodPost, serializationBaseURL+"/verify", bytes.NewReader(payload))
+			require.NoError(t, err)
+			request.Header.Set("Content-Type", contentType)
+			response := doHTTPIntegrationRequest(t, &http.Client{Timeout: 60 * time.Second}, request)
+			body, err := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, response.StatusCode, string(body))
+
+			uploadContent(t, "export", contentType, bytes.NewReader(payload))
+		})
+	}
+}
+
 func TestSerializationDownloadAASXWithoutUploadContainsSubsetIds(t *testing.T) {
 	testCases := []struct {
 		name   string
@@ -554,29 +587,14 @@ func TestSerializationContainsOnlyExplicitlyRequestedIdentifiables(t *testing.T)
 			postJSONFixture(t, serializationBaseURL+"/concept-descriptions", "testdata/serialization_value_concept_description.json", http.StatusCreated)
 
 			payload := downloadAASXSerializationFilteredEnvironment(t, testCase.accept, testCase.aasIDs, testCase.submodelIDs, true)
-			environment := environmentFromSerializationPayload(t, payload, testCase.accept)
+			environment, err := testenv.EnvironmentFromSerialization(payload, testCase.accept)
+			require.NoError(t, err)
 
 			require.ElementsMatch(t, testCase.expectedAASIDs, environmentAASIDs(environment))
 			require.ElementsMatch(t, testCase.expectedSubmodelIDs, environmentSubmodelIDs(environment))
 			require.ElementsMatch(t, testCase.expectedConceptDescIDs, environmentConceptDescriptionIDs(environment))
 		})
 	}
-}
-
-func environmentFromSerializationPayload(t *testing.T, payload []byte, accept string) aastypes.IEnvironment {
-	t.Helper()
-
-	if accept == "application/json" || accept == "application/xml" {
-		environment, err := testenv.EnvironmentFromPlainSerialization(payload, accept)
-		require.NoError(t, err)
-		return environment
-	}
-
-	specParts, closePackage := readAASXSpecPartsFromPayload(t, payload)
-	t.Cleanup(closePackage)
-	environment, err := testenv.EnvironmentFromAASXSpecParts(specParts)
-	require.NoError(t, err)
-	return environment
 }
 
 func requireEnvironmentContainsAllIDs(environment aastypes.IEnvironment, aasIDs []string, submodelIDs []string, conceptDescriptionIDs []string) error {
@@ -1006,16 +1024,22 @@ func uploadFixture(t *testing.T, fixturePath string, partContentType string) {
 	require.NoError(t, err)
 	defer func() { _ = file.Close() }()
 
+	uploadContent(t, filepath.Base(fixturePath), partContentType, file)
+}
+
+func uploadContent(t *testing.T, fileName string, partContentType string, content io.Reader) {
+	t.Helper()
+
 	payload := &bytes.Buffer{}
 	writer := multipart.NewWriter(payload)
 	partHeader := textproto.MIMEHeader{}
-	partHeader.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q; filename=%q", "file", filepath.Base(fixturePath)))
+	partHeader.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q; filename=%q", "file", fileName))
 	partHeader.Set("Content-Type", partContentType)
 
 	part, err := writer.CreatePart(partHeader)
 	require.NoError(t, err)
 
-	_, err = io.Copy(part, file)
+	_, err = io.Copy(part, content)
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
 

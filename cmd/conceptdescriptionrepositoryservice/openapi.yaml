@@ -352,7 +352,7 @@ paths:
         "200":
           description: Requested serialization based on SerializationFormat
           content:
-            application/asset-administration-shell-package+xml:
+            application/aas+zip:
               schema:
                 type: string
                 description: AASX package

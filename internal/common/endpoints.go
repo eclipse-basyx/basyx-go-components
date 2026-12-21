@@ -449,15 +449,15 @@ func verificationMaxPayloadBytesFromRequest(r *http.Request) int64 {
 func detectVerificationFormat(fileName string, contentType string, payload []byte) (string, error) {
 	normalizedContentType := normalizeVerificationContentType(contentType)
 	if normalizedContentType != "" {
-		switch normalizedContentType {
-		case "application/aasx+xml", "application/aasx+json", "application/asset-administration-shell+xml", "application/asset-administration-shell+json":
+		switch {
+		case IsAASXMediaType(normalizedContentType):
 			return "aasx", nil
-		case "application/json":
+		case normalizedContentType == "application/json":
 			return "json", nil
-		case "application/xml", "text/xml":
+		case normalizedContentType == "application/xml", normalizedContentType == "text/xml":
 			return "xml", nil
 		default:
-			return "", fmt.Errorf("unsupported content type %q", normalizedContentType)
+			return "", fmt.Errorf("unsupported content type %q, supported: %s, application/json, application/xml, text/xml", normalizedContentType, strings.Join(aasxMediaTypes, ", "))
 		}
 	}
 
