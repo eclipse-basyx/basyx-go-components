@@ -1,0 +1,6 @@
+{
+  "idShort": "SecurityRenameDenied",
+  "modelType": "Property",
+  "value": "rename-me",
+  "valueType": "xs:string"
+}

@@ -565,7 +565,8 @@ func (s *SubmodelDatabase) PutSubmodelElementInTransaction(
 	if err != nil {
 		return false, err
 	}
-	if err = s.ensurePutResultIsVisibleAndValidTx(ctx, tx, submodelID, idShortPath, shouldEnforce); err != nil {
+	writtenPath := submodelelements.ResolveUpdatedPath(idShortPath, submodelElement, true)
+	if err = s.ensurePutResultIsVisibleAndValidTx(ctx, tx, submodelID, writtenPath, shouldEnforce); err != nil {
 		return false, err
 	}
 
@@ -838,13 +839,13 @@ func (s *SubmodelDatabase) UpdateSubmodelElement(ctx context.Context, submodelID
 		return err
 	}
 
+	updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, isPut)
 	if shouldEnforce {
-		if err = s.ensureUpdatedSubmodelElementIsVisible(ctx, tx, submodelID, idShortOrPath); err != nil {
+		if err = s.ensureUpdatedSubmodelElementIsVisible(ctx, tx, submodelID, updatedPath); err != nil {
 			return err
 		}
 	}
 
-	updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, isPut)
 	if err = s.verifyUpdatedSubmodelElementTx(ctx, tx, submodelID, updatedPath, submodelElement); err != nil {
 		return err
 	}
