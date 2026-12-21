@@ -91,11 +91,10 @@ type submodelRepositoryUploadWriter interface {
 }
 
 const (
-	uploadComponent             = "AASENV"
-	uploadOperation             = "HandleUpload"
-	supportedUploadContentTypes = "application/aasx+xml, application/aasx+json, application/asset-administration-shell+xml, application/asset-administration-shell+json, application/json, application/xml, text/xml"
-	currentAASNamespace         = "https://admin-shell.io/aas/3/2"
-	aasNamespacePrefix          = "https://admin-shell.io/aas/"
+	uploadComponent     = "AASENV"
+	uploadOperation     = "HandleUpload"
+	currentAASNamespace = "https://admin-shell.io/aas/3/2"
+	aasNamespacePrefix  = "https://admin-shell.io/aas/"
 )
 
 // NewUploadAPIService creates a new UploadAPIService
@@ -1484,18 +1483,18 @@ func readUploadSignature(file io.ReadSeeker) ([]byte, error) {
 func detectUploadFormat(fileName string, contentType string, signature []byte) (string, string, error) {
 	normalizedContentType := normalizeUploadContentType(contentType)
 	if normalizedContentType != "" {
-		switch normalizedContentType {
-		case "application/aasx+xml", "application/aasx+json", "application/asset-administration-shell+xml", "application/asset-administration-shell+json":
+		switch {
+		case common.IsAASXMediaType(normalizedContentType):
 			return "aasx", normalizedContentType, nil
-		case "application/json":
+		case normalizedContentType == "application/json":
 			return "json", normalizedContentType, nil
-		case "application/xml", "text/xml":
+		case normalizedContentType == "application/xml", normalizedContentType == "text/xml":
 			return "xml", normalizedContentType, nil
 		default:
 			return "", "", fmt.Errorf(
 				"unsupported content type %q, supported: %s",
 				normalizedContentType,
-				supportedUploadContentTypes,
+				supportedUploadContentTypes(),
 			)
 		}
 	}
@@ -1511,6 +1510,10 @@ func detectUploadFormat(fileName string, contentType string, signature []byte) (
 	default:
 		return detectUploadFormatFromContent(signature)
 	}
+}
+
+func supportedUploadContentTypes() string {
+	return strings.Join(append(common.AASXMediaTypes(), "application/json", "application/xml", "text/xml"), ", ")
 }
 
 func normalizeUploadContentType(contentType string) string {
@@ -1573,7 +1576,7 @@ func detectUploadFormatFromContent(signature []byte) (string, string, error) {
 
 	return "", "", fmt.Errorf(
 		"unable to determine upload format from missing content type and file extension; supported content types: %s",
-		supportedUploadContentTypes,
+		supportedUploadContentTypes(),
 	)
 }
 

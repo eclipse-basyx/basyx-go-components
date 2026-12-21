@@ -1,5 +1,12 @@
 [
   {
+    "context": "Anonymous serialization denied",
+    "token": null,
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/serialization?aasIds=dXJuOmV4YW1wbGU6YWFz&submodelIds=dXJuOmV4YW1wbGU6c20",
+    "expectedStatus": 403
+  },
+  {
     "context": "Anonymous description allowed",
     "token": null,
     "method": "GET",

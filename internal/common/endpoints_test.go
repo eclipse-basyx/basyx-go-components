@@ -212,6 +212,15 @@ func TestVerifyPayload_UnsupportedContentType(t *testing.T) {
 	}
 }
 
+func TestDetectVerificationFormatAcceptsEveryAASXMediaType(t *testing.T) {
+	for _, mediaType := range AASXMediaTypes() {
+		format, err := detectVerificationFormat("", mediaType+"; charset=binary", nil)
+		if err != nil || format != "aasx" {
+			t.Fatalf("expected %s to verify as aasx, got %q, %v", mediaType, format, err)
+		}
+	}
+}
+
 func TestVerifyPayload_SingleAASJSON(t *testing.T) {
 	payload := `{
   "idShort": "DelegatedOperationsAAS",

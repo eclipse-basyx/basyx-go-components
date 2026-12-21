@@ -23,32 +23,41 @@
 * SPDX-License-Identifier: MIT
 ******************************************************************************/
 
-package api
+package common
 
 import (
-	"net/http"
-	"testing"
-
-	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
-	"github.com/stretchr/testify/require"
+	"slices"
+	"strings"
 )
 
-func TestGenerateSerializationByIdsReturnsNotImplemented(t *testing.T) {
-	t.Parallel()
+// AASX package media types accepted by /serialization, /upload, /upload-async
+// and /verify. application/aas+zip is the IANA-registered type of Part 5 and
+// Part 2 V3.2; the others are earlier specification types and BaSyx aliases
+// kept for existing clients. Types ending in +json select the JSON model part.
+var aasxMediaTypes = []string{
+	"application/aas+zip",
+	"application/asset-administration-shell-package",
+	"application/asset-administration-shell-package+xml",
+	"application/asset-administration-shell-package+json",
+	"application/aasx+xml",
+	"application/aasx+json",
+	"application/asset-administration-shell+xml",
+	"application/asset-administration-shell+json",
+}
 
-	sut := NewSerializationAPIAPIService()
-	response, err := sut.GenerateSerializationByIds(contextWithABACDisabled(t), []string{"aas-1"}, []string{"sm-1"}, true)
+// AASXMediaTypes returns the accepted AASX package media types, preferred first.
+func AASXMediaTypes() []string {
+	return slices.Clone(aasxMediaTypes)
+}
 
-	require.NoError(t, err)
-	require.Equal(t, http.StatusNotImplemented, response.Code)
+// IsAASXMediaType reports whether a lower-case media type without parameters
+// names an AASX package.
+func IsAASXMediaType(mediaType string) bool {
+	return slices.Contains(aasxMediaTypes, mediaType)
+}
 
-	result, ok := response.Body.(model.Result)
-	require.True(t, ok)
-	handlers := result.Messages
-	require.Len(t, handlers, 1)
-	require.Equal(t, "Error", handlers[0].MessageType)
-	require.Equal(t, errGenerateSerializationByIdsNotImplemented, handlers[0].Text)
-	require.Equal(t, "501", handlers[0].Code)
-	require.Equal(t, "SubmodelRepository-501-GenerateSerializationByIds-NotImplemented-", handlers[0].CorrelationID)
-	require.NotEmpty(t, handlers[0].Timestamp)
+// IsJSONAASXMediaType reports whether an AASX media type asks for the JSON
+// model part instead of the XML one.
+func IsJSONAASXMediaType(mediaType string) bool {
+	return IsAASXMediaType(mediaType) && strings.HasSuffix(mediaType, "+json")
 }

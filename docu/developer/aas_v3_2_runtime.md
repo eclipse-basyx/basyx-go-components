@@ -57,9 +57,7 @@ OpenAPI endpoints checked outside the history/recent/signing scope:
 
 - AAS Repository, Submodel Repository, Concept Description Repository, and AAS Environment OpenAPI files contain `/serialization`.
 - The AAS Environment `/serialization`, `/upload` and `/upload-async` endpoints are custom implemented and covered by integration tests.
-- The Submodel Repository `/serialization` route is wired and currently returns `501 Not Implemented`.
-- The standalone AAS Repository generated serialization handler is present in `pkg/aasrepositoryapi`, but it is not wired by `cmd/aasrepositoryservice`.
-- The standalone Concept Description Repository OpenAPI contains `/serialization`, but the current generated Go package only contains the interface, not a registered controller/service implementation.
+- The standalone AAS, Submodel and Concept Description Repositories serve `/serialization` with the AAS Environment implementation, reading from the shared BaSyx database.
 - AAS Repository, Submodel Repository, and AAS Environment OpenAPI files contain asynchronous operation result/status endpoints. These are separate from the new history/recent-change storage described below.
 
 ## History Model

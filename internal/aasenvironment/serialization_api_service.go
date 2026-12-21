@@ -53,19 +53,13 @@ import (
 const (
 	componentName = "AASENV"
 
-	serializationContentTypeJSON        = "application/json"
-	serializationContentTypeXML         = "application/xml"
-	serializationContentTypeAASZip      = "application/aas+zip"
-	serializationContentTypeAASXXML     = "application/aasx+xml"
-	serializationContentTypeAASXXMLAlt  = "application/asset-administration-shell+xml"
-	serializationContentTypeAASXXMLPkg  = "application/asset-administration-shell-package+xml"
-	serializationContentTypeAASXJSON    = "application/aasx+json"
-	serializationContentTypeAASXJSONAlt = "application/asset-administration-shell+json"
-	serializationContentTypeAASXJSONPkg = "application/asset-administration-shell-package+json"
-	serializationAASXXMLSpecURI         = "/aasx/xml/content.xml"
-	serializationAASXJSONSpecURI        = "/aasx/json/content.json"
-	serializationAASXSupplementaryRoot  = "/aasx/files"
-	serializationAASXThumbnailRootPath  = "/"
+	serializationContentTypeJSON       = "application/json"
+	serializationContentTypeXML        = "application/xml"
+	serializationContentTypeDefault    = "application/aas+zip"
+	serializationAASXXMLSpecURI        = "/aasx/xml/content.xml"
+	serializationAASXJSONSpecURI       = "/aasx/json/content.json"
+	serializationAASXSupplementaryRoot = "/aasx/files"
+	serializationAASXThumbnailRootPath = "/"
 )
 
 type serializationSupplementaryPart struct {
@@ -263,10 +257,12 @@ func resolveSerializationFormat(contentType string) (serializationFormat, error)
 		return serializationFormat{specContentType: serializationContentTypeJSON, fileName: "environment.json"}, nil
 	case serializationContentTypeXML:
 		return serializationFormat{specContentType: serializationContentTypeXML, fileName: "environment.xml"}, nil
-	case serializationContentTypeAASZip, serializationContentTypeAASXXML, serializationContentTypeAASXXMLAlt, serializationContentTypeAASXXMLPkg:
-		return serializationFormat{specContentType: serializationContentTypeXML, specURI: serializationAASXXMLSpecURI, fileName: "environment.aasx", aasx: true}, nil
-	case serializationContentTypeAASXJSON, serializationContentTypeAASXJSONAlt, serializationContentTypeAASXJSONPkg:
+	}
+	if common.IsJSONAASXMediaType(contentType) {
 		return serializationFormat{specContentType: serializationContentTypeJSON, specURI: serializationAASXJSONSpecURI, fileName: "environment.aasx", aasx: true}, nil
+	}
+	if common.IsAASXMediaType(contentType) {
+		return serializationFormat{specContentType: serializationContentTypeXML, specURI: serializationAASXXMLSpecURI, fileName: "environment.aasx", aasx: true}, nil
 	}
 	return serializationFormat{}, common.NewErrBadRequest("AASENV-RESOLVEFORMAT-UNSUPPORTED unsupported serialization content type")
 }
@@ -1113,12 +1109,13 @@ func parseMediaType(contentType string) (string, error) {
 // negotiateSerializationContentType resolves the effective serialization media
 // type from the HTTP Accept header value.
 //
-// Empty or wildcard values default to AASX XML. Unsupported values yield a bad
-// request error.
+// Empty or wildcard values default to application/aas+zip, the AASX media type
+// of Part 2 V3.2 and Part 5, packaged with an XML model part. Unsupported values
+// yield a bad request error.
 func negotiateSerializationContentType(acceptHeader string) (string, error) {
 	trimmedAccept := strings.TrimSpace(acceptHeader)
 	if trimmedAccept == "" {
-		return serializationContentTypeAASXXML, nil
+		return serializationContentTypeDefault, nil
 	}
 
 	for _, part := range strings.Split(trimmedAccept, ",") {
@@ -1127,18 +1124,10 @@ func negotiateSerializationContentType(acceptHeader string) (string, error) {
 			continue
 		}
 
-		switch mediaType {
-		case "*/*", "application/*":
-			return serializationContentTypeAASXXML, nil
-		case serializationContentTypeJSON,
-			serializationContentTypeXML,
-			serializationContentTypeAASZip,
-			serializationContentTypeAASXXML,
-			serializationContentTypeAASXXMLAlt,
-			serializationContentTypeAASXXMLPkg,
-			serializationContentTypeAASXJSON,
-			serializationContentTypeAASXJSONAlt,
-			serializationContentTypeAASXJSONPkg:
+		switch {
+		case mediaType == "*/*", mediaType == "application/*":
+			return serializationContentTypeDefault, nil
+		case mediaType == serializationContentTypeJSON, mediaType == serializationContentTypeXML, common.IsAASXMediaType(mediaType):
 			return mediaType, nil
 		}
 	}
