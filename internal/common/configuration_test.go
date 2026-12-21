@@ -33,6 +33,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -1291,42 +1292,131 @@ func TestDelegatedOperationResponseLimitConfiguration(t *testing.T) {
 	}
 }
 
-func TestDelegationTokenExchangeConfiguration(t *testing.T) {
-	t.Run("default", func(t *testing.T) {
-		cfg, err := LoadConfig("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.General.Delegation.TokenExchange.TokenEndpoint != "" {
-			t.Fatalf("expected empty default token endpoint, got %q", cfg.General.Delegation.TokenExchange.TokenEndpoint)
-		}
-	})
+func TestDelegationConfigurationDefaultsToLegacyForwarding(t *testing.T) {
+	cfg, err := LoadConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.General.Delegation.AuthMode != "" || hasDelegationTokenExchangeSettings(cfg.General.Delegation.TokenExchange) {
+		t.Fatalf("expected legacy forwarding defaults, got %+v", cfg.General.Delegation)
+	}
+}
 
-	t.Run("YAML", func(t *testing.T) {
-		cfg, err := LoadConfig(writeTempConfig(t, "general:\n  delegation:\n    tokenExchange:\n      tokenEndpoint: http://kc/yaml\n      clientId: yaml-client\n"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		tx := cfg.General.Delegation.TokenExchange
-		if tx.TokenEndpoint != "http://kc/yaml" || tx.ClientID != "yaml-client" {
-			t.Fatalf("unexpected YAML token exchange config: %+v", tx)
-		}
-	})
+func TestDelegationConfigurationFromYAML(t *testing.T) {
+	cfg, err := LoadConfig(writeTempConfig(t, "general:\n  delegation:\n    authMode: exchange\n    tokenExchange:\n      tokenEndpoint: https://kc/yaml\n      clientId: yaml-client\n      clientSecret: yaml-secret\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := cfg.General.Delegation.TokenExchange
+	if cfg.General.Delegation.AuthMode != DelegationAuthModeExchange || tx.TokenEndpoint != "https://kc/yaml" || tx.ClientID != "yaml-client" {
+		t.Fatalf("unexpected YAML delegation config: %+v", cfg.General.Delegation)
+	}
+}
 
-	t.Run("environment", func(t *testing.T) {
-		t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_TOKENENDPOINT", "http://kc/env")
-		t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_CLIENTID", "env-client")
-		t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_CLIENTSECRET", "env-secret")
-		t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_TARGETAUDIENCE", "env-audience")
-		cfg, err := LoadConfig("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		tx := cfg.General.Delegation.TokenExchange
-		if tx.TokenEndpoint != "http://kc/env" || tx.ClientID != "env-client" || tx.ClientSecret != "env-secret" || tx.TargetAudience != "env-audience" {
-			t.Fatalf("unexpected environment token exchange config: %+v", tx)
-		}
-	})
+func TestDelegationConfigurationFromEnvironment(t *testing.T) {
+	t.Setenv("GENERAL_DELEGATION_AUTHMODE", "exchange")
+	t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_TOKENENDPOINT", "https://kc/env")
+	t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_CLIENTID", "env-client")
+	t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_CLIENTSECRET", "env-secret")
+	t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_TARGETAUDIENCE", "env-audience")
+	t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_SCOPES", "read,invoke")
+	cfg, err := LoadConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := cfg.General.Delegation.TokenExchange
+	if tx.TokenEndpoint != "https://kc/env" || tx.ClientID != "env-client" || tx.ClientSecret != "env-secret" || tx.TargetAudience != "env-audience" || strings.Join(tx.Scopes, " ") != "read invoke" {
+		t.Fatalf("unexpected environment token exchange config: %+v", tx)
+	}
+}
+
+func TestDelegationConfigurationRejectsPartialSettingsWithoutMode(t *testing.T) {
+	t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_CLIENTID", "env-client")
+	t.Setenv("GENERAL_DELEGATION_TOKENEXCHANGE_TARGETAUDIENCE", "env-audience")
+	if _, err := LoadConfig(""); err == nil || !strings.Contains(err.Error(), "CONFIG-DELEGATION-AUTHMODE") {
+		t.Fatalf("expected authMode error, got %v", err)
+	}
+}
+
+func TestValidateDelegationConfig(t *testing.T) {
+	secretFile := writeDelegationSecretFile(t, "file-secret\n")
+	emptyFile := writeDelegationSecretFile(t, "\n")
+	// #nosec G101 -- test fixture, not a real credential
+	exchange := DelegationTokenExchangeConfig{TokenEndpoint: "https://idp.example/token", ClientID: "client", ClientSecret: "inline"}
+	withExchange := func(mutate func(*DelegationTokenExchangeConfig)) DelegationTokenExchangeConfig {
+		candidate := exchange
+		mutate(&candidate)
+		return candidate
+	}
+
+	tests := []struct {
+		name  string
+		cfg   DelegationConfig
+		valid bool
+	}{
+		{name: "legacy default", cfg: DelegationConfig{}, valid: true},
+		{name: "forward", cfg: DelegationConfig{AuthMode: DelegationAuthModeForward}, valid: true},
+		{name: "none", cfg: DelegationConfig{AuthMode: DelegationAuthModeNone}, valid: true},
+		{name: "exchange inline secret", cfg: DelegationConfig{AuthMode: DelegationAuthModeExchange, TokenExchange: exchange}, valid: true},
+		{name: "exchange secret file", cfg: DelegationConfig{AuthMode: DelegationAuthModeExchange, TokenExchange: withExchange(func(c *DelegationTokenExchangeConfig) { c.ClientSecret = ""; c.ClientSecretPath = secretFile })}, valid: true},
+		{name: "settings without mode", cfg: DelegationConfig{TokenExchange: DelegationTokenExchangeConfig{ClientID: "client"}}},
+		{name: "forward with settings", cfg: DelegationConfig{AuthMode: DelegationAuthModeForward, TokenExchange: exchange}},
+		{name: "none with settings", cfg: DelegationConfig{AuthMode: DelegationAuthModeNone, TokenExchange: DelegationTokenExchangeConfig{Scopes: []string{"read"}}}},
+		{name: "unknown mode", cfg: DelegationConfig{AuthMode: "Exchange", TokenExchange: exchange}},
+		{name: "exchange without settings", cfg: DelegationConfig{AuthMode: DelegationAuthModeExchange}},
+		{name: "plain http endpoint", cfg: DelegationConfig{AuthMode: DelegationAuthModeExchange, TokenExchange: withExchange(func(c *DelegationTokenExchangeConfig) { c.TokenEndpoint = "http://idp.example/token" })}},
+		{name: "relative endpoint", cfg: DelegationConfig{AuthMode: DelegationAuthModeExchange, TokenExchange: withExchange(func(c *DelegationTokenExchangeConfig) { c.TokenEndpoint = "/token" })}},
+		{name: "endpoint with user info", cfg: DelegationConfig{AuthMode: DelegationAuthModeExchange, TokenExchange: withExchange(func(c *DelegationTokenExchangeConfig) { c.TokenEndpoint = "https://u:p@idp.example/token" })}},
+		{name: "missing client id", cfg: DelegationConfig{AuthMode: DelegationAuthModeExchange, TokenExchange: withExchange(func(c *DelegationTokenExchangeConfig) { c.ClientID = "" })}},
+		{name: "missing secret", cfg: DelegationConfig{AuthMode: DelegationAuthModeExchange, TokenExchange: withExchange(func(c *DelegationTokenExchangeConfig) { c.ClientSecret = "" })}},
+		{name: "unreadable file with inline secret", cfg: DelegationConfig{AuthMode: DelegationAuthModeExchange, TokenExchange: withExchange(func(c *DelegationTokenExchangeConfig) { c.ClientSecretPath = filepath.Join(t.TempDir(), "missing") })}},
+		{name: "empty file with inline secret", cfg: DelegationConfig{AuthMode: DelegationAuthModeExchange, TokenExchange: withExchange(func(c *DelegationTokenExchangeConfig) { c.ClientSecretPath = emptyFile })}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateDelegationConfig(test.cfg)
+			if test.valid && err != nil {
+				t.Fatalf("expected valid delegation config, got %v", err)
+			}
+			if !test.valid && err == nil {
+				t.Fatal("expected invalid delegation config to be rejected")
+			}
+		})
+	}
+}
+
+func TestResolveDelegationClientSecret(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		expected string
+	}{
+		{name: "LF", content: "secret\n", expected: "secret"},
+		{name: "CRLF", content: "secret\r\n", expected: "secret"},
+		{name: "only one terminal newline", content: "secret\n\n", expected: "secret\n"},
+		{name: "lone CR kept", content: "secret\r", expected: "secret\r"},
+		{name: "spaces kept", content: " se cret \n", expected: " se cret "},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			secret, err := ResolveDelegationClientSecret(DelegationTokenExchangeConfig{ClientSecret: "inline", ClientSecretPath: writeDelegationSecretFile(t, test.content)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if secret != test.expected {
+				t.Fatalf("expected %q, got %q", test.expected, secret)
+			}
+		})
+	}
+}
+
+func writeDelegationSecretFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "client-secret")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestValidateHistoryAndEventingConfigAcceptsCompleteS3EvidenceConfig(t *testing.T) {

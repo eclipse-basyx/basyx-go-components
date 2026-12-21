@@ -28,11 +28,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -40,151 +41,160 @@ import (
 )
 
 const (
-	tokenExchangeGrantType   = "urn:ietf:params:oauth:grant-type:token-exchange" // #nosec G101: this is a standard OAuth grant type, not a secret
-	tokenExchangeSubjectType = "urn:ietf:params:oauth:token-type:access_token"   // #nosec G101: this is a standard OAuth token type, not a secret
-	tokenExchangeHTTPTimeout = 10 * time.Second
+	tokenExchangeGrantType       = "urn:ietf:params:oauth:grant-type:token-exchange" // #nosec G101: this is a standard OAuth grant type, not a secret
+	tokenExchangeAccessTokenType = "urn:ietf:params:oauth:token-type:access_token"   // #nosec G101: this is a standard OAuth token type, not a secret
+	tokenExchangeHTTPTimeout     = 10 * time.Second
+	tokenExchangeMaxResponseSize = 1 << 16
 )
 
-// tokenExchangeResponse holds the fields we need from the token endpoint response.
-// The full response contains more fields we don't use.
-type tokenExchangeResponse struct {
-	AccessToken string `json:"access_token"`
+// tokenExchangeHTTPClient is shared so connections to the token endpoint are
+// reused. It never follows redirects, because a 307 or 308 would resend the
+// subject token to another destination.
+var tokenExchangeHTTPClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// resolveOutboundAuthorization returns the Authorization header value that should
-// be forwarded to the delegation target. When token exchange is configured in
-// the request context it performs a token exchange and returns a fresh
-// "Bearer <exchanged-token>". When token exchange is not configured it returns
-// the caller's original Authorization header unchanged.
+// tokenExchangeOAuthErrorCodes are the error codes of RFC 6749 §5.2 and
+// RFC 8693 §2.2.2 that may be reported to callers; anything else is dropped.
+var tokenExchangeOAuthErrorCodes = map[string]bool{
+	"invalid_request":        true,
+	"invalid_client":         true,
+	"invalid_grant":          true,
+	"unauthorized_client":    true,
+	"unsupported_grant_type": true,
+	"invalid_scope":          true,
+	"invalid_target":         true,
+}
+
+type tokenExchangeResponse struct {
+	AccessToken     string `json:"access_token"`
+	IssuedTokenType string `json:"issued_token_type"`
+	TokenType       string `json:"token_type"`
+}
+
+type tokenExchangeErrorResponse struct {
+	Error string `json:"error"`
+}
+
+// resolveOutboundAuthorization returns the Authorization header value for the
+// delegation target according to general.delegation.authMode. Errors never
+// contain upstream response content, secrets or local paths.
 func resolveOutboundAuthorization(ctx context.Context) (string, error) {
-	tokenExchangeCfg, ok := common.DelegationTokenExchangeConfigFromContext(ctx)
-	if !ok {
+	delegationCfg := common.DelegationConfigFromContext(ctx)
+	switch delegationCfg.AuthMode {
+	case common.DelegationAuthModeNone:
+		return "", nil
+	case common.DelegationAuthModeExchange:
+		return exchangedAuthorization(ctx, delegationCfg.TokenExchange)
+	default:
 		return common.AuthorizationHeaderFromContext(ctx), nil
 	}
+}
 
+func exchangedAuthorization(ctx context.Context, cfg common.DelegationTokenExchangeConfig) (string, error) {
 	subjectToken, ok := extractBearerToken(common.AuthorizationHeaderFromContext(ctx))
 	if !ok {
-		return "", nil
+		return "", errors.New("SMREPO-TOKEXCH-MISSINGBEARER token exchange requires a bearer token from the caller")
 	}
 
-	clientSecret, err := resolveClientSecret(tokenExchangeCfg)
+	clientSecret, err := common.ResolveDelegationClientSecret(cfg)
 	if err != nil {
-		return "", fmt.Errorf("SMREPO-TOKEXCH-CLIENTSECRET %w", err)
+		slog.ErrorContext(ctx, "token exchange client secret is unavailable", "error.code", "SMREPO-TOKEXCH-CLIENTSECRET")
+		return "", errors.New("SMREPO-TOKEXCH-CLIENTSECRET token exchange client secret is unavailable")
 	}
 
-	exchangedToken, err := performTokenExchange(ctx, tokenExchangeCfg, subjectToken, clientSecret)
+	exchangedToken, err := performTokenExchange(ctx, cfg, subjectToken, clientSecret)
 	if err != nil {
-		return "", fmt.Errorf("SMREPO-TOKEXCH-EXCHANGE %w", err)
+		return "", err
 	}
-
 	return "Bearer " + exchangedToken, nil
 }
 
 func extractBearerToken(authorizationHeader string) (string, bool) {
-	if !strings.HasPrefix(strings.ToLower(authorizationHeader), "bearer ") {
-		return "", false
-	}
-	token := authorizationHeader[len("bearer "):]
-	if token == "" {
+	scheme, token, found := strings.Cut(strings.TrimSpace(authorizationHeader), " ")
+	token = strings.TrimSpace(token)
+	if !found || !strings.EqualFold(scheme, "bearer") || token == "" {
 		return "", false
 	}
 	return token, true
 }
 
-// resolveClientSecret returns the client secret from the config. When
-// ClientSecretPath is set it reads the secret from that file, taking
-// priority over the inline ClientSecret field.
-func resolveClientSecret(cfg common.DelegationTokenExchangeConfig) (string, error) {
-	if cfg.ClientSecretPath == "" {
-		return cfg.ClientSecret, nil
-	}
-
-	raw, err := os.ReadFile(cfg.ClientSecretPath)
-	if err != nil {
-		return "", fmt.Errorf("SMREPO-TOKEXCH-READSECRET reading client secret from %q: %w", cfg.ClientSecretPath, err)
-	}
-
-	return string(raw), nil
-}
-
-// performTokenExchange calls the configured token endpoint and
-// returns the access_token string from the response.
 func performTokenExchange(ctx context.Context, cfg common.DelegationTokenExchangeConfig, subjectToken string, clientSecret string) (string, error) {
-	requestBody := buildTokenExchangeForm(cfg, subjectToken)
-
 	exchangeCtx, cancel := context.WithTimeout(ctx, tokenExchangeHTTPTimeout)
 	defer cancel()
 
-	req, err := buildTokenExchangeRequest(exchangeCtx, cfg.TokenEndpoint, cfg.ClientID, clientSecret, requestBody)
+	req, err := http.NewRequestWithContext(exchangeCtx, http.MethodPost, cfg.TokenEndpoint, strings.NewReader(buildTokenExchangeForm(cfg, subjectToken).Encode()))
 	if err != nil {
-		return "", err
+		return "", errors.New("SMREPO-TOKEXCH-CREATEREQ token exchange request could not be created")
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	// RFC 6749 §2.3.1 requires form-encoding both credentials before Basic authentication.
+	req.SetBasicAuth(url.QueryEscape(cfg.ClientID), url.QueryEscape(clientSecret))
 
-	resp, err := http.DefaultClient.Do(req)
+	// #nosec G107,G704 -- the token endpoint is operator configuration validated as https at startup.
+	resp, err := tokenExchangeHTTPClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("SMREPO-TOKEXCH-HTTPREQ %w", err)
+		return "", tokenEndpointRequestError(ctx, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	return parseTokenExchangeResponse(resp)
 }
 
-// buildTokenExchangeForm assembles the body for the token exchange
-// request. The required RFC 8693 parameters are grant_type, subject_token, and
-// subject_token_type. audience and scope are added when configured.
+func tokenEndpointRequestError(ctx context.Context, err error) error {
+	slog.WarnContext(ctx, "token exchange request failed", "error.code", "SMREPO-TOKEXCH-HTTPREQ", "error", err)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("SMREPO-TOKEXCH-HTTPREQ token endpoint request timed out: %w", context.DeadlineExceeded)
+	}
+	return errors.New("SMREPO-TOKEXCH-HTTPREQ token endpoint request failed")
+}
+
+// buildTokenExchangeForm assembles the RFC 8693 request parameters.
 func buildTokenExchangeForm(cfg common.DelegationTokenExchangeConfig, subjectToken string) url.Values {
 	form := url.Values{}
 	form.Set("grant_type", tokenExchangeGrantType)
 	form.Set("subject_token", subjectToken)
-	form.Set("subject_token_type", tokenExchangeSubjectType)
-
+	form.Set("subject_token_type", tokenExchangeAccessTokenType)
+	form.Set("requested_token_type", tokenExchangeAccessTokenType)
 	if cfg.TargetAudience != "" {
 		form.Set("audience", cfg.TargetAudience)
 	}
-
 	if len(cfg.Scopes) > 0 {
 		form.Set("scope", strings.Join(cfg.Scopes, " "))
 	}
-
 	return form
 }
 
-// buildTokenExchangeRequest creates the HTTP POST request for the token endpoint.
-// Basic auth (client_id / client_secret) is used to authenticate the exchange,
-// which is the recommended client authentication method per RFC 6749 §2.3.1.
-func buildTokenExchangeRequest(ctx context.Context, tokenEndpoint string, clientID string, clientSecret string, form url.Values) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, fmt.Errorf("SMREPO-TOKEXCH-CREATEREQ %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.SetBasicAuth(clientID, clientSecret)
-
-	return req, nil
-}
-
-// parseTokenExchangeResponse reads the token endpoint response body, checks the
-// HTTP status, and returns the access_token string.
 func parseTokenExchangeResponse(resp *http.Response) (string, error) {
-	const maxResponseBytes = 1 << 16 // 64 KiB; token responses should be small
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, tokenExchangeMaxResponseSize))
 	if err != nil {
-		return "", fmt.Errorf("SMREPO-TOKEXCH-READRESP %w", err)
+		return "", errors.New("SMREPO-TOKEXCH-READRESP token endpoint response could not be read")
 	}
-
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("SMREPO-TOKEXCH-STATUS token endpoint returned HTTP %d: %s", resp.StatusCode, string(body))
+		return "", tokenEndpointStatusError(resp.StatusCode, body)
 	}
 
 	var tokenResp tokenExchangeResponse
 	if err := json.Unmarshal(body, &tokenResp); err != nil {
-		return "", fmt.Errorf("SMREPO-TOKEXCH-PARSERESP %w", err)
+		return "", errors.New("SMREPO-TOKEXCH-PARSERESP token endpoint returned an invalid JSON response")
 	}
-
 	if tokenResp.AccessToken == "" {
-		return "", fmt.Errorf("SMREPO-TOKEXCH-EMPTYTOKEN token endpoint returned an empty access_token")
+		return "", errors.New("SMREPO-TOKEXCH-EMPTYTOKEN token endpoint returned an empty access_token")
 	}
-
+	if tokenResp.IssuedTokenType != tokenExchangeAccessTokenType {
+		return "", errors.New("SMREPO-TOKEXCH-ISSUEDTYPE token endpoint did not issue an access token")
+	}
+	if !strings.EqualFold(tokenResp.TokenType, "bearer") {
+		return "", errors.New("SMREPO-TOKEXCH-TOKENTYPE token endpoint did not issue a Bearer token")
+	}
 	return tokenResp.AccessToken, nil
+}
+
+func tokenEndpointStatusError(statusCode int, body []byte) error {
+	var errorResp tokenExchangeErrorResponse
+	if json.Unmarshal(body, &errorResp) == nil && tokenExchangeOAuthErrorCodes[errorResp.Error] {
+		return fmt.Errorf("SMREPO-TOKEXCH-STATUS token endpoint returned HTTP %d with OAuth error %s", statusCode, errorResp.Error)
+	}
+	return fmt.Errorf("SMREPO-TOKEXCH-STATUS token endpoint returned HTTP %d", statusCode)
 }

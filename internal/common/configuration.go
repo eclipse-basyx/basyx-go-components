@@ -439,21 +439,20 @@ type CorsConfig struct {
 	AllowCredentials bool     `mapstructure:"allowCredentials" yaml:"allowCredentials"` // Allow credentials in requests
 }
 
-// DelegationTokenExchangeConfig holds the OAuth2 token exchange settings used
-// when forwarding operation invocations to a delegation target.
-// All fields are optional; when TokenEndpoint is empty the server falls back
-// to forwarding the caller's token unchanged (the existing behaviour).
+// DelegationTokenExchangeConfig holds the OAuth 2.0 Token Exchange (RFC 8693)
+// settings used when general.delegation.authMode is "exchange".
 type DelegationTokenExchangeConfig struct {
-	TokenEndpoint    string   `mapstructure:"tokenEndpoint" yaml:"tokenEndpoint" json:"tokenEndpoint"`          // RFC 8693 token endpoint URL; empty disables token exchange
+	TokenEndpoint    string   `mapstructure:"tokenEndpoint" yaml:"tokenEndpoint" json:"tokenEndpoint"`          // HTTPS token endpoint URL
 	ClientID         string   `mapstructure:"clientId" yaml:"clientId" json:"clientId"`                         // OAuth2 client_id used to authenticate the exchange request
 	ClientSecret     string   `mapstructure:"clientSecret" yaml:"clientSecret" json:"clientSecret"`             // OAuth2 client_secret (inline); prefer clientSecretPath in production
-	ClientSecretPath string   `mapstructure:"clientSecretPath" yaml:"clientSecretPath" json:"clientSecretPath"` // Path to a file containing the client_secret (takes priority over ClientSecret)
-	TargetAudience   string   `mapstructure:"targetAudience" yaml:"targetAudience" json:"targetAudience"`       // "audience" parameter sent in the exchange request; scopes the new token to the delegation target
+	ClientSecretPath string   `mapstructure:"clientSecretPath" yaml:"clientSecretPath" json:"clientSecretPath"` // File containing the client_secret; takes priority over ClientSecret and is re-read on every exchange
+	TargetAudience   string   `mapstructure:"targetAudience" yaml:"targetAudience" json:"targetAudience"`       // "audience" parameter sent in the exchange request
 	Scopes           []string `mapstructure:"scopes" yaml:"scopes" json:"scopes"`                               // Optional scope list to request; omit to inherit the subject token's scopes
 }
 
 // DelegationConfig groups all operation-delegation settings.
 type DelegationConfig struct {
+	AuthMode      string                        `mapstructure:"authMode" yaml:"authMode" json:"authMode"` // forward, exchange or none; empty means forward when no token exchange settings are present
 	TokenExchange DelegationTokenExchangeConfig `mapstructure:"tokenExchange" yaml:"tokenExchange" json:"tokenExchange"`
 }
 
@@ -694,6 +693,9 @@ func validateGeneralConfig(cfg *Config) error {
 	}
 	if cfg.General.DelegatedResponseMaxBytes <= 0 || cfg.General.DelegatedResponseMaxBytes == math.MaxInt64 {
 		return fmt.Errorf("CONFIG-GENERAL-DELEGATEDRESPONSEMAXSIZE general.delegatedOperationResponseMaxSizeBytes must be between 1 and %d", int64(math.MaxInt64-1))
+	}
+	if err := validateDelegationConfig(cfg.General.Delegation); err != nil {
+		return err
 	}
 	if cfg.General.AASXMaxPartCount <= 0 {
 		return fmt.Errorf("CONFIG-GENERAL-AASXPARTCOUNT general.aasxMaxPartCount must be greater than 0")
@@ -1457,6 +1459,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("general.trustedProxyCIDRs", DefaultConfig.GeneralTrustedProxyCIDRs)
 	v.SetDefault("general.uploadMaxSizeBytes", DefaultConfig.GeneralUploadMaxSizeBytes)
 	v.SetDefault("general.delegatedOperationResponseMaxSizeBytes", DefaultConfig.GeneralDelegatedResponseMaxBytes)
+	v.SetDefault("general.delegation.authMode", "")
 	v.SetDefault("general.delegation.tokenExchange.tokenEndpoint", "")
 	v.SetDefault("general.delegation.tokenExchange.clientId", "")
 	v.SetDefault("general.delegation.tokenExchange.clientSecret", "")

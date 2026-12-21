@@ -267,6 +267,27 @@ general:
 
 The Submodel Repository's `general.delegatedOperationResponseMaxSizeBytes` limits the JSON response read from a delegated Operation, for both synchronous and asynchronous invocation. Its default is 1 MiB (1048576 bytes). Set a positive byte count in the service configuration or via `GENERAL_DELEGATEDOPERATIONRESPONSEMAXSIZEBYTES` to allow larger results. The repository buffers the delegated response in memory, so choose a limit appropriate for the deployment. This setting does not affect File element attachment downloads.
 
+`general.delegation.authMode` selects the `Authorization` header that the Submodel Repository sends to a delegated Operation, for both synchronous and asynchronous invocation:
+
+- `forward` passes the caller's `Authorization` header on unchanged. This is also the behavior when `authMode` is empty and no `general.delegation.tokenExchange` setting is present, so existing deployments keep working without changes.
+- `none` sends no `Authorization` header.
+- `exchange` exchanges the caller's bearer token for a new access token using OAuth 2.0 Token Exchange ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)) and sends `Bearer <exchanged token>`. A request without a bearer token, or an exchange that fails, stops the invocation before the delegation target is contacted.
+
+```yaml
+general:
+  delegation:
+    authMode: exchange
+    tokenExchange:
+      tokenEndpoint: "https://idp.example.com/realms/basyx/protocol/openid-connect/token"
+      clientId: "basyx-submodel-repository"
+      clientSecretPath: "/run/secrets/token-exchange-client-secret"
+      targetAudience: "delegation-target"
+      scopes:
+        - "operation:invoke"
+```
+
+The equivalent environment variables are `GENERAL_DELEGATION_AUTHMODE` and `GENERAL_DELEGATION_TOKENEXCHANGE_TOKENENDPOINT`, `_CLIENTID`, `_CLIENTSECRET`, `_CLIENTSECRETPATH`, `_TARGETAUDIENCE` and `_SCOPES` (comma separated). The service refuses to start when `tokenExchange` settings are present without `authMode: exchange`, or when exchange mode lacks an `https` token endpoint, a `clientId` or a non-empty client secret. The client authenticates at the token endpoint with HTTP Basic authentication, requests an access token, and accepts only a response whose `issued_token_type` is an access token and whose `token_type` is `Bearer`. Redirects from the token endpoint are not followed. The secret is read from `clientSecretPath` when it is set, even if `clientSecret` is also set; the file is read again for every exchange, so a rotated secret takes effect without a restart, and one terminal LF or CRLF is removed. The exchange shares the invocation's `clientTimeoutDuration` with the delegated call. Errors returned to the caller name only the HTTP status and a standard OAuth error code from the token endpoint, never its response body.
+
 AASX request bodies and generated specification parts use transaction-scoped PostgreSQL large objects for seekable staging; no writable local temporary directory is required. Package parts, attachments, thumbnails, and generated AASX output are streamed. The parsed AAS object model remains in memory because the current AAS SDK requires an in-memory model representation.
 
 - `POST /upload`
