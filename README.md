@@ -267,7 +267,7 @@ general:
 
 The Submodel Repository's `general.delegatedOperationResponseMaxSizeBytes` limits the JSON response read from a delegated Operation, for both synchronous and asynchronous invocation. Its default is 1 MiB (1048576 bytes). Set a positive byte count in the service configuration or via `GENERAL_DELEGATEDOPERATIONRESPONSEMAXSIZEBYTES` to allow larger results. The repository buffers the delegated response in memory, so choose a limit appropriate for the deployment. This setting does not affect File element attachment downloads.
 
-`general.delegation.authMode` selects the `Authorization` header that the Submodel Repository sends to a delegated Operation, for both synchronous and asynchronous invocation:
+`general.delegation.authMode` selects the `Authorization` header sent to a delegated Operation, for both synchronous and asynchronous invocation. It applies wherever Operations are invoked: the Submodel Repository, the AAS Repository and the AAS Environment.
 
 - `forward` passes the caller's `Authorization` header on unchanged. This is also the behavior when `authMode` is empty and no `general.delegation.tokenExchange` setting is present, so existing deployments keep working without changes.
 - `none` sends no `Authorization` header.
