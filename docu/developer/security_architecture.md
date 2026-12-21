@@ -552,7 +552,7 @@ leaves out ConceptDescriptions it cannot read. Give every repository that
 serves `/serialization` the same rules for `$aas`, `$sm`, and `$cd`, and
 review existing `ROUTE` grants before upgrading. Without ABAC,
 `/serialization` on any repository exports every shell and Submodel whose
-identifier the caller knows, so enable ABAC on repositories that callers can
+identifier the caller knows and every ConceptDescription they reference, so enable ABAC on repositories that callers can
 reach or block `/serialization` at the ingress.
 
 Serialization applies `READ` formulas and filters before encoding JSON, XML,
