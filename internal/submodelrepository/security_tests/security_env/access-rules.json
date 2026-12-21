@@ -69,7 +69,8 @@
       { "name": "match_siblings_submodel_routes", "objects": [
         { "ROUTE": "/submodels/dXJuOmJhc3l4OnNlY3VyaXR5Om1hdGNoLXNpYmxpbmdzOnNhbWUtaXRlbQ" },
         { "ROUTE": "/submodels/dXJuOmJhc3l4OnNlY3VyaXR5Om1hdGNoLXNpYmxpbmdzOmRpZmZlcmVudC1pdGVtcw" }
-      ]}
+      ]},
+      { "name": "serialization_visible_identifiable", "objects": [ { "IDENTIFIABLE": "$sm(\"urn:basyx:security:serialization:visible\")" } ] }
     ],
 
     "DEFACLS": [
@@ -230,7 +231,8 @@
       { "USEACL": "delete_role", "USEOBJECTS": [ "demo_file_attachment_route" ], "USEFORMULA": "editor_any_sme_nonexistent_semanticid" },
 
       { "USEACL": "delete_role", "USEOBJECTS": [ "relationship_referable" ], "USEFORMULA": "editor_only" },
-      { "USEACL": "read_role", "USEOBJECTS": [ "match_siblings_submodel_routes" ], "USEFORMULA": "editor_match_sibling_batch_ready" }
+      { "USEACL": "read_role", "USEOBJECTS": [ "match_siblings_submodel_routes" ], "USEFORMULA": "editor_match_sibling_batch_ready" },
+      { "USEACL": "read_member", "USEOBJECTS": [ "serialization_visible_identifiable" ], "USEFORMULA": "viewer_member", "FILTERLIST": [ { "FRAGMENT": "$sm#semanticId", "CONDITION": { "$boolean": false } } ] }
     ]
   }
 }
