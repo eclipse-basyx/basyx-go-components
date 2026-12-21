@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -99,7 +100,7 @@ func exchangedAuthorization(ctx context.Context, cfg common.DelegationTokenExcha
 
 	clientSecret, err := common.ResolveDelegationClientSecret(cfg)
 	if err != nil {
-		slog.ErrorContext(ctx, "token exchange client secret is unavailable", "error.code", "SMREPO-TOKEXCH-CLIENTSECRET")
+		slog.ErrorContext(ctx, "token exchange client secret is unavailable", "error.code", "SMREPO-TOKEXCH-CLIENTSECRET", "error", withoutPath(err))
 		return "", errors.New("SMREPO-TOKEXCH-CLIENTSECRET token exchange client secret is unavailable")
 	}
 
@@ -144,10 +145,20 @@ func performTokenExchange(ctx context.Context, cfg common.DelegationTokenExchang
 
 func tokenEndpointRequestError(ctx context.Context, err error) error {
 	slog.WarnContext(ctx, "token exchange request failed", "error.code", "SMREPO-TOKEXCH-HTTPREQ", "error", err)
-	if errors.Is(err, context.DeadlineExceeded) {
+	// Only the invocation deadline is an operation timeout; the exchange's own cap is a failure.
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("SMREPO-TOKEXCH-HTTPREQ token endpoint request timed out: %w", context.DeadlineExceeded)
 	}
 	return errors.New("SMREPO-TOKEXCH-HTTPREQ token endpoint request failed")
+}
+
+// withoutPath keeps the cause of a file error but drops the local path.
+func withoutPath(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
 }
 
 // buildTokenExchangeForm assembles the RFC 8693 request parameters.

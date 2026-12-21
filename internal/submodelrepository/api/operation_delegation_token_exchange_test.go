@@ -157,6 +157,7 @@ func TestResolveOutboundAuthorizationExchangesToken(t *testing.T) {
 }
 
 func TestDelegatedOperationAuthorizationModes(t *testing.T) {
+	tokenServer := newTokenExchangeTestServer(t, respondTokenExchange(http.StatusOK, tokenExchangeTestSuccess))
 	target, _, authorization := newCapturingDelegationTarget(t)
 	tests := []struct {
 		name     string
@@ -166,6 +167,7 @@ func TestDelegatedOperationAuthorizationModes(t *testing.T) {
 		{name: "legacy default forwards", cfg: common.DelegationConfig{}, expected: "Bearer caller"},
 		{name: "forward", cfg: common.DelegationConfig{AuthMode: common.DelegationAuthModeForward}, expected: "Bearer caller"},
 		{name: "none omits header", cfg: common.DelegationConfig{AuthMode: common.DelegationAuthModeNone}, expected: ""},
+		{name: "exchange sends exchanged token", cfg: common.DelegationConfig{AuthMode: common.DelegationAuthModeExchange, TokenExchange: exchangeConfig(tokenServer.URL)}, expected: "Bearer exchanged-token"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -280,6 +282,16 @@ func TestInvokePreparedOperationHidesTokenEndpointErrorBody(t *testing.T) {
 	require.Contains(t, string(body), "invalid_grant")
 	require.NotContains(t, string(body), tokenExchangeTestMarker)
 	require.Zero(t, targetCalls.Load())
+}
+
+func TestTokenExchangeOwnTimeoutIsNotAnOperationTimeout(t *testing.T) {
+	err := tokenEndpointRequestError(t.Context(), context.DeadlineExceeded)
+	require.NotErrorIs(t, err, context.DeadlineExceeded)
+
+	expired, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	<-expired.Done()
+	require.ErrorIs(t, tokenEndpointRequestError(expired, context.DeadlineExceeded), context.DeadlineExceeded)
 }
 
 func TestInvokePreparedOperationSharesTimeoutWithTokenExchange(t *testing.T) {
