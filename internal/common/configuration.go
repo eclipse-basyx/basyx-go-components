@@ -439,27 +439,45 @@ type CorsConfig struct {
 	AllowCredentials bool     `mapstructure:"allowCredentials" yaml:"allowCredentials"` // Allow credentials in requests
 }
 
+// DelegationTokenExchangeConfig holds the OAuth 2.0 Token Exchange (RFC 8693)
+// settings used when general.delegation.authMode is "exchange".
+type DelegationTokenExchangeConfig struct {
+	TokenEndpoint    string   `mapstructure:"tokenEndpoint" yaml:"tokenEndpoint" json:"tokenEndpoint"`          // HTTPS token endpoint URL
+	ClientID         string   `mapstructure:"clientId" yaml:"clientId" json:"clientId"`                         // OAuth2 client_id used to authenticate the exchange request
+	ClientSecret     string   `mapstructure:"clientSecret" yaml:"clientSecret" json:"clientSecret"`             // OAuth2 client_secret (inline); prefer clientSecretPath in production
+	ClientSecretPath string   `mapstructure:"clientSecretPath" yaml:"clientSecretPath" json:"clientSecretPath"` // File containing the client_secret; takes priority over ClientSecret and is re-read on every exchange
+	TargetAudience   string   `mapstructure:"targetAudience" yaml:"targetAudience" json:"targetAudience"`       // "audience" parameter sent in the exchange request
+	Scopes           []string `mapstructure:"scopes" yaml:"scopes" json:"scopes"`                               // Optional scope list to request; omit to inherit the subject token's scopes
+}
+
+// DelegationConfig groups all operation-delegation settings.
+type DelegationConfig struct {
+	AuthMode      string                        `mapstructure:"authMode" yaml:"authMode" json:"authMode"` // forward, exchange or none; empty means forward when no token exchange settings are present
+	TokenExchange DelegationTokenExchangeConfig `mapstructure:"tokenExchange" yaml:"tokenExchange" json:"tokenExchange"`
+}
+
 // GeneralConfig contains non-domain-specific configuration.
 type GeneralConfig struct {
-	EnableImplicitCasts                    bool     `mapstructure:"enableImplicitCasts" yaml:"enableImplicitCasts" json:"enableImplicitCasts"`                                                          // Enable implicit casts during backend simplification
-	EnableDescriptorDebug                  bool     `mapstructure:"enableDescriptorDebug" yaml:"enableDescriptorDebug" json:"enableDescriptorDebug"`                                                    // Enable descriptor query debug output
-	DiscoveryIntegration                   bool     `mapstructure:"discoveryIntegration" yaml:"discoveryIntegration" json:"discoveryIntegration"`                                                       // Enable integration with discovery aas_identifier linking
-	EnableCustomMiddlewareHeaderInjection  bool     `mapstructure:"enableCustomMiddlewareHeaderInjection" yaml:"enableCustomMiddlewareHeaderInjection" json:"enableCustomMiddlewareHeaderInjection"`    // Enable custom security middleware header injections
-	SupportsSingularSupplementalSemanticId bool     `mapstructure:"supportsSingularSupplementalSemanticId" yaml:"supportsSingularSupplementalSemanticId" json:"supportsSingularSupplementalSemanticId"` // Use singular supplementalSemanticId for SubmodelDescriptor I/O
-	AASRegistryIntegration                 bool     `mapstructure:"aasRegistryIntegration" yaml:"aasRegistryIntegration" json:"aasRegistryIntegration"`                                                 // Enable AAS repository -> registry descriptor synchronization
-	SubmodelRegistryIntegration            bool     `mapstructure:"submodelRegistryIntegration" yaml:"submodelRegistryIntegration" json:"submodelRegistryIntegration"`                                  // Enable Submodel repository -> registry descriptor synchronization
-	ExternalURL                            string   `mapstructure:"externalUrl" yaml:"externalUrl" json:"externalUrl"`                                                                                  // Public base URL(s) used for registry synchronization endpoint generation
-	TrustProxyHeaders                      bool     `mapstructure:"trustProxyHeaders" yaml:"trustProxyHeaders" json:"trustProxyHeaders"`                                                                // Trust Forwarded/X-Forwarded-* headers when request source matches trustedProxyCIDRs
-	TrustedProxyCIDRs                      []string `mapstructure:"trustedProxyCIDRs" yaml:"trustedProxyCIDRs" json:"trustedProxyCIDRs"`                                                                // CIDR allowlist for proxy source addresses eligible to provide forwarded headers
-	UploadMaxSizeBytes                     int64    `mapstructure:"uploadMaxSizeBytes" yaml:"uploadMaxSizeBytes" json:"uploadMaxSizeBytes"`                                                             // Maximum uploaded file content size in bytes
-	DelegatedResponseMaxBytes              int64    `mapstructure:"delegatedOperationResponseMaxSizeBytes" yaml:"delegatedOperationResponseMaxSizeBytes" json:"delegatedOperationResponseMaxSizeBytes"`
-	AASXMaxPartCount                       int      `mapstructure:"aasxMaxPartCount" yaml:"aasxMaxPartCount" json:"aasxMaxPartCount"`                                        // Maximum non-directory entries in an AASX package
-	AASXMaxOPCMetadataSizeBytes            int64    `mapstructure:"aasxMaxOPCMetadataSizeBytes" yaml:"aasxMaxOPCMetadataSizeBytes" json:"aasxMaxOPCMetadataSizeBytes"`       // Maximum combined expanded OPC metadata size
-	AASXMaxPartExpandedSizeBytes           int64    `mapstructure:"aasxMaxPartExpandedSizeBytes" yaml:"aasxMaxPartExpandedSizeBytes" json:"aasxMaxPartExpandedSizeBytes"`    // Maximum expanded size of one AASX payload part
-	AASXMaxTotalExpandedSizeBytes          int64    `mapstructure:"aasxMaxTotalExpandedSizeBytes" yaml:"aasxMaxTotalExpandedSizeBytes" json:"aasxMaxTotalExpandedSizeBytes"` // Maximum combined expanded AASX payload size
-	AASXMaxThumbnailSizeBytes              int64    `mapstructure:"aasxMaxThumbnailSizeBytes" yaml:"aasxMaxThumbnailSizeBytes" json:"aasxMaxThumbnailSizeBytes"`             // Maximum expanded size of an AASX thumbnail
-	AASPreconfigPaths                      []string `mapstructure:"aasPreconfigPaths" yaml:"aasPreconfigPaths" json:"aasPreconfigPaths"`                                     // Files/directories loaded at startup for AAS preconfiguration
-	BulkBatchLimit                         int      `mapstructure:"bulkBatchLimit" yaml:"bulkBatchLimit" json:"bulkBatchLimit"`                                              // Maximum row count per generated bulk SQL statement
+	EnableImplicitCasts                    bool             `mapstructure:"enableImplicitCasts" yaml:"enableImplicitCasts" json:"enableImplicitCasts"`                                                          // Enable implicit casts during backend simplification
+	EnableDescriptorDebug                  bool             `mapstructure:"enableDescriptorDebug" yaml:"enableDescriptorDebug" json:"enableDescriptorDebug"`                                                    // Enable descriptor query debug output
+	DiscoveryIntegration                   bool             `mapstructure:"discoveryIntegration" yaml:"discoveryIntegration" json:"discoveryIntegration"`                                                       // Enable integration with discovery aas_identifier linking
+	EnableCustomMiddlewareHeaderInjection  bool             `mapstructure:"enableCustomMiddlewareHeaderInjection" yaml:"enableCustomMiddlewareHeaderInjection" json:"enableCustomMiddlewareHeaderInjection"`    // Enable custom security middleware header injections
+	SupportsSingularSupplementalSemanticId bool             `mapstructure:"supportsSingularSupplementalSemanticId" yaml:"supportsSingularSupplementalSemanticId" json:"supportsSingularSupplementalSemanticId"` // Use singular supplementalSemanticId for SubmodelDescriptor I/O
+	AASRegistryIntegration                 bool             `mapstructure:"aasRegistryIntegration" yaml:"aasRegistryIntegration" json:"aasRegistryIntegration"`                                                 // Enable AAS repository -> registry descriptor synchronization
+	SubmodelRegistryIntegration            bool             `mapstructure:"submodelRegistryIntegration" yaml:"submodelRegistryIntegration" json:"submodelRegistryIntegration"`                                  // Enable Submodel repository -> registry descriptor synchronization
+	ExternalURL                            string           `mapstructure:"externalUrl" yaml:"externalUrl" json:"externalUrl"`                                                                                  // Public base URL(s) used for registry synchronization endpoint generation
+	TrustProxyHeaders                      bool             `mapstructure:"trustProxyHeaders" yaml:"trustProxyHeaders" json:"trustProxyHeaders"`                                                                // Trust Forwarded/X-Forwarded-* headers when request source matches trustedProxyCIDRs
+	TrustedProxyCIDRs                      []string         `mapstructure:"trustedProxyCIDRs" yaml:"trustedProxyCIDRs" json:"trustedProxyCIDRs"`                                                                // CIDR allowlist for proxy source addresses eligible to provide forwarded headers
+	UploadMaxSizeBytes                     int64            `mapstructure:"uploadMaxSizeBytes" yaml:"uploadMaxSizeBytes" json:"uploadMaxSizeBytes"`                                                             // Maximum uploaded file content size in bytes
+	DelegatedResponseMaxBytes              int64            `mapstructure:"delegatedOperationResponseMaxSizeBytes" yaml:"delegatedOperationResponseMaxSizeBytes" json:"delegatedOperationResponseMaxSizeBytes"`
+	Delegation                             DelegationConfig `mapstructure:"delegation" yaml:"delegation" json:"delegation"`                                                          // Operation delegation settings including optional token exchange
+	AASXMaxPartCount                       int              `mapstructure:"aasxMaxPartCount" yaml:"aasxMaxPartCount" json:"aasxMaxPartCount"`                                        // Maximum non-directory entries in an AASX package
+	AASXMaxOPCMetadataSizeBytes            int64            `mapstructure:"aasxMaxOPCMetadataSizeBytes" yaml:"aasxMaxOPCMetadataSizeBytes" json:"aasxMaxOPCMetadataSizeBytes"`       // Maximum combined expanded OPC metadata size
+	AASXMaxPartExpandedSizeBytes           int64            `mapstructure:"aasxMaxPartExpandedSizeBytes" yaml:"aasxMaxPartExpandedSizeBytes" json:"aasxMaxPartExpandedSizeBytes"`    // Maximum expanded size of one AASX payload part
+	AASXMaxTotalExpandedSizeBytes          int64            `mapstructure:"aasxMaxTotalExpandedSizeBytes" yaml:"aasxMaxTotalExpandedSizeBytes" json:"aasxMaxTotalExpandedSizeBytes"` // Maximum combined expanded AASX payload size
+	AASXMaxThumbnailSizeBytes              int64            `mapstructure:"aasxMaxThumbnailSizeBytes" yaml:"aasxMaxThumbnailSizeBytes" json:"aasxMaxThumbnailSizeBytes"`             // Maximum expanded size of an AASX thumbnail
+	AASPreconfigPaths                      []string         `mapstructure:"aasPreconfigPaths" yaml:"aasPreconfigPaths" json:"aasPreconfigPaths"`                                     // Files/directories loaded at startup for AAS preconfiguration
+	BulkBatchLimit                         int              `mapstructure:"bulkBatchLimit" yaml:"bulkBatchLimit" json:"bulkBatchLimit"`                                              // Maximum row count per generated bulk SQL statement
 }
 
 // OIDCProviderConfig contains OpenID Connect authentication provider settings.
@@ -675,6 +693,9 @@ func validateGeneralConfig(cfg *Config) error {
 	}
 	if cfg.General.DelegatedResponseMaxBytes <= 0 || cfg.General.DelegatedResponseMaxBytes == math.MaxInt64 {
 		return fmt.Errorf("CONFIG-GENERAL-DELEGATEDRESPONSEMAXSIZE general.delegatedOperationResponseMaxSizeBytes must be between 1 and %d", int64(math.MaxInt64-1))
+	}
+	if err := validateDelegationConfig(cfg.General.Delegation); err != nil {
+		return err
 	}
 	if cfg.General.AASXMaxPartCount <= 0 {
 		return fmt.Errorf("CONFIG-GENERAL-AASXPARTCOUNT general.aasxMaxPartCount must be greater than 0")
@@ -1438,6 +1459,13 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("general.trustedProxyCIDRs", DefaultConfig.GeneralTrustedProxyCIDRs)
 	v.SetDefault("general.uploadMaxSizeBytes", DefaultConfig.GeneralUploadMaxSizeBytes)
 	v.SetDefault("general.delegatedOperationResponseMaxSizeBytes", DefaultConfig.GeneralDelegatedResponseMaxBytes)
+	v.SetDefault("general.delegation.authMode", "")
+	v.SetDefault("general.delegation.tokenExchange.tokenEndpoint", "")
+	v.SetDefault("general.delegation.tokenExchange.clientId", "")
+	v.SetDefault("general.delegation.tokenExchange.clientSecret", "")
+	v.SetDefault("general.delegation.tokenExchange.clientSecretPath", "")
+	v.SetDefault("general.delegation.tokenExchange.targetAudience", "")
+	v.SetDefault("general.delegation.tokenExchange.scopes", []string{})
 	v.SetDefault("general.aasxMaxPartCount", DefaultConfig.GeneralAASXMaxPartCount)
 	v.SetDefault("general.aasxMaxOPCMetadataSizeBytes", DefaultConfig.GeneralAASXMaxOPCMetadataSizeBytes)
 	v.SetDefault("general.aasxMaxPartExpandedSizeBytes", DefaultConfig.GeneralAASXMaxPartExpandedSizeBytes)

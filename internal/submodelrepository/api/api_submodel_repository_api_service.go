@@ -2341,6 +2341,10 @@ func invokePreparedOperation(
 	delegatedInput []types.IOperationVariable,
 	operation string,
 ) (gen.ImplResponse, error) {
+	// One deadline covers the token exchange and the delegated call.
+	ctx, cancel := context.WithTimeout(ctx, prepared.timeout)
+	defer cancel()
+
 	statusCode, delegatedBody, delegateErr := doDelegatedOperationCall(ctx, prepared.delegationURL, delegatedInput, prepared.timeout)
 	if delegateErr != nil {
 		slog.ErrorContext(ctx, "delegated operation invocation failed", "error.code", "SMREPO-INVOKEOP-DELEGATE", "error", delegateErr)

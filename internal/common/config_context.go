@@ -95,6 +95,16 @@ func DelegatedResponseMaxBytesFromContext(ctx context.Context) int64 {
 	return cfg.General.DelegatedResponseMaxBytes
 }
 
+// DelegationConfigFromContext returns the operation delegation settings from
+// the request config, or the zero value (forward mode) when none is present.
+func DelegationConfigFromContext(ctx context.Context) DelegationConfig {
+	cfg, ok := ConfigFromContext(ctx)
+	if !ok || cfg == nil {
+		return DelegationConfig{}
+	}
+	return cfg.General.Delegation
+}
+
 // PaginationFromContext returns the configured page size limits.
 //
 // The function reads the request config from the context and falls back to the
