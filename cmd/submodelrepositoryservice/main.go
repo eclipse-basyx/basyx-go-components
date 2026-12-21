@@ -39,7 +39,6 @@ import (
 	aasregistrydb "github.com/eclipse-basyx/basyx-go-components/internal/aasregistry/persistence"
 	aasrepositorydb "github.com/eclipse-basyx/basyx-go-components/internal/aasrepository/persistence"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
-	"github.com/eclipse-basyx/basyx-go-components/internal/common/binarycontent"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/eventfeed"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/eventfeedsetup"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
@@ -232,8 +231,9 @@ func runServer(ctx context.Context, configPath string) error {
 	abacpolicy.RegisterManagementRoutesIfEnabled(cfg, apiRouter, abacRepo, "submodelrepositoryservice")
 	rebac.ExemptManagementMutationRoutes(versioningGuard, rebacRuntime, rebac.KindSubmodel)
 	rebac.RegisterManagementRoutes(apiRouter, rebacRuntime, rebac.KindSubmodel)
+	uploadStager := aasenvironment.NewRepositoryUploadStager(sharedDB)
 	if cfg.Server.VerificationEndpointAvailable {
-		common.AddVerificationEndpoint(apiRouter, cfg, binarycontent.NewStager(sharedDB))
+		common.AddVerificationEndpoint(apiRouter, cfg, uploadStager)
 	}
 
 	for operation, rt := range smCtrl.Routes() {
@@ -245,7 +245,7 @@ func runServer(ctx context.Context, configPath string) error {
 		apiRouter.Method(rt.Method, rt.Pattern, conditionalGuard.Wrap(rt.Pattern, rt.HandlerFunc))
 	}
 
-	aasenvironment.RegisterRepositorySerializationAPI(apiRouter, persistence)
+	aasenvironment.RegisterRepositorySerializationAPI(apiRouter, persistence, uploadStager)
 	eventFeedModule.RegisterRoutes(apiRouter)
 
 	// Mount protected API under base path
