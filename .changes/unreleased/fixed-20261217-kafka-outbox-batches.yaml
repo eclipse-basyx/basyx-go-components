@@ -1,7 +1,0 @@
-kind: fixed
-body: Kafka outbox workers can deliver events for up to eight independent keys per transaction while preserving order within each key.
-time: 2026-12-17T21:54:44.646067+01:00
-custom:
-    Impact: Low
-    PullRequest: 1010
-    SecurityImpact: None.

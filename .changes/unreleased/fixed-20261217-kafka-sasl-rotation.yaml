@@ -1,7 +1,0 @@
-kind: fixed
-body: Kafka reads username and password files on each SASL authentication attempt. After a credential rotation, pending events can resume delivery without restarting BaSyx.
-time: 2026-12-17T23:56:03.269015+01:00
-custom:
-    Impact: Low
-    PullRequest: 1012
-    SecurityImpact: New SASL sessions no longer reuse cached file credentials. Existing sessions remain active until reauthentication or disconnect.

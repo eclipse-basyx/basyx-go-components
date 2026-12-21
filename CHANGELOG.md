@@ -8,6 +8,83 @@ Each entry states whether users need to take action and records the security
 consequence separately. High-impact entries require an API, configuration,
 policy, or deployment update. Low-impact entries do not require migration.
 
+## v1.1.8 (2026-12-21)
+
+Changes since [v1.1.7](https://github.com/eclipse-basyx/basyx-go-components/compare/v1.1.7...v1.1.8).
+
+### Added
+
+* **Low impact** — Delegated operation invocations can now use OAuth 2.0 Token Exchange (RFC 8693). The new `general.delegation.authMode` setting selects `forward` (send the caller's `Authorization` header unchanged), `exchange` (exchange the caller's bearer token at `general.delegation.tokenExchange.tokenEndpoint` and send the issued access token) or `none` (send no `Authorization` header). Exchange mode authenticates with `clientId` and a secret from `clientSecretPath` or `clientSecret`, can request a `targetAudience` and `scopes`, and shares the invocation timeout with the delegated call. The secret file is read again on every exchange, so rotation needs no restart. Deployments without any of these settings keep forwarding the caller's header as before. The service refuses to start when token exchange settings are present without `authMode: exchange` or are incomplete. ([#978](https://github.com/eclipse-basyx/basyx-go-components/pull/978))
+  * **Security:** Delegation targets can receive a token restricted to a configured audience and scopes instead of the caller's original token. In exchange mode a missing bearer token or a failed exchange stops the invocation before the delegation target is contacted, with no fallback to the original token. The token endpoint must use HTTPS, redirects are not followed, client credentials are form-encoded for Basic authentication, and only a `Bearer` access token is accepted. Errors expose only the HTTP status and a standard OAuth error code, never the token endpoint's response body or the secret file path.
+
+* **Low impact** — Operators can use amqpoutbox to preview pending AMQP deliveries, retry them at a corrected address or confirm their permanent removal. ([#1008](https://github.com/eclipse-basyx/basyx-go-components/pull/1008))
+  * **Security:** The command uses PostgreSQL permissions directly. Limit UPDATE and DELETE privileges to trusted operators.
+
+* **High impact** — The standalone AAS, submodel and concept description repositories now serve GET /serialization like the AAS environment. They read shells, submodels and concept descriptions from the shared BaSyx database, so all repositories must use the same database. ([#1016](https://github.com/eclipse-basyx/basyx-go-components/pull/1016))
+  * **Security:** Each repository's access rules now decide access to shells, submodels and concept descriptions for /serialization, also for the types it does not store. A broad rule, such as a READ grant on ROUTE "*" in the Concept Description Repository, now also exposes the shells and submodels the other repositories store. Review the rules of every repository before upgrading and give all of them the same rules for $aas, $sm and $cd. Rules without a grant for a type refuse requested shells or submodels of that type and leave out its concept descriptions. Without ABAC, /serialization on any repository exports every shell and submodel whose identifier the caller knows and every concept description they reference, so enable ABAC on repositories that callers can reach or block /serialization at the ingress.
+
+
+### Changed
+
+* **Low impact** — The repository follows the REUSE specification and has NOTICE.md, SECURITY.md, CONTRIBUTING.md and CODE_OF_CONDUCT.md. The license of every file is given in REUSE.toml or its header, and the IDTA specifications and Submodel Templates keep CC-BY-4.0. The service images contain LICENSE and NOTICE.md under /licenses, and the license and notice files of Go and the modules built into them under /licenses/third-party. The OpenAPI document of the DPP API now declares MIT instead of Apache-2.0. ([#995](https://github.com/eclipse-basyx/basyx-go-components/pull/995))
+  * **Security:** None.
+
+* **Low impact** — AMQP sinks now connect in the background at startup and reconnect while the outbox is empty. Operators can check the connection in RabbitMQ before sending the first event. ([#1007](https://github.com/eclipse-basyx/basyx-go-components/pull/1007))
+  * **Security:** None.
+
+* **Medium impact** — GET /serialization without an Accept header, or with a wildcard such as */*, now returns the AASX package as application/aas+zip, the AASX media type of Part 5 and of the Part 2 V3.2 OpenAPI. It used to answer application/aasx+xml. The package content is unchanged. Clients that check the response Content-Type, or need the old type, should send Accept application/aasx+xml explicitly. ([#1016](https://github.com/eclipse-basyx/basyx-go-components/pull/1016))
+  * **Security:** None.
+
+
+### Fixed
+
+* **Low impact** — A PUT of a Submodel element whose body changes its idShort no longer fails with 500 when ABAC is enforced. The access check after the write now uses the renamed path, so the rename succeeds when the renamed element matches the rules and is denied with 403 otherwise. ([#991](https://github.com/eclipse-basyx/basyx-go-components/pull/991))
+  * **Security:** None.
+
+* **Low impact** — The AMQP publisher backs off between failed connection attempts for one second to one minute. Outbox workers pause before claiming more events. A single delivery timeout keeps the shared connection open. The publisher closes it if 64 deliveries remain unconfirmed. A rejected destination no longer disconnects other senders on a healthy session. Messages that exceed the negotiated size limit now report AMQP-PUBLISH-SIZE. ([#993](https://github.com/eclipse-basyx/basyx-go-components/pull/993))
+  * **Security:** None.
+
+* **High impact** — Logical $match in query conditions and ABAC formulas now matches sibling Submodel Elements within one list item, including nested lists. Shell queries keep the list and its Submodel conditions together. Queries with incompatible SME paths return HTTP 422. Before upgrading, replace $match with $and for independent paths, including mixed fixed and wildcard indices. ([#994](https://github.com/eclipse-basyx/basyx-go-components/pull/994))
+  * **Security:** Check ABAC policies before upgrading. A sibling $match can now permit access when one item satisfies all terms. A negated match can stop permitting access. Policies with incompatible list paths fail validation on load, including stored policies.
+
+* **Low impact** — Idle outbox workers now check the earliest retry for each sink without scanning every ordering key. ([#1009](https://github.com/eclipse-basyx/basyx-go-components/pull/1009))
+  * **Security:** None.
+
+* **Low impact** — Kafka outbox workers can deliver events for up to eight independent keys per transaction while preserving order within each key. ([#1010](https://github.com/eclipse-basyx/basyx-go-components/pull/1010))
+  * **Security:** None.
+
+* **High impact** — Stop services sharing the database, take a restorable backup and run the Configuration Service for schema v1.2.6. Replace the amqpoutbox binary and update its database grants. AMQP, MQTT and Kafka workers now release database connections before waiting for broker acknowledgements. Another worker can retry abandoned deliveries after the 30-second claim expires. ([#1011](https://github.com/eclipse-basyx/basyx-go-components/pull/1011))
+  * **Security:** None.
+
+* **Low impact** — Kafka reads username and password files on each SASL authentication attempt. After a credential rotation, pending events can resume delivery without restarting BaSyx. ([#1012](https://github.com/eclipse-basyx/basyx-go-components/pull/1012))
+  * **Security:** New SASL sessions no longer reuse cached file credentials. Existing sessions remain active until reauthentication or disconnect.
+
+* **Low impact** — /upload, /upload-async and /verify now accept AASX packages sent as application/aas+zip, application/asset-administration-shell-package, application/asset-administration-shell-package+xml and application/asset-administration-shell-package+json, the types /serialization returns, so an export can be sent back with its own Content-Type. /serialization also accepts application/asset-administration-shell-package. All four endpoints share one list of AASX media types, which still includes the earlier aliases. ([#1016](https://github.com/eclipse-basyx/basyx-go-components/pull/1016))
+  * **Security:** None.
+
+
+### Security
+
+* **Medium impact** — Collection pagination now respects READ policies for cursor anchors and paged Shell Submodel references. ([#986](https://github.com/eclipse-basyx/basyx-go-components/pull/986))
+  * **Security:** CVE-2026-146853. With READ policies that restrict resources or links, pages could disclose protected identifiers or references. Upgrade to Eclipse BaSyx Go Components v1.1.7. https://github.com/eclipse-basyx/basyx-go-components/security/advisories/GHSA-8j8w-v7v6-7cr5
+
+* **Medium impact** — Affected child-collection reads now return the same 404 for hidden and missing parents, without a cache validator. ([#986](https://github.com/eclipse-basyx/basyx-go-components/pull/986))
+  * **Security:** CVE-2026-147461. When a caller could address a child collection while lacking parent READ access, the response could reveal that the parent existed. Upgrade to Eclipse BaSyx Go Components v1.1.7. https://github.com/eclipse-basyx/basyx-go-components/security/advisories/GHSA-m435-666m-qc6g
+
+* **Low impact** — The Registry now authorizes and deletes the same embedded Submodel Descriptor when stored siblings share an identifier. ([#986](https://github.com/eclipse-basyx/basyx-go-components/pull/986))
+  * **Security:** CVE-2026-149234. With historical duplicate child identifiers and a policy distinguishing those children, deletion could remove a protected descriptor. Upgrade to Eclipse BaSyx Go Components v1.1.7. https://github.com/eclipse-basyx/basyx-go-components/security/advisories/GHSA-rxjf-p8v6-7f5j
+
+* **Medium impact** — Nested READ results now honor field masks in path listings, generated semantic references, and nested response fields. ([#986](https://github.com/eclipse-basyx/basyx-go-components/pull/986))
+  * **Security:** CVE-2026-149715. With READ policies that mask nested data, some representations could expose protected paths, keys, or fields. Upgrade to Eclipse BaSyx Go Components v1.1.7. https://github.com/eclipse-basyx/basyx-go-components/security/advisories/GHSA-gm52-qwv4-vqmm
+
+* **Medium impact** — Discovery now evaluates conditional write policies against the asset links affected by a change. ([#986](https://github.com/eclipse-basyx/basyx-go-components/pull/986))
+  * **Security:** CVE-2026-149717. With conditional Discovery write policies, callers could alter asset links outside their grant. Upgrade to Eclipse BaSyx Go Components v1.1.7. https://github.com/eclipse-basyx/basyx-go-components/security/advisories/GHSA-25hj-g585-g7vc
+
+* **Medium impact** — Conditional Shell and Submodel write denials now use consistent responses when the target is missing or hidden. ([#986](https://github.com/eclipse-basyx/basyx-go-components/pull/986))
+  * **Security:** CVE-2026-149714. With conditional write policies, denied writes could reveal whether a protected Shell or Submodel exists. Upgrade to Eclipse BaSyx Go Components v1.1.7. https://github.com/eclipse-basyx/basyx-go-components/security/advisories/GHSA-w487-5hgq-jghg
+
+* **Medium impact** — Dated Digital Product Passport reads can no longer return the current passport. ([#986](https://github.com/eclipse-basyx/basyx-go-components/pull/986))
+  * **Security:** CVE-2026-149716. A caller authorized for historical Digital Product Passport reads could receive the current passport despite a policy that denies current access. Upgrade to Eclipse BaSyx Go Components v1.1.7. https://github.com/eclipse-basyx/basyx-go-components/security/advisories/GHSA-6c4j-gggf-pj68
 ## v1.1.7 (2026-12-11)
 
 Changes since [v1.1.6](https://github.com/eclipse-basyx/basyx-go-components/compare/v1.1.6...v1.1.7).

@@ -1,7 +1,0 @@
-kind: changed
-body: AMQP sinks now connect in the background at startup and reconnect while the outbox is empty. Operators can check the connection in RabbitMQ before sending the first event.
-time: 2026-12-17T19:18:45.831592+01:00
-custom:
-    Impact: Low
-    PullRequest: 1007
-    SecurityImpact: None.

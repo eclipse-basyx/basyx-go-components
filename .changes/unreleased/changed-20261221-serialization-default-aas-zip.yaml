@@ -1,7 +1,0 @@
-kind: changed
-body: GET /serialization without an Accept header, or with a wildcard such as */*, now returns the AASX package as application/aas+zip, the AASX media type of Part 5 and of the Part 2 V3.2 OpenAPI. It used to answer application/aasx+xml. The package content is unchanged. Clients that check the response Content-Type, or need the old type, should send Accept application/aasx+xml explicitly.
-time: 2026-12-21T19:00:00.000000+01:00
-custom:
-    Impact: Medium
-    PullRequest: 1016
-    SecurityImpact: None.
