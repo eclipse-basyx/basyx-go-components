@@ -104,12 +104,15 @@ func TestValueOnlyNativeTypesPatchRejectsMismatchingPayloads(t *testing.T) {
 }
 
 func TestStringPatchUsesStoredPropertyType(t *testing.T) {
-	endpoint := createValueOnlyNativeTypesSubmodel(t)
-	endpoint = submodelRepositorySyncBaseURL + strings.TrimPrefix(endpoint, submodelRepositoryBaseURL)
-	path := endpoint + "/submodel-elements/Count/$value"
-	requireValueOnlyStatus(t, http.MethodPatch, path, "7", http.StatusNoContent)
-	requireValueOnlyStatus(t, http.MethodPatch, path, "not an integer", http.StatusBadRequest)
-	require.JSONEq(t, "7", string(requireValueOnlyStatus(t, http.MethodGet, path, nil, http.StatusOK)))
+	for _, base := range propertyPatchEndpoints() {
+		t.Run(base, func(t *testing.T) {
+			endpoint := createValueOnlyNativeTypesSubmodel(t)
+			path := base + strings.TrimPrefix(endpoint, submodelRepositoryBaseURL) + "/submodel-elements/Count/$value"
+			requireValueOnlyStatus(t, http.MethodPatch, path, "7", http.StatusNoContent)
+			requireValueOnlyStatus(t, http.MethodPatch, path, "not an integer", http.StatusBadRequest)
+			require.JSONEq(t, "7", string(requireValueOnlyStatus(t, http.MethodGet, path, nil, http.StatusOK)))
+		})
+	}
 }
 
 func TestValueOnlyNativeTypesPatchAppliesTypedValues(t *testing.T) {

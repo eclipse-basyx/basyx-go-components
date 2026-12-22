@@ -140,8 +140,17 @@ func (s conditionalSubmodel) inOrder(requests ...func() testenv.HTTPResult) []te
 	return results
 }
 
+func propertyPatchEndpoints() []string {
+	endpoints := []string{submodelRepositoryBaseURL}
+	if os.Getenv("BASYX_EXTERNAL_COMPOSE") != "1" {
+		// The standalone sync service shares the database but has history disabled.
+		endpoints = append(endpoints, submodelRepositorySyncBaseURL)
+	}
+	return endpoints
+}
+
 func TestStringPropertyPatchRevisions(t *testing.T) {
-	for _, base := range []string{submodelRepositoryBaseURL, submodelRepositorySyncBaseURL} {
+	for _, base := range propertyPatchEndpoints() {
 		t.Run(base, func(t *testing.T) {
 			sm := newConditionalSubmodel(t, "property-revisions")
 			sm.endpoint = base + "/submodels/" + common.EncodeString(sm.id)
