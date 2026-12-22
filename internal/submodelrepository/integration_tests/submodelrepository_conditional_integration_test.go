@@ -140,6 +140,32 @@ func (s conditionalSubmodel) inOrder(requests ...func() testenv.HTTPResult) []te
 	return results
 }
 
+func TestStringPropertyPatchRevisions(t *testing.T) {
+	for _, base := range []string{submodelRepositoryBaseURL, submodelRepositorySyncBaseURL} {
+		t.Run(base, func(t *testing.T) {
+			sm := newConditionalSubmodel(t, "property-revisions")
+			sm.endpoint = base + "/submodels/" + common.EncodeString(sm.id)
+			initial := sm.etag()
+			current := initial
+			for _, value := range []string{"first", "", "third"} {
+				response := sm.patchValue(value, nil)
+				require.Equal(t, http.StatusNoContent, response.Status, string(response.Body))
+				next := sm.etag()
+				require.NotEqual(t, current, next)
+				require.Equal(t, concurrencyPrefix(next), concurrencyPrefix(response.Header.Get("ETag")))
+				require.Equal(t, value, sm.value())
+				current = next
+			}
+
+			require.Equal(t, http.StatusPreconditionFailed, sm.patchValue("stale", map[string]string{"If-Match": initial}).Status)
+			requireValueOnlyStatus(t, http.MethodPatch, sm.endpoint+"/submodel-elements/Prop/$value", true, http.StatusBadRequest)
+			requireValueOnlyStatus(t, http.MethodPatch, sm.endpoint+"/submodel-elements/Missing/$value", "missing", http.StatusNotFound)
+			require.Equal(t, "third", sm.value())
+			require.Equal(t, current, sm.etag())
+		})
+	}
+}
+
 func TestConditionalUpdateLosesAgainstConcurrentUnconditionalUpdate(t *testing.T) {
 	submodel := newConditionalSubmodel(t, "race-update")
 	etag := submodel.etag()

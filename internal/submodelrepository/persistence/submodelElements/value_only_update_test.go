@@ -32,9 +32,27 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/conditional"
 	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/stretchr/testify/require"
 )
+
+func TestStringPropertyBatchLocksBeforeCheckingSchema(t *testing.T) {
+	t.Parallel()
+	ref := conditional.Ref(conditional.KindSubmodel, "urn:test")
+	value := TypedValue{Text: sql.NullString{String: "quoted'value", Valid: true}}
+	batch, err := stringPropertyBatch(ref, "Group.Prop", value)
+	require.NoError(t, err)
+	statements := batch.Statements()
+	require.Len(t, statements, 2)
+	require.Contains(t, statements[0].SQL, "FOR NO KEY UPDATE")
+	require.Contains(t, statements[1].SQL, `UPDATE "property_element"`)
+	require.Contains(t, statements[1].SQL, `INSERT INTO "resource_revision"`)
+	require.Contains(t, statements[1].SQL, "EXISTS")
+	require.NotContains(t, statements[1].SQL, value.Text.String)
+	require.Contains(t, statements[1].Args, value.Text.String)
+	require.Contains(t, statements[1].Args, "Group.Prop")
+}
 
 func TestBuildValueOnlySchemaQueryLoadsOnlyAddressedElements(t *testing.T) {
 	t.Parallel()

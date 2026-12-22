@@ -34,12 +34,18 @@ package submodelelements
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
 
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/conditional"
 	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
+	persistenceutils "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/utils"
+	"github.com/jackc/pgx/v5"
 )
 
 // PostgreSQLPropertyHandler handles persistence operations for Property submodel elements.
@@ -159,15 +165,77 @@ func (p PostgreSQLPropertyHandler) Update(submodelID string, idShortOrPath strin
 // UpdateValueOnly stores a decoded ValueOnly Property value.
 // A nil value clears the stored value.
 func (p PostgreSQLPropertyHandler) UpdateValueOnly(ctx context.Context, tx *sql.Tx, update gen.ValueOnlyUpdate) error {
-	patch, err := valueOnlyPatchAs[gen.PropertyValue](update)
-	if err != nil {
-		return err
-	}
-	typedValue, err := MapValueByType(patch.ValueType, patch.Value)
+	typedValue, err := propertyPatchValue(update)
 	if err != nil {
 		return err
 	}
 	return execValueOnlyUpdate(ctx, tx, "property_element", propertyValueRecord(typedValue), update.ElementID, "SMREPO-UPDPROPVALONLY")
+}
+
+func propertyPatchValue(update gen.ValueOnlyUpdate) (TypedValue, error) {
+	patch, err := valueOnlyPatchAs[gen.PropertyValue](update)
+	if err != nil {
+		return TypedValue{}, err
+	}
+	return MapValueByType(patch.ValueType, patch.Value)
+}
+
+// TryPatchStringProperty batches an unconditional update without mutation recording.
+// A schema mismatch rolls back the batch and leaves decoding to the general path.
+func TryPatchStringProperty(ctx context.Context, db *sql.DB, submodelID, path string, raw json.RawMessage) (bool, error) {
+	if len(raw) == 0 || raw[0] != '"' || !common.SupportsPostgreSQLBatch(db) {
+		return false, nil
+	}
+	node := gen.ValueOnlySchemaNode{IDShortPath: path, ModelType: types.ModelTypeProperty, ValueType: types.DataTypeDefXSDString}
+	updates, err := gen.DecodeValueOnly(raw, &node)
+	if err != nil {
+		return false, nil
+	}
+	value, err := propertyPatchValue(updates[0])
+	if err != nil {
+		return false, nil
+	}
+	ref := conditional.Ref(conditional.KindSubmodel, submodelID)
+	batch, err := stringPropertyBatch(ref, path, value)
+	if err != nil {
+		return false, common.NewInternalServerError("SMREPO-STRINGPATCH-BUILD " + err.Error())
+	}
+	var revision int64
+	err = common.ExecutePostgreSQLBatchTransaction(ctx, db, batch.Statements(), func(results pgx.BatchResults) error {
+		var lockedID int64
+		if lockErr := results.QueryRow().Scan(&lockedID); lockErr != nil {
+			return lockErr
+		}
+		return results.QueryRow().Scan(&revision)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		slog.Error("string Property update failed", "error.code", "SMREPO-STRINGPATCH-EXEC", "error", err)
+		return false, common.NewInternalServerError("SMREPO-STRINGPATCH-EXEC failed to update Property")
+	}
+	conditional.RecordUpdated(ctx, ref, revision)
+	return true, nil
+}
+
+func stringPropertyBatch(ref conditional.ResourceRef, path string, value TypedValue) (*common.PostgreSQLBatch, error) {
+	var batch common.PostgreSQLBatch
+	// Keep the lock in a separate statement so the update sees changes committed while waiting.
+	sm := persistenceutils.SubmodelDatabaseIDDataset(ref.Identifier)
+	if err := batch.AppendDataset(sm.ForNoKeyUpdate(goqu.Wait)); err != nil {
+		return nil, err
+	}
+	dialect := goqu.Dialect(common.Dialect)
+	element := dialect.From("submodel_element").Select(goqu.MIN("id")).
+		Where(goqu.C("submodel_id").Eq(sm), goqu.C("idshort_path").Eq(path)).
+		Having(goqu.COUNT("*").Eq(1), goqu.MIN("model_type").Eq(types.ModelTypeProperty))
+	update := dialect.Update("property_element").Set(propertyValueRecord(value)).
+		Where(goqu.C("id").Eq(element), goqu.C("value_type").Eq(types.DataTypeDefXSDString)).
+		Returning("id")
+	changed := goqu.Exists(dialect.From("changed"))
+	revision := conditional.RevisionUpsertIfDataset(ref, changed).With("changed", update).Returning("revision")
+	return &batch, batch.AppendDataset(revision.Prepared(true))
 }
 
 // GetInsertQueryPart returns the type-specific insert query part for batch insertion of Property elements.

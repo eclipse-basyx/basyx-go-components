@@ -72,7 +72,7 @@ func GetSubmodelDatabaseIDForUpdate(tx *sql.Tx, submodelID string) (int, error) 
 // GetSubmodelDatabaseIDForUpdateContext resolves and locks a Submodel like
 // GetSubmodelDatabaseIDForUpdate and stops waiting for the lock when ctx ends.
 func GetSubmodelDatabaseIDForUpdateContext(ctx context.Context, tx *sql.Tx, submodelID string) (int, error) {
-	query, args, err := submodelDatabaseIDDataset(submodelID).
+	query, args, err := SubmodelDatabaseIDDataset(submodelID).
 		ForUpdate(goqu.Wait).
 		ToSQL()
 	if err != nil {
@@ -89,7 +89,7 @@ func GetSubmodelDatabaseIDForUpdateContext(ctx context.Context, tx *sql.Tx, subm
 // GetSubmodelDatabaseIDForNoKeyUpdateContext resolves and locks a Submodel for
 // child mutations without blocking compatible nested-child operations.
 func GetSubmodelDatabaseIDForNoKeyUpdateContext(ctx context.Context, tx *sql.Tx, submodelID string) (int, error) {
-	query, args, err := submodelDatabaseIDDataset(submodelID).
+	query, args, err := SubmodelDatabaseIDDataset(submodelID).
 		ForNoKeyUpdate(goqu.Wait).
 		ToSQL()
 	if err != nil {
@@ -105,7 +105,7 @@ func GetSubmodelDatabaseIDForNoKeyUpdateContext(ctx context.Context, tx *sql.Tx,
 
 func getSubmodelDatabaseID(db SubmodelIDQueryer, submodelID string, forUpdate bool) (int, error) {
 	var databaseID int
-	query := submodelDatabaseIDDataset(submodelID)
+	query := SubmodelDatabaseIDDataset(submodelID)
 	if forUpdate {
 		query = query.ForUpdate(goqu.Wait)
 	}
@@ -121,7 +121,8 @@ func getSubmodelDatabaseID(db SubmodelIDQueryer, submodelID string, forUpdate bo
 	return databaseID, nil
 }
 
-func submodelDatabaseIDDataset(submodelID string) *goqu.SelectDataset {
+// SubmodelDatabaseIDDataset selects the internal ID of a Submodel by its identifier.
+func SubmodelDatabaseIDDataset(submodelID string) *goqu.SelectDataset {
 	return goqu.Dialect("postgres").Select("id").
 		From("submodel").
 		Where(goqu.I("submodel_identifier").Eq(submodelID)).

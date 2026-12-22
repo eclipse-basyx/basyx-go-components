@@ -561,6 +561,15 @@ func RevisionUpsertDataset(refs ...ResourceRef) *goqu.InsertDataset {
 		Returning(goqu.C(columnKind), goqu.C(columnIdentifier), goqu.C(columnRevision))
 }
 
+// RecordUpdated records the target's entity tag after an unconditional
+// update and its revision have committed together outside FlushTx.
+func RecordUpdated(ctx context.Context, ref ResourceRef, revision int64) {
+	state := stateFromContext(ctx)
+	if state.isTarget(ref) {
+		state.recordCommit(false, ConcurrencyETag(ref, revision))
+	}
+}
+
 // RecordCreated records the revision of a resource that a collection POST
 // created outside FlushTx, so the response carries its entity tag.
 func RecordCreated(ctx context.Context, ref ResourceRef, revision int64) {

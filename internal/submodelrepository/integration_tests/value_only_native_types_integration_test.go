@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +101,15 @@ func TestValueOnlyNativeTypesPatchRejectsMismatchingPayloads(t *testing.T) {
 	requireValueOnlyStatus(t, http.MethodPatch, endpoint+"/$value", json.RawMessage(`{"Count":7,"Serial":5}`), http.StatusBadRequest)
 	body := requireValueOnlyStatus(t, http.MethodGet, endpoint+"/$value", nil, http.StatusOK)
 	require.JSONEq(t, valueOnlyNativeTypesSubmodelValue, string(body))
+}
+
+func TestStringPatchUsesStoredPropertyType(t *testing.T) {
+	endpoint := createValueOnlyNativeTypesSubmodel(t)
+	endpoint = submodelRepositorySyncBaseURL + strings.TrimPrefix(endpoint, submodelRepositoryBaseURL)
+	path := endpoint + "/submodel-elements/Count/$value"
+	requireValueOnlyStatus(t, http.MethodPatch, path, "7", http.StatusNoContent)
+	requireValueOnlyStatus(t, http.MethodPatch, path, "not an integer", http.StatusBadRequest)
+	require.JSONEq(t, "7", string(requireValueOnlyStatus(t, http.MethodGet, path, nil, http.StatusOK)))
 }
 
 func TestValueOnlyNativeTypesPatchAppliesTypedValues(t *testing.T) {
