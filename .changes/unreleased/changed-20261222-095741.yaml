@@ -1,0 +1,7 @@
+kind: changed
+body: Reduce database round trips for unconditional string Property value updates when no access filter, history, evidence or event recording is active.
+time: 2026-12-22T09:57:41.051739+01:00
+custom:
+    Impact: Low
+    PullRequest: 1018
+    SecurityImpact: None.

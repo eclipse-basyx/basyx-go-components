@@ -974,16 +974,26 @@ func (s *SubmodelDatabase) ensureUpdatedSubmodelElementIsVisible(ctx context.Con
 
 // UpdateSubmodelElementValueOnly updates a submodel element using value-only representation
 // while preserving ABAC visibility checks from ctx.
-func (s *SubmodelDatabase) UpdateSubmodelElementValueOnly(ctx context.Context, submodelID string, idShortOrPath string, valueOnly json.RawMessage) (err error) {
+func (s *SubmodelDatabase) UpdateSubmodelElementValueOnly(ctx context.Context, submodelID string, idShortOrPath string, valueOnly json.RawMessage) error {
+	shouldEnforce, err := shouldEnforceFormula(ctx, "SMREPO-UPDSMEVALONLY-SHOULDENFORCE")
+	if err != nil {
+		return err
+	}
+	if !shouldEnforce && !history.MutationRecordingEnabled() && !conditional.EvaluatesPreconditions(ctx) {
+		applied, patchErr := submodelelements.TryPatchStringProperty(ctx, s.db, submodelID, idShortOrPath, valueOnly)
+		if patchErr != nil || applied {
+			return patchErr
+		}
+	}
+	return s.patchElementWithSchema(ctx, submodelID, idShortOrPath, valueOnly, shouldEnforce)
+}
+
+func (s *SubmodelDatabase) patchElementWithSchema(ctx context.Context, submodelID, idShortOrPath string, valueOnly json.RawMessage, shouldEnforce bool) (err error) {
 	tx, cleanup, err := common.StartTransaction(s.db)
 	if err != nil {
 		return err
 	}
 	defer cleanup(&err)
-	shouldEnforce, err := shouldEnforceFormula(ctx, "SMREPO-UPDSMEVALONLY-SHOULDENFORCE")
-	if err != nil {
-		return err
-	}
 	if shouldEnforce {
 		ctx, err = s.ensureSubmodelElementCanBeUpdated(ctx, tx, submodelID, idShortOrPath)
 		if err != nil {
