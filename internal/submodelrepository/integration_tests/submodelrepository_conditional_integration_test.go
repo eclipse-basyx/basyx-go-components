@@ -42,6 +42,7 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/conditional"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/testenv"
+	persistenceutils "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/utils"
 	"github.com/stretchr/testify/require"
 )
 
@@ -173,6 +174,48 @@ func TestStringPropertyPatchRevisions(t *testing.T) {
 			require.Equal(t, current, sm.etag())
 		})
 	}
+}
+
+func TestStringPropertyPatchRechecksPathAfterWaitingForRename(t *testing.T) {
+	if os.Getenv("BASYX_EXTERNAL_COMPOSE") == "1" {
+		t.Skip("requires the standalone service with history disabled")
+	}
+	sm := newConditionalSubmodel(t, "rename-before-patch")
+	sm.endpoint = submodelRepositorySyncBaseURL + "/submodels/" + common.EncodeString(sm.id)
+	revision, ok := testenv.ResourceRevision(t, sm.db, submodelRevisionKind, sm.id)
+	require.True(t, ok)
+
+	tx, err := sm.db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	id, err := persistenceutils.GetSubmodelDatabaseIDForNoKeyUpdateContext(t.Context(), tx, sm.id)
+	require.NoError(t, err)
+	query, args, err := goqu.Dialect(common.Dialect).Update("submodel_element").
+		Set(goqu.Record{"id_short": "Renamed", "idshort_path": "Renamed"}).
+		Where(goqu.Ex{"submodel_id": id, "idshort_path": "Prop"}).Prepared(true).ToSQL()
+	require.NoError(t, err)
+	_, err = tx.ExecContext(t.Context(), query, args...)
+	require.NoError(t, err)
+
+	type patchResult struct {
+		status int
+		err    error
+	}
+	result := make(chan patchResult, 1)
+	go func() {
+		status, _, patchErr := requestJSON(http.MethodPatch, sm.endpoint+"/submodel-elements/Prop/$value", "stale")
+		result <- patchResult{status, patchErr}
+	}()
+	testenv.WaitForLockWaiters(t, sm.db, 1)
+	require.NoError(t, tx.Commit())
+	response := <-result
+	require.NoError(t, response.err)
+	require.Equal(t, http.StatusNotFound, response.status)
+	body := requireValueOnlyStatus(t, http.MethodGet, sm.endpoint+"/submodel-elements/Renamed/$value", nil, http.StatusOK)
+	require.JSONEq(t, `"initial"`, string(body))
+	current, ok := testenv.ResourceRevision(t, sm.db, submodelRevisionKind, sm.id)
+	require.True(t, ok)
+	require.Equal(t, revision, current)
 }
 
 func TestConditionalUpdateLosesAgainstConcurrentUnconditionalUpdate(t *testing.T) {
