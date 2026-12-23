@@ -1,22 +1,15 @@
 kind: fixed
 body: >-
-  The Submodel Repository now checks Constraint AASd-138 (a SubmodelElementList
-  in a Submodel of kind Template has exactly one element) when single
-  Submodel elements are added, replaced, updated or deleted, and when a
-  Submodel's kind is changed to Template through PATCH. Before, it was only
-  checked when a complete Submodel was written. Only the lists whose number of
-  elements a request can change are checked: the lists created or replaced by
-  the request and the list an element is added to or removed from. A PATCH that
-  leaves a list's members intact can still update its metadata. Replacing or
-  updating a list element is not blocked by its list, and deleting a list
-  element is only rejected when it leaves the list empty, so a list that
-  already had several elements can still be reduced step by step. A change of
-  the kind to Template checks every list of the Submodel, including lists in
-  operation variables. With "server.strictVerification" set to "strict", a
-  violating request is rejected with 400. In "permissive" mode (the default),
-  a violation is logged as a warning. Mode "off" skips the check.
+  The Submodel Repository now checks that lists in `Template` Submodels have
+  exactly one member (AASd-138) when an element write changes their membership.
+  A PATCH that changes a Submodel's kind to `Template` checks all existing
+  lists in that Submodel. With
+  `server.strictVerification` set to `strict`, a detected violation returns
+  HTTP 400. Strict mode still allows oversized lists to be repaired one
+  deletion at a time. The default `permissive` mode logs a warning, and `off`
+  skips the check.
 time: 2026-11-17T18:00:00+01:00
 custom:
-  Impact: Medium
-  PullRequest: 901
+  Impact: Low
+  PullRequest: 1019
   SecurityImpact: None.
