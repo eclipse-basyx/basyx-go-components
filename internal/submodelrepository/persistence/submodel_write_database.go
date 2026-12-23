@@ -486,13 +486,22 @@ func (s *SubmodelDatabase) patchSubmodelMetadataInTransactionValidated(ctx conte
 			return err
 		}
 	}
+	becomesTemplate, err := s.lockSubmodelForTemplateKindChangeTx(ctx, tx, submodelID, submodel)
+	if err != nil {
+		return err
+	}
 	if err = s.patchSubmodelMetadataInTransaction(tx, submodelID, submodel); err != nil {
 		return err
 	}
 	if shouldEnforce {
-		return s.ensureSubmodelUpdateStateVisible(ctx, tx, submodelID, "prospective")
+		if err = s.ensureSubmodelUpdateStateVisible(ctx, tx, submodelID, "prospective"); err != nil {
+			return err
+		}
 	}
-	return nil
+	if !becomesTemplate {
+		return nil
+	}
+	return s.verifyTemplateListsTx(ctx, tx, submodelID, submodelqueries.TemplateListScope{AllLists: true}, "SMREPO-PATCHSMMETA-VERIFYAASD138")
 }
 
 func (s *SubmodelDatabase) ensureSubmodelUpdateStateVisible(ctx context.Context, tx *sql.Tx, submodelID string, state string) error {

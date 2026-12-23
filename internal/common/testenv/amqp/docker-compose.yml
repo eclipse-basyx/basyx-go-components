@@ -15,7 +15,7 @@ services:
       - "127.0.0.1:${BASYX_IT_AMQP_TLS_PORT:-55671}:5671"
       - "127.0.0.1:${BASYX_IT_AMQP_MANAGEMENT_PORT:-55673}:15672"
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      test: ["CMD-SHELL", "test -f /var/lib/rabbitmq/.erlang.cookie && rabbitmq-diagnostics -q check_running"]
       interval: 5s
       timeout: 10s
       retries: 30

@@ -35,6 +35,7 @@ import (
 
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	"github.com/google/uuid"
 )
@@ -376,7 +377,7 @@ func submodelElementGrantPredicate(
 		}
 		alternatives = append(alternatives, goqu.And(
 			submodelColumn.In(authUUIDRowIDs("submodel", entry.authUUIDs)),
-			submodelElementPathSubtreeCondition(pathColumn, entry.elementPath),
+			common.IDShortPathSubtreeCondition(pathColumn, entry.elementPath),
 		))
 	}
 	return orAlternatives(alternatives)
