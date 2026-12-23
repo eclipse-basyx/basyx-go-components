@@ -2,8 +2,6 @@ github.com/Azure/go-amqp v1.7.0 h1:9VlH/LEWr386XWWJRNON0eslFqSClYBXP4HewvIqkDQ=
 github.com/Azure/go-amqp v1.7.0/go.mod h1:pCJaHsvRlmmFUpxyQbh2qPkUFqYJeRBTqJSHKJadvPg=
 github.com/DATA-DOG/go-sqlmock v1.5.2 h1:OcvFkGmslmlZibjAjaHm3L//6LiuBgolP7OputlJIzU=
 github.com/DATA-DOG/go-sqlmock v1.5.2/go.mod h1:88MAG/4G7SMwSE3CeA0ZKzrT5CiOU3OJ+JlNzwDqpNU=
-github.com/FriedJannik/aas-go-sdk v1.3.2 h1:kb6TZc0ORINUoGPzmbCPagMRJZ/aMR747PIEe7VH+pA=
-github.com/FriedJannik/aas-go-sdk v1.3.2/go.mod h1:2Ui4RhCuJcLXyG26FhM7ti5WOALw9Iv3t7SnDu+tYu0=
 github.com/aas-core-works/aas-package3-golang/v2 v2.2.0 h1:qBUP+uMklCWK7HdSgWIPkdCvqxCogAa6zvpWO+KK4cs=
 github.com/aas-core-works/aas-package3-golang/v2 v2.2.0/go.mod h1:fH3Vew5XiqznZdM3t9Pqh2HKD1BHPo4Mya2SrecrsqQ=
 github.com/aws/aws-sdk-go-v2 v1.51.1 h1:o3MZY/n+xd3EEGbe2gWho624rrtmNHIVAvWd6Mw0tvU=
@@ -56,6 +54,8 @@ github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxK
 github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/doug-martin/goqu/v9 v9.27.1 h1:+ghLDXJQMnDNC09b2FEtnMLZYhFRQ6fBePh4RkOrG/Q=
 github.com/doug-martin/goqu/v9 v9.27.1/go.mod h1:Ym0ia/o2cJsjjZmhj6JPsPUE5ocJRyXZJjEyGQYNDgY=
+github.com/eclipse-aascw/aas-core3.2-golang v1.0.0-rc.1 h1:vtp10eLoZt/Jev2RfJ/SEnKvGNsjX7Uo7pBe5Qm+4WI=
+github.com/eclipse-aascw/aas-core3.2-golang v1.0.0-rc.1/go.mod h1:4K7rZQjcgSr8x88TGxyEOTnqbYJAXUa8Q9cqmvJp3oo=
 github.com/eclipse/paho.golang v0.24.0 h1:TcqZlyi9nBu1GhHeD9FPI0y8Lu2mSDRm0Wj/maWVVOw=
 github.com/eclipse/paho.golang v0.24.0/go.mod h1:UgP5muyv9x5gfkVksNCkg2lAWZs1vENy5sZ17IQePHw=
 github.com/fortytw2/leaktest v1.3.0 h1:u8491cBMTQ8ft8aeV+adlcytMZylmA5nnwwkRZjI8vw=

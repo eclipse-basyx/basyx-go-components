@@ -5,7 +5,6 @@ go 1.27.5
 require (
 	github.com/Azure/go-amqp v1.7.0
 	github.com/DATA-DOG/go-sqlmock v1.5.2
-	github.com/FriedJannik/aas-go-sdk v1.3.2
 	github.com/aas-core-works/aas-package3-golang/v2 v2.2.0
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.2
@@ -13,6 +12,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/doug-martin/goqu/v9 v9.27.1
+	github.com/eclipse-aascw/aas-core3.2-golang v1.0.0-rc.1
 	github.com/eclipse/paho.golang v0.24.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/cors v1.2.2

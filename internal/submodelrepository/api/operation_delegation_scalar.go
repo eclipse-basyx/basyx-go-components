@@ -29,7 +29,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/FriedJannik/aas-go-sdk/stringification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/stringification"
 	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 )
 

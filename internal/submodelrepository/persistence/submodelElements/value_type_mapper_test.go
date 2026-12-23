@@ -30,8 +30,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/doug-martin/goqu/v9"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 )
 
 func TestMapValueByTypeRejectsInvalidDatabaseTypedValues(t *testing.T) {

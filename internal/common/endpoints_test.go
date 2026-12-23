@@ -132,6 +132,15 @@ func TestVerifyPayload_RawXML(t *testing.T) {
 	}
 }
 
+func TestVerifyPayload_RejectsPart2XML(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/verify", strings.NewReader(`<result xmlns="https://admin-shell.io/aas/3/2"/>`))
+	req.Header.Set("Content-Type", "application/xml")
+
+	if _, err := VerifyPayload(req); err == nil || !strings.Contains(err.Error(), "COMMON-VERIFYXMLTARGET-MODELTYPE") {
+		t.Fatalf("expected a Part 1 metamodel error, got %v", err)
+	}
+}
+
 func TestVerifyPayload_MultipartJSON(t *testing.T) {
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
@@ -340,7 +349,7 @@ func assertVerificationMessagesInOrder(t *testing.T, messages []string) {
 		"Qualifiers must be either not set or have at least one item.",
 		"Embedded data specifications must be either not set or have at least one item.",
 		"Value must be consistent with the value type.",
-		"IDShort: ID-short of Referables shall consist of at least two characters",
+		"IDShort: AASd-002: ID-short of Referables shall consist of at least two characters",
 	}
 
 	if len(messages) != len(expectedMessages) {

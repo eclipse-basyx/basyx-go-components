@@ -34,8 +34,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/FriedJannik/aas-go-sdk/stringification"
-	"github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/stringification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 )
 
 // ErrValueOnlyUnknownElement reports a ValueOnly payload that addresses a submodel element which is not stored.

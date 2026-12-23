@@ -67,9 +67,9 @@ permission. It is not licensed under the MIT License, see
 
 ### Go modules built into the services
 
-aas-go-sdk (MIT):
+aas-core3.2-golang (MIT), part of Eclipse AAS Core Works:
 
-* https://github.com/FriedJannik/aas-go-sdk
+* https://github.com/eclipse-aascw/aas-core3.2-golang
 
 aas-package3-golang (MIT), part of AAS Core Works:
 

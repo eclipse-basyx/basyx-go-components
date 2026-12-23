@@ -28,7 +28,7 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/stretchr/testify/require"
 )

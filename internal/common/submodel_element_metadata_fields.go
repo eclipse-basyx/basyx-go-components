@@ -25,7 +25,7 @@
 
 package common
 
-import "github.com/FriedJannik/aas-go-sdk/stringification"
+import "github.com/eclipse-aascw/aas-core3.2-golang/stringification"
 
 type submodelElementMetadataFieldValidator func(raw any, field string) error
 

@@ -31,10 +31,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/FriedJannik/aas-go-sdk/jsonization"
-	"github.com/FriedJannik/aas-go-sdk/stringification"
-	"github.com/FriedJannik/aas-go-sdk/types"
-	"github.com/FriedJannik/aas-go-sdk/verification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
+	"github.com/eclipse-aascw/aas-core3.2-golang/stringification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/verification"
 	jsoniter "github.com/json-iterator/go"
 )
 
@@ -131,7 +131,7 @@ func AssertAssetAdministrationShellDescriptorConstraints(obj AssetAdministration
 }
 
 // UnmarshalJSON implements custom unmarshaling for AssetAdministrationShellDescriptor
-// It handles the Fromsonable Unmarshalling of the aas-go-sdk types
+// It decodes the embedded AAS metamodel types with jsonization.
 func (obj *AssetAdministrationShellDescriptor) UnmarshalJSON(data []byte) error {
 	return obj.unmarshalJSON(data, true)
 }

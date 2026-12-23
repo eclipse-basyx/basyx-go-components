@@ -37,10 +37,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/FriedJannik/aas-go-sdk/jsonization"
-	"github.com/FriedJannik/aas-go-sdk/types"
-	"github.com/FriedJannik/aas-go-sdk/xmlization"
 	aasx "github.com/aas-core-works/aas-package3-golang/v2"
+	"github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/xmlization"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"

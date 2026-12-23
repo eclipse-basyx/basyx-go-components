@@ -42,11 +42,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	aasjsonization "github.com/FriedJannik/aas-go-sdk/jsonization"
-	aastypes "github.com/FriedJannik/aas-go-sdk/types"
-	"github.com/FriedJannik/aas-go-sdk/verification"
-	aasxmlization "github.com/FriedJannik/aas-go-sdk/xmlization"
 	aasx "github.com/aas-core-works/aas-package3-golang/v2"
+	aasjsonization "github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
+	aastypes "github.com/eclipse-aascw/aas-core3.2-golang/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/verification"
+	aasxmlization "github.com/eclipse-aascw/aas-core3.2-golang/xmlization"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -558,6 +558,10 @@ func parseVerificationXMLTarget(payload []byte) (aastypes.IClass, error) {
 	instance, err := parseVerificationXMLInstance(payload)
 	if err != nil {
 		return nil, err
+	}
+	// shortcut: the pinned SDK lists Part 1 model types first, recheck the boundary on upgrade.
+	if instance.ModelType() > aastypes.ModelTypeDataSpecificationIEC61360 {
+		return nil, fmt.Errorf("COMMON-VERIFYXMLTARGET-MODELTYPE expected a Part 1 metamodel instance, got %T", instance)
 	}
 	return instance, nil
 }

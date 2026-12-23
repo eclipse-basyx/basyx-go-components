@@ -25,7 +25,7 @@
 
 package model
 
-import "github.com/FriedJannik/aas-go-sdk/types"
+import "github.com/eclipse-aascw/aas-core3.2-golang/types"
 
 // ValueOnlyPatch is the decoded ValueOnly value of a single stored submodel element.
 // Pointer fields that are nil were absent in the payload and leave the stored value untouched.

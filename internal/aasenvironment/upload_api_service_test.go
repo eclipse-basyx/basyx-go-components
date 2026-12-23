@@ -37,9 +37,9 @@ import (
 	"strings"
 	"testing"
 
-	aasjsonization "github.com/FriedJannik/aas-go-sdk/jsonization"
-	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	aasx "github.com/aas-core-works/aas-package3-golang/v2"
+	aasjsonization "github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
+	aastypes "github.com/eclipse-aascw/aas-core3.2-golang/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 )
 

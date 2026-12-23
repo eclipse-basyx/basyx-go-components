@@ -30,7 +30,7 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 	aasreg "github.com/eclipse-basyx/basyx-go-components/internal/aasregistry/persistence"
 	aasrepo "github.com/eclipse-basyx/basyx-go-components/internal/aasrepository/persistence"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"

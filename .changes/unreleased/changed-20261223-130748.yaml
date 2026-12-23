@@ -1,0 +1,7 @@
+kind: changed
+body: Use the Eclipse AAS 3.2 SDK for Part 1 validation and serialization. The previous SDK enforced AASd-116 only for the exact spelling `globalAssetId`. The new SDK checks the reserved name case-insensitively, so strict verification now rejects entries such as `GlobalAssetId` if their value differs from `assetInformation.globalAssetId`.
+time: 2026-12-23T13:07:48.3443943+01:00
+custom:
+    Impact: Low
+    PullRequest: 1020
+    SecurityImpact: None.
