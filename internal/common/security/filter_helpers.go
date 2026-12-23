@@ -38,6 +38,7 @@ import (
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/builder"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 )
@@ -457,7 +458,7 @@ func evaluateSMEAncestorFilter(ctx context.Context, predicate FragmentFilterPred
 			return goqu.L("TRUE"), nil
 		}
 		hidden = hidden.Where(ancestor.Col("submodel_id").Eq(row.Col("submodel_id")), ancestor.Col("idshort_path").Eq(path),
-			row.Col("idshort_path").Neq(path), submodelElementPathSubtreeCondition(row.Col("idshort_path"), path))
+			row.Col("idshort_path").Neq(path), common.IDShortPathSubtreeCondition(row.Col("idshort_path"), path))
 	} else {
 		hidden = restrictToSMEAncestors(hidden, row, ancestor, start)
 	}
@@ -474,7 +475,7 @@ func restrictToSMEAncestors(hidden *goqu.SelectDataset, row, ancestor exp.Identi
 	prev := goqu.T(cte)
 	step := dialect.From(table).Join(prev, goqu.On(item.Col("id").Eq(prev.Col("parent_sme_id")))).Select(columns...)
 	if start != "" {
-		seed = seed.Where(row.Col("idshort_path").Neq(start), submodelElementPathSubtreeCondition(row.Col("idshort_path"), start))
+		seed = seed.Where(row.Col("idshort_path").Neq(start), common.IDShortPathSubtreeCondition(row.Col("idshort_path"), start))
 		step = step.Where(prev.Col("idshort_path").Neq(start))
 	}
 	return hidden.WithRecursive(cte, seed.UnionAll(step)).Where(ancestor.Col("id").In(dialect.From(prev).Select(prev.Col("id"))))
@@ -727,7 +728,7 @@ func smeCollectionCoverageCondition(coverages []semanticObjectCoverage, alias st
 	}
 	conditions := make([]exp.Expression, 0, len(coverages))
 	for _, coverage := range coverages {
-		path := submodelElementPathSubtreeCondition(goqu.I(alias+".idshort_path"), coverage.submodelElementPath)
+		path := common.IDShortPathSubtreeCondition(goqu.I(alias+".idshort_path"), coverage.submodelElementPath)
 		if !coverage.allSubmodelIDs {
 			submodels := goqu.Dialect("postgres").From("submodel").Select("id").
 				Where(goqu.C("submodel_identifier").Eq(coverage.submodelID))
@@ -1405,18 +1406,7 @@ func submodelElementSubtreeExpression(
 	if err != nil {
 		return nil, nil, fmt.Errorf("SECURITY-CONDITIONVIEW-REFERABLEPATH: %w", err)
 	}
-	return submodelElementPathSubtreeCondition(idShortPath, path), []grammar.ResolvedFieldPath{resolved}, nil
-}
-
-// submodelElementPathSubtreeCondition matches the element at path and its
-// descendants while respecting idShortPath segment boundaries.
-func submodelElementPathSubtreeCondition(pathColumn exp.IdentifierExpression, path string) exp.Expression {
-	escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(path)
-	return goqu.Or(
-		pathColumn.Eq(path),
-		goqu.L("? LIKE (? || '.%') ESCAPE '!'", pathColumn, escaped),
-		goqu.L("? LIKE (? || '[%]%') ESCAPE '!'", pathColumn, escaped),
-	)
+	return common.IDShortPathSubtreeCondition(idShortPath, path), []grammar.ResolvedFieldPath{resolved}, nil
 }
 
 func submodelElementExactExpression(
@@ -1713,5 +1703,5 @@ func smeFragmentRowScopeExpression(
 	if semanticFragmentSuffix(fragment) != "" {
 		return pathColumn.Eq(path), []grammar.ResolvedFieldPath{resolved}, nil
 	}
-	return submodelElementPathSubtreeCondition(pathColumn, path), []grammar.ResolvedFieldPath{resolved}, nil
+	return common.IDShortPathSubtreeCondition(pathColumn, path), []grammar.ResolvedFieldPath{resolved}, nil
 }

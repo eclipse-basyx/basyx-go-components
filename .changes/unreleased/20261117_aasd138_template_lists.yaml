@@ -1,0 +1,15 @@
+kind: fixed
+body: >-
+  The Submodel Repository now checks that lists in `Template` Submodels have
+  exactly one member (AASd-138) when an element write changes their membership.
+  A PATCH that changes a Submodel's kind to `Template` checks all existing
+  lists in that Submodel. With
+  `server.strictVerification` set to `strict`, a detected violation returns
+  HTTP 400. Strict mode still allows oversized lists to be repaired one
+  deletion at a time. The default `permissive` mode logs a warning, and `off`
+  skips the check.
+time: 2026-11-17T18:00:00+01:00
+custom:
+  Impact: Low
+  PullRequest: 1019
+  SecurityImpact: None.

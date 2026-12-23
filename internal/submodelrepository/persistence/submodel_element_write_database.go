@@ -295,6 +295,9 @@ func (s *SubmodelDatabase) AddSubmodelElement(ctx context.Context, submodelID st
 			return err
 		}
 	}
+	if err = s.verifyWrittenListConstraintsTx(ctx, tx, submodelID, insertedPath, submodelElement, true, "SMREPO-ADDSME"); err != nil {
+		return err
+	}
 
 	if err = s.appendChangedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, submodelElementRootMutation{
 		currentPath: insertedPath,
@@ -482,7 +485,7 @@ func (s *SubmodelDatabase) AddSubmodelElementWithPath(ctx context.Context, submo
 			return "", err
 		}
 	}
-	if err = s.verifyEnclosingListTx(ctx, tx, submodelID, insertedPath, "SMREPO-ADDSMEBYPATH-VERIFYLIST"); err != nil {
+	if err = s.verifyWrittenListConstraintsTx(ctx, tx, submodelID, insertedPath, submodelElement, true, "SMREPO-ADDSMEBYPATH"); err != nil {
 		return "", err
 	}
 
@@ -566,7 +569,7 @@ func (s *SubmodelDatabase) PutSubmodelElementInTransaction(
 		return false, err
 	}
 	writtenPath := submodelelements.ResolveUpdatedPath(idShortPath, submodelElement, true)
-	if err = s.ensurePutResultIsVisibleAndValidTx(ctx, tx, submodelID, writtenPath, shouldEnforce); err != nil {
+	if err = s.ensurePutResultIsVisibleAndValidTx(ctx, tx, submodelID, writtenPath, submodelElement, elementExists, shouldEnforce); err != nil {
 		return false, err
 	}
 
@@ -595,13 +598,13 @@ func (s *SubmodelDatabase) writeSubmodelElementForPut(
 	return writeForPut(ctx, tx, submodelID, idShortPath, submodelElement)
 }
 
-func (s *SubmodelDatabase) ensurePutResultIsVisibleAndValidTx(ctx context.Context, tx *sql.Tx, submodelID string, idShortPath string, shouldEnforce bool) error {
+func (s *SubmodelDatabase) ensurePutResultIsVisibleAndValidTx(ctx context.Context, tx *sql.Tx, submodelID string, writtenPath string, submodelElement types.ISubmodelElement, replaced bool, shouldEnforce bool) error {
 	if shouldEnforce {
-		if err := s.ensurePutSubmodelElementIsVisible(ctx, tx, submodelID, idShortPath); err != nil {
+		if err := s.ensurePutSubmodelElementIsVisible(ctx, tx, submodelID, writtenPath); err != nil {
 			return err
 		}
 	}
-	return s.verifyEnclosingListTx(ctx, tx, submodelID, idShortPath, "SMREPO-PUTSME-VERIFYLIST")
+	return s.verifyWrittenListConstraintsTx(ctx, tx, submodelID, writtenPath, submodelElement, !replaced, "SMREPO-PUTSME")
 }
 
 func (s *SubmodelDatabase) ensureCreatedSubmodelElementIsVisible(ctx context.Context, tx *sql.Tx, submodelID string, idShortPath string) error {
@@ -770,8 +773,7 @@ func (s *SubmodelDatabase) DeleteSubmodelElementByPath(ctx context.Context, subm
 		return err
 	}
 
-	err = submodelelements.DeleteSubmodelElementByPath(tx, submodelID, idShortPath)
-	if err != nil {
+	if err = s.deleteSubmodelElementVerifiedTx(ctx, tx, submodelID, idShortPath); err != nil {
 		return err
 	}
 
@@ -787,6 +789,17 @@ func (s *SubmodelDatabase) DeleteSubmodelElementByPath(ctx context.Context, subm
 	}
 
 	return common.CommitTransaction(tx)
+}
+
+// deleteSubmodelElementVerifiedTx deletes the element at idShortPath and
+// verifies that the deletion does not leave the enclosing list without
+// members, as AASd-138 requires. The deletion locks the Submodel first, which
+// serializes it with other writes to that list.
+func (s *SubmodelDatabase) deleteSubmodelElementVerifiedTx(ctx context.Context, tx *sql.Tx, submodelID string, idShortPath string) error {
+	if err := submodelelements.DeleteSubmodelElementByPath(tx, submodelID, idShortPath); err != nil {
+		return err
+	}
+	return s.verifyTemplateListsTx(ctx, tx, submodelID, removedTemplateListScope(idShortPath), "SMREPO-DELSMEBPATH-VERIFYAASD138")
 }
 
 func (s *SubmodelDatabase) ensureSubmodelElementCanBeDeleted(ctx context.Context, tx *sql.Tx, submodelID string, idShortPath string) error {
@@ -846,7 +859,7 @@ func (s *SubmodelDatabase) UpdateSubmodelElement(ctx context.Context, submodelID
 		}
 	}
 
-	if err = s.verifyUpdatedSubmodelElementTx(ctx, tx, submodelID, updatedPath, submodelElement); err != nil {
+	if err = s.verifyUpdatedSubmodelElementTx(ctx, tx, submodelID, updatedPath, submodelElement, isPut); err != nil {
 		return err
 	}
 
@@ -860,8 +873,32 @@ func (s *SubmodelDatabase) UpdateSubmodelElement(ctx context.Context, submodelID
 	return common.CommitTransaction(tx)
 }
 
-func (s *SubmodelDatabase) verifyUpdatedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, updatedPath string, submodelElement types.ISubmodelElement) error {
-	return s.verifyWrittenSubmodelElementTx(ctx, tx, submodelID, updatedPath, isSubmodelElementList(submodelElement), "SMREPO-UPDSME-VERIFY")
+func (s *SubmodelDatabase) verifyUpdatedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, updatedPath string, submodelElement types.ISubmodelElement, isPut bool) error {
+	if !s.verificationEnabled() {
+		return nil
+	}
+	if err := s.verifyWrittenSubmodelElementTx(ctx, tx, submodelID, updatedPath, isSubmodelElementList(submodelElement), "SMREPO-UPDSME-VERIFY"); err != nil {
+		return err
+	}
+	if submodelElement == nil {
+		return nil
+	}
+	if _, replacesChildren := submodelElementChildrenToReconcile(submodelElement.ModelType(), submodelElement, isPut); !replacesChildren {
+		return nil
+	}
+	return s.verifyTemplateListsTx(ctx, tx, submodelID, writtenTemplateListScope(updatedPath, submodelElement, false), "SMREPO-UPDSME-VERIFYAASD138")
+}
+
+// verifyWrittenListConstraintsTx checks a written element against its enclosing
+// list, then checks the lists whose cardinality the write can change.
+func (s *SubmodelDatabase) verifyWrittenListConstraintsTx(ctx context.Context, tx *sql.Tx, submodelID string, writtenPath string, element types.ISubmodelElement, created bool, errorScope string) error {
+	if !s.verificationEnabled() {
+		return nil
+	}
+	if err := s.verifyEnclosingListTx(ctx, tx, submodelID, writtenPath, errorScope+"-VERIFYLIST"); err != nil {
+		return err
+	}
+	return s.verifyTemplateListsTx(ctx, tx, submodelID, writtenTemplateListScope(writtenPath, element, created), errorScope+"-VERIFYAASD138")
 }
 
 // verifyEnclosingListTx verifies a written list member against its enclosing list,
