@@ -49,8 +49,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/FriedJannik/aas-go-sdk/stringification"
 	"github.com/doug-martin/goqu/v9"
+	"github.com/eclipse-aascw/aas-core3.2-golang/stringification"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"

@@ -41,10 +41,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/doug-martin/goqu/v9"
 	_ "github.com/doug-martin/goqu/v9/dialect/postgres" // Postgres Driver for Goqu
 	"github.com/doug-martin/goqu/v9/exp"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	persistenceutils "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/utils"

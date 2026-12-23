@@ -37,7 +37,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/FriedJannik/aas-go-sdk/stringification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/stringification"
 )
 
 // AttributeResolver resolves an AttributeValue to a concrete scalar value.

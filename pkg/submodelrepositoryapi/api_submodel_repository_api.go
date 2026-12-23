@@ -44,8 +44,8 @@ import (
 	"strings"
 	"time"
 
-	aasjsonization "github.com/FriedJannik/aas-go-sdk/jsonization"
-	aasverification "github.com/FriedJannik/aas-go-sdk/verification"
+	aasjsonization "github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
+	aasverification "github.com/eclipse-aascw/aas-core3.2-golang/verification"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"

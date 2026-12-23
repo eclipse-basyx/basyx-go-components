@@ -36,7 +36,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
-	"github.com/FriedJannik/aas-go-sdk/jsonization"
+	"github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/events"
 )
 

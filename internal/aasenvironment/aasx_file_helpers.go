@@ -31,7 +31,7 @@ import (
 	"path"
 	"strings"
 
-	aastypes "github.com/FriedJannik/aas-go-sdk/types"
+	aastypes "github.com/eclipse-aascw/aas-core3.2-golang/types"
 )
 
 // AASXFileElementLocation represents a File element and its location in a submodel.

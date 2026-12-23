@@ -29,9 +29,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/FriedJannik/aas-go-sdk/jsonization"
-	"github.com/FriedJannik/aas-go-sdk/stringification"
-	"github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
+	"github.com/eclipse-aascw/aas-core3.2-golang/stringification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 )
 

@@ -45,8 +45,8 @@ import (
 	"testing"
 	"time"
 
-	aastypes "github.com/FriedJannik/aas-go-sdk/types"
 	aasx "github.com/aas-core-works/aas-package3-golang/v2"
+	aastypes "github.com/eclipse-aascw/aas-core3.2-golang/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/testenv"
 	"github.com/stretchr/testify/require"
 )

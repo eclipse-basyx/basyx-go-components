@@ -34,7 +34,7 @@
 //nolint:all
 package model
 
-import "github.com/FriedJannik/aas-go-sdk/types"
+import "github.com/eclipse-aascw/aas-core3.2-golang/types"
 
 // SubmodelElementMetadata struct representing metadata of a SubmodelElement.
 type SubmodelElementMetadata struct {

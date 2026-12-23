@@ -32,9 +32,9 @@ import (
 	"errors"
 	"io"
 
-	"github.com/FriedJannik/aas-go-sdk/jsonization"
-	aastypes "github.com/FriedJannik/aas-go-sdk/types"
-	aasxmlization "github.com/FriedJannik/aas-go-sdk/xmlization"
+	"github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
+	aastypes "github.com/eclipse-aascw/aas-core3.2-golang/types"
+	aasxmlization "github.com/eclipse-aascw/aas-core3.2-golang/xmlization"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 )
 

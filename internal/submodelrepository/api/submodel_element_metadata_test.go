@@ -28,7 +28,7 @@ package api
 import (
 	"testing"
 
-	"github.com/FriedJannik/aas-go-sdk/jsonization"
+	"github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
 	"github.com/stretchr/testify/require"
 )
 

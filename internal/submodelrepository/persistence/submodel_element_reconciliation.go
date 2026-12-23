@@ -30,7 +30,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 	submodelelements "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/submodelElements"

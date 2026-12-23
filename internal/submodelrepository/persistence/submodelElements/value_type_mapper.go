@@ -31,9 +31,9 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/FriedJannik/aas-go-sdk/stringification"
-	"github.com/FriedJannik/aas-go-sdk/types"
-	"github.com/FriedJannik/aas-go-sdk/verification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/stringification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/verification"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 )

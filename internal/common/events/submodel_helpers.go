@@ -28,7 +28,7 @@ package events
 import (
 	"encoding/json"
 
-	"github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 )
 

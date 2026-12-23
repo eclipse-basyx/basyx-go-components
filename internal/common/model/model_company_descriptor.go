@@ -32,9 +32,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/FriedJannik/aas-go-sdk/jsonization"
-	"github.com/FriedJannik/aas-go-sdk/types"
-	"github.com/FriedJannik/aas-go-sdk/verification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/verification"
 	jsoniter "github.com/json-iterator/go"
 )
 
@@ -331,7 +331,7 @@ func (obj CompanyDescriptor) ToJsonable() (map[string]any, error) {
 }
 
 // UnmarshalJSON implements custom unmarshaling for SubmodelDescriptor
-// It handles the FromJsonable Unmarshalling of the aas-go-sdk types
+// It decodes the embedded AAS metamodel types with jsonization.
 func (obj *CompanyDescriptor) UnmarshalJSON(data []byte) error {
 	var json = jsoniter.ConfigCompatibleWithStandardLibrary
 	var jsonable map[string]any

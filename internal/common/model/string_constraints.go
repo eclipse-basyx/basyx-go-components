@@ -29,7 +29,7 @@ import (
 	"errors"
 	"regexp"
 
-	"github.com/FriedJannik/aas-go-sdk/verification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/verification"
 )
 
 const (

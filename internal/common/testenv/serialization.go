@@ -32,10 +32,10 @@ import (
 	"fmt"
 	"strings"
 
-	aasjsonization "github.com/FriedJannik/aas-go-sdk/jsonization"
-	aastypes "github.com/FriedJannik/aas-go-sdk/types"
-	aasxmlization "github.com/FriedJannik/aas-go-sdk/xmlization"
 	aasx "github.com/aas-core-works/aas-package3-golang/v2"
+	aasjsonization "github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
+	aastypes "github.com/eclipse-aascw/aas-core3.2-golang/types"
+	aasxmlization "github.com/eclipse-aascw/aas-core3.2-golang/xmlization"
 )
 
 // EnvironmentFromSerialization parses a GET /serialization payload returned

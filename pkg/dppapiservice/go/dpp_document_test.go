@@ -32,7 +32,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 )
 
 func TestDecodeDPPDocumentPreservesContentSections(t *testing.T) {

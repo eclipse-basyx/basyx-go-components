@@ -39,9 +39,9 @@ import (
 	"testing"
 	"time"
 
-	aasjsonization "github.com/FriedJannik/aas-go-sdk/jsonization"
-	aasxmlization "github.com/FriedJannik/aas-go-sdk/xmlization"
 	aasx "github.com/aas-core-works/aas-package3-golang/v2"
+	aasjsonization "github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
+	aasxmlization "github.com/eclipse-aascw/aas-core3.2-golang/xmlization"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/testenv"
 	"github.com/stretchr/testify/require"

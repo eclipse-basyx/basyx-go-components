@@ -37,7 +37,7 @@ package model
 import (
 	"encoding/json"
 
-	"github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 )
 
 // RelationshipElementValue A relationship element value consisting of two reference values.

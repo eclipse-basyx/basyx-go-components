@@ -30,8 +30,8 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/doug-martin/goqu/v9"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 )
 
 // CreateSpecificAssetIDDescriptor stores specific asset IDs for a descriptor

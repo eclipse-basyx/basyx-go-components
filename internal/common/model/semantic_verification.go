@@ -30,7 +30,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/FriedJannik/aas-go-sdk/verification"
+	"github.com/eclipse-aascw/aas-core3.2-golang/verification"
 )
 
 // ValidateWithMode executes semantic verification based on the selected mode.
