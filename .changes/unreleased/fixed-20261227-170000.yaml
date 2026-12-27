@@ -1,7 +1,0 @@
-kind: fixed
-body: PATCH of a submodel or a submodel element now clears every optional field that is `null` in the request. Before, `null` was ignored and the request still returned 204. This applies to `/submodels/{submodelIdentifier}` and `/submodel-elements/{idShortPath}`, also below `/shells/{aasIdentifier}`. The idShort of an element is never changed, and an Entity requires its `entityType`. Clients that send `null` for fields they do not want to change must omit these fields.
-time: 2026-12-27T17:00:00.000000+01:00
-custom:
-    Impact: High
-    PullRequest: 1039
-    SecurityImpact: None.
