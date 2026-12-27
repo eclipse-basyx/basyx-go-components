@@ -130,11 +130,11 @@ func appendSubmodelDescriptorHistoryTx(ctx context.Context, tx *sql.Tx, descript
 }
 
 func loadSubmodelDescriptorHistorySnapshotBeforeMutationTx(ctx context.Context, tx *sql.Tx, submodelID string) (map[string]any, error) {
-	if !history.ActiveConfig().EvidenceEnabled {
-		return nil, nil
-	}
 	if err := history.LockMutationTx(ctx, tx, history.TableSubmodelDescriptor, submodelID); err != nil {
 		return nil, err
+	}
+	if !history.ActiveConfig().EvidenceEnabled {
+		return nil, nil
 	}
 	return loadSubmodelDescriptorHistorySnapshotAfterMutationLockTx(ctx, tx, submodelID)
 }
@@ -307,11 +307,11 @@ func loadAuthorizedSubmodelDescriptorEvidenceSnapshotTx(
 	submodelID string,
 	allowNotFound bool,
 ) (map[string]any, error) {
-	if !history.ActiveConfig().EvidenceEnabled {
-		return nil, nil
-	}
 	if err := history.LockMutationTx(ctx, tx, history.TableSubmodelDescriptor, submodelID); err != nil {
 		return nil, err
+	}
+	if !history.ActiveConfig().EvidenceEnabled {
+		return nil, nil
 	}
 	if !descriptors.CanSkipUpdateReadback(ctx) {
 		if _, err := descriptors.GetSubmodelDescriptorByID(ctx, tx, submodelID); err != nil {

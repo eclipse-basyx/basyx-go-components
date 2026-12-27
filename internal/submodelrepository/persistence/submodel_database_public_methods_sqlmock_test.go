@@ -438,6 +438,7 @@ func TestCreateSubmodelInsertFailureRollsBack(t *testing.T) {
 	submodel.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`INSERT INTO .*submodel.*RETURNING`).
 		WillReturnError(errors.New("insert failed"))
 	mock.ExpectRollback()
@@ -464,6 +465,7 @@ func TestCreateSubmodelDuplicateIdentifierReturnsConflict(t *testing.T) {
 	submodel.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`INSERT INTO .*submodel.*RETURNING`).
 		WillReturnError(&pgconn.PgError{Code: "23505", ConstraintName: "submodel_submodel_identifier_key"})
 	mock.ExpectRollback()
@@ -761,6 +763,7 @@ func TestAddSubmodelElementSubmodelNotFoundRollsBack(t *testing.T) {
 	elem.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel.*FOR NO KEY UPDATE`).WillReturnError(sql.ErrNoRows)
 	mock.ExpectRollback()
 
@@ -785,6 +788,7 @@ func TestAddSubmodelElementUnrestrictedDuplicateReturnsConflict(t *testing.T) {
 	element.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT "id" FROM "submodel".*FOR NO KEY UPDATE`).
 		WithArgs("sm").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
@@ -813,6 +817,7 @@ func TestAddSubmodelElementWithPathSubmodelNotFoundRollsBack(t *testing.T) {
 	var elem types.ISubmodelElement
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM \(SELECT .*FROM "submodel" AS "sm_lock".*FOR KEY SHARE.*\) AS "sm".*JOIN "submodel_element" AS "parent"`).
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectQuery(`SELECT .*FROM "submodel"`).WillReturnError(sql.ErrNoRows)
@@ -861,6 +866,7 @@ func TestAddSubmodelElementWithPathHiddenParentDoesNotLeakExistenceOrType(t *tes
 			element.SetIDShort(&idShort)
 
 			mock.ExpectBegin()
+			expectSubmodelMutationLock(mock)
 			parentQuery := mock.ExpectQuery(`SELECT .*FROM \(SELECT .*FROM "submodel" AS "sm_lock".*FOR KEY SHARE.*\) AS "sm".*JOIN "submodel_element" AS "parent".*FOR UPDATE OF "parent"`).
 				WithArgs("sm", "container")
 			if test.parentExists {
@@ -906,6 +912,7 @@ func TestAddSubmodelElementWithPathUnrestrictedDuplicateReturnsConflict(t *testi
 	element.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM \(SELECT .*FROM "submodel" AS "sm_lock".*FOR KEY SHARE.*\) AS "sm".*JOIN "submodel_element" AS "parent".*FOR UPDATE OF "parent"`).
 		WithArgs("sm", "container").
 		WillReturnRows(sqlmock.NewRows([]string{
@@ -1000,6 +1007,7 @@ func TestDeleteSubmodelElementByPathFailureRollsBack(t *testing.T) {
 	sut := &SubmodelDatabase{db: db}
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*`).WillReturnError(errors.New("delete failed"))
 	mock.ExpectRollback()
 
@@ -1020,6 +1028,7 @@ func TestUpdateSubmodelElementModelTypeLookupFails(t *testing.T) {
 	sut := &SubmodelDatabase{db: db}
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*`).WillReturnError(errors.New("lookup failed"))
 	mock.ExpectRollback()
 
@@ -1040,6 +1049,7 @@ func TestUpdateSubmodelElementValueOnlyModelTypeLookupFails(t *testing.T) {
 	sut := &SubmodelDatabase{db: db}
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*`).WillReturnError(errors.New("lookup failed"))
 	mock.ExpectRollback()
 
@@ -1088,6 +1098,7 @@ func TestUpdateSubmodelValueOnlyPropagatesElementError(t *testing.T) {
 
 	valueOnly := map[string]json.RawMessage{"x": json.RawMessage(`1`)}
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*`).WillReturnError(errors.New("lookup failed"))
 	mock.ExpectRollback()
 
@@ -1106,6 +1117,7 @@ func TestUpdateSubmodelElementValueOnlyRollsBackWhenHistoryAppendFails(t *testin
 	sut := &SubmodelDatabase{db: db}
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT "id" FROM "submodel"`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(101))
 	mock.ExpectQuery(`SELECT .* FROM "submodel_element" AS "sme" .*= ANY\(\$3::text\[\]\)`).
