@@ -111,7 +111,7 @@ func (s *SubmodelDatabase) addTopLevelSubmodelElementInTransaction(ctx context.C
 }
 
 func (s *SubmodelDatabase) updateSubmodelElementInTransaction(ctx context.Context, tx *sql.Tx, submodelID string, idShortOrPath string, submodelElement types.ISubmodelElement, isPut bool) error {
-	modelType, err := getSMEModelTypeByPathInTx(tx, submodelID, idShortOrPath)
+	modelType, err := lockSubmodelAndGetSMEModelTypeByPathInTx(ctx, tx, submodelID, idShortOrPath)
 	if err != nil {
 		return err
 	}
@@ -536,7 +536,10 @@ func (s *SubmodelDatabase) PutSubmodelElementInTransaction(
 	if err := requireChildSubmodelElementIDShorts(submodelElement, "SMREPO-PUTSME"); err != nil {
 		return false, err
 	}
-	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseID(tx, submodelID)
+	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodelID); err != nil {
+		return false, err
+	}
+	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseIDForUpdateContext(ctx, tx, submodelID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return false, common.NewErrNotFound("SMREPO-PUTSME-SMNOTFOUND Submodel with ID '" + submodelID + "' not found")
@@ -1264,8 +1267,10 @@ func siblingIDShortCollisionPathInTx(ctx context.Context, tx *sql.Tx, submodelDa
 	return "", false, common.NewInternalServerError("SMREPO-CHKSMEDUP-EXECPATHQ " + err.Error())
 }
 
-func getSMEModelTypeByPathInTx(tx *sql.Tx, submodelID string, idShortOrPath string) (*types.ModelType, error) {
-	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseID(tx, submodelID)
+// lockSubmodelAndGetSMEModelTypeByPathInTx locks the Submodel so that an
+// overlapping Submodel PUT or PATCH cannot miss the element update that follows.
+func lockSubmodelAndGetSMEModelTypeByPathInTx(ctx context.Context, tx *sql.Tx, submodelID string, idShortOrPath string) (*types.ModelType, error) {
+	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseIDForNoKeyUpdateContext(ctx, tx, submodelID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, common.NewErrNotFound("SMREPO-GETMODELTYPE-SMNOTFOUND Submodel with ID '" + submodelID + "' not found")
