@@ -72,6 +72,7 @@ type ReBACState interface {
 	SubmodelReferencesRemoved(ctx context.Context, tx *sql.Tx, aasIdentifier string, submodelIdentifiers []string) error
 	SubmodelCreatedWithShell(ctx context.Context, tx *sql.Tx, aasIdentifier string, submodelIdentifier string) error
 	CreatorReference(ctx context.Context) types.IReference
+	HasSubmodelElementGrants(ctx context.Context, tx *sql.Tx, submodelIdentifier string) (bool, error)
 }
 
 // WithReBACState attaches the ReBAC state recorder to ctx.
@@ -132,6 +133,16 @@ func RecordReBACSubmodelCreatedWithShell(ctx context.Context, tx *sql.Tx, aasIde
 		return nil
 	}
 	return state.SubmodelCreatedWithShell(ctx, tx, aasIdentifier, submodelIdentifier)
+}
+
+// HasReBACSubmodelElementGrants reports whether the caller of ctx holds a grant
+// on an element path of the Submodel.
+func HasReBACSubmodelElementGrants(ctx context.Context, tx *sql.Tx, submodelIdentifier string) (bool, error) {
+	state := ReBACStateFromContext(ctx)
+	if state == nil {
+		return false, nil
+	}
+	return state.HasSubmodelElementGrants(ctx, tx, submodelIdentifier)
 }
 
 // ReBACCreatorReference returns the creator reference of resources the

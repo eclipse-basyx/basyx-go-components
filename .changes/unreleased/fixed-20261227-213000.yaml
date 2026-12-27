@@ -1,0 +1,7 @@
+kind: fixed
+body: With ABAC or ReBAC enabled, a PUT or PATCH of a Submodel or submodel element that moves a File attachment to another path now returns 403 when the caller's read access depends on element names. This covers a changed `idShort`, a move into another collection and a changed position in a list. Callers without such rules or element grants can still move attachments as before.
+time: 2026-12-27T21:30:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: # set when the pull request exists
+    SecurityImpact: A caller with update access to a Submodel could move a File attachment to a path that the access rules let them read, and then download it although the rules denied it under the old path. The caller had to know the stored `value` of the File.

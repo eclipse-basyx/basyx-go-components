@@ -357,6 +357,34 @@ func TestElementGrantsArePathScoped(t *testing.T) {
 	expectStatus(t, http.StatusForbidden, call(t, "carol", http.MethodPatch, elements+"/Outer.Middle.Inner/$value", "edited", nil), "element grant does not reach siblings")
 }
 
+// TestElementGrantDoesNotReachMovedAttachments checks that a caller who may only
+// update the Submodel cannot move an attachment to the element of a read grant.
+func TestElementGrantDoesNotReachMovedAttachments(t *testing.T) {
+	bootstrapCreators(t)
+	const id = "urn:rebac-it:attachment-move"
+	target := submodelURL + "/submodels/" + enc(id)
+	elements := target + "/submodel-elements/"
+	file := map[string]any{"idShort": "Restricted", "modelType": "File", "contentType": "text/plain"}
+	expectStatus(t, http.StatusCreated, call(t, "alice", http.MethodPost, submodelURL+"/submodels", submodel(id, "attachments", file, property("Free", "free")), nil), "create fixture")
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 15*time.Second)
+		defer cancel()
+		expectStatus(t, http.StatusNoContent, callRawWithContext(ctx, t, "alice", http.MethodDelete, target, nil, "", nil), "delete fixture")
+	})
+	expectStatus(t, http.StatusNoContent, uploadFile(t, "alice", http.MethodPut, elements+"Restricted/attachment", "file.txt", []byte("restricted attachment")), "upload attachment")
+	addGrants(t, "alice", elementAccess(submodelURL, id, "Free"), userGrant(t, "viewer", "userx"))
+	expectStatus(t, http.StatusNoContent, call(t, "alice", http.MethodDelete, elements+"Free", nil, nil), "free the granted path")
+
+	stored := call(t, "alice", http.MethodGet, elements+"Restricted", nil, nil).json(t)
+	expectStatus(t, http.StatusNotFound, call(t, "userx", http.MethodGet, elements+"Restricted/attachment", nil, nil), "attachment is hidden")
+	stored["idShort"] = "Free"
+	moved := call(t, "userx", http.MethodPut, elements+"Restricted", stored, nil)
+	require.NotContains(t, string(call(t, "userx", http.MethodGet, elements+"Free/attachment", nil, nil).body), "restricted attachment")
+	expectStatus(t, http.StatusForbidden, moved, "move the attachment to the granted path")
+	expectStatus(t, http.StatusNoContent, call(t, "alice", http.MethodPut, elements+"Restricted", stored, nil), "owner renames the File")
+	require.Equal(t, "restricted attachment", string(call(t, "alice", http.MethodGet, elements+"Free/attachment", nil, nil).body))
+}
+
 func TestGrantsSurviveSubmodelPatchAndElementReplacement(t *testing.T) {
 	identifier := createSubmodel(t, submodelURL, "alice", "reconciled",
 		collection("Outer", property("Middle", "before"), property("removed", "gone")),
