@@ -652,7 +652,7 @@ func readDownloadFileMetadata(ctx context.Context, tx *sql.Tx, submodelID string
 		LeftJoin(goqu.T(binarycontent.TableFileReference).As("fbr"), goqu.On(goqu.I("fbr.file_element_id").Eq(goqu.I("fe.id")))).
 		Select(
 			goqu.I("sme.id"),
-			goqu.I("fe.content_type"),
+			goqu.COALESCE(goqu.NULLIF(goqu.I("fe.content_type"), goqu.V("")), goqu.V("application/octet-stream")),
 			goqu.COALESCE(goqu.NULLIF(goqu.I("fe.file_name"), goqu.V("")), goqu.I("fbr.safe_file_name")),
 			goqu.I("fe.value"),
 		).

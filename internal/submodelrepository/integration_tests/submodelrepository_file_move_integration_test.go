@@ -341,6 +341,12 @@ func TestPatchFileWithoutValueKeepsAttachment(t *testing.T) {
 		}
 	}
 
+	patch(map[string]any{"contentType": nil})
+	requireAttachmentContent(t, submodel, "Folder.Doc", content)
+	status, response := mustRequestJSON(t, http.MethodPut, elementEndpoint(submodel, "Folder.Doc"), map[string]any{"modelType": "File", "idShort": "Doc", "value": value})
+	require.Equal(t, http.StatusNoContent, status, "response=%s", string(response))
+	requireAttachmentContent(t, submodel, "Folder.Doc", content)
+
 	element := patch(map[string]any{"value": nil})
 	require.Nil(t, element["value"])
 	require.Zero(t, managedReferenceCount(t, submodel))

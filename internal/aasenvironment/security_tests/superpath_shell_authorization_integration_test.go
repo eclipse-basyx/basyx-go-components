@@ -326,6 +326,57 @@ func TestMergePatchFollowsAccessRules(t *testing.T) {
 	})
 }
 
+// TestMergePatchRenameKeepsAccessRules checks that a rename cannot move stored
+// data out of a rule that hides an element by name, or into one that grants it.
+func TestMergePatchRenameKeepsAccessRules(t *testing.T) {
+	admin, editor := superpathTestTokens(t)
+	id := fmt.Sprintf("urn:test:merge-patch-rename:%d", time.Now().UnixNano())
+	installEnvironmentRules(t, admin)
+	requireEnvironmentUpload(t, admin, environmentFixture(id, "Product"), http.StatusOK)
+	hidden := map[string]bool{"$boolean": false}
+	shell := superpathIDRule("aas", id, "READ", "UPDATE")
+	filtered := func(fragment string) map[string]any {
+		rule := superpathIDRule("sm", id, "READ", "UPDATE")
+		rule["FILTER"] = map[string]any{"FRAGMENT": fragment, "CONDITION": hidden}
+		return rule
+	}
+	readPublic := environmentObjectRule("sm", id, "READ")
+	readPublic["OBJECTS"] = []any{map[string]string{"REFERABLE": fmt.Sprintf("$sme(%q).Public", id)}}
+
+	for name, test := range map[string]struct {
+		rules  []map[string]any
+		status int
+	}{
+		"value hidden by name":      {[]map[string]any{shell, filtered("$sme.Secret#value")}, http.StatusForbidden},
+		"element hidden by name":    {[]map[string]any{shell, filtered("$sme.Secret")}, http.StatusForbidden},
+		"read granted by name":      {[]map[string]any{shell, superpathIDRule("sm", id, "UPDATE"), readPublic}, http.StatusForbidden},
+		"values hidden for all":     {[]map[string]any{shell, filtered("$sme#value")}, http.StatusNoContent},
+		"unrestricted second grant": {[]map[string]any{shell, filtered("$sme.Secret#value"), environmentObjectRule("sm", "*", "READ")}, http.StatusNoContent},
+	} {
+		t.Run(name, func(t *testing.T) {
+			installEnvironmentRules(t, admin, test.rules...)
+			requireRenameStatus(t, id, editor, admin, test.status)
+		})
+	}
+}
+
+func requireRenameStatus(t *testing.T, id, editor, admin string, expected int) {
+	t.Helper()
+	submodelPath := "/submodels/" + common.EncodeString(id)
+	for _, path := range []string{submodelPath, superpathPath(id)} {
+		for _, suffix := range []string{"", "/$metadata"} {
+			before := requireJSONObject(t, submodelPath, admin)
+			status, response := runSuperpathRequest(t, http.MethodPatch, path+"/submodel-elements/Secret"+suffix, `{"idShort":"Free"}`, "", editor)
+			require.Equal(t, expected, status, response)
+			if expected == http.StatusNoContent {
+				status, response = runSuperpathRequest(t, http.MethodPatch, path+"/submodel-elements/Free"+suffix, `{"idShort":"Secret"}`, "", editor)
+				require.Equal(t, http.StatusNoContent, status, response)
+			}
+			require.Equal(t, before, requireJSONObject(t, submodelPath, admin))
+		}
+	}
+}
+
 func requirePatchesKeepHiddenValue(t *testing.T, path, submodelPath, editor, admin string) {
 	t.Helper()
 	for body, expectedStatus := range map[string]int{

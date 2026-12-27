@@ -31,6 +31,7 @@ import (
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/doug-martin/goqu/v9"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
@@ -210,9 +211,34 @@ func (s *SubmodelDatabase) applyPatchedIDShortTx(ctx context.Context, tx *sql.Tx
 	if !present {
 		return path, nil
 	}
+	if err := requireRenameAllowedTx(ctx, tx, submodelID, submodelDatabaseID, path, value); err != nil {
+		return "", err
+	}
 	handler := &submodelelements.PostgreSQLSMECrudHandler{Db: s.db}
 	if idShort, isString := value.(string); isString {
 		return handler.UpdateIdShortPaths(tx, submodelID, path, idShort)
 	}
 	return path, handler.ClearListMemberIDShort(ctx, tx, submodelDatabaseID, path)
+}
+
+// requireRenameAllowedTx rejects a changed idShort when access rules of the caller
+// depend on element names. The kept data could otherwise leave such a rule.
+func requireRenameAllowedTx(ctx context.Context, tx *sql.Tx, submodelID string, submodelDatabaseID int, path string, idShort any) error {
+	if auth.CanRenameSubmodelElements(ctx, submodelID) {
+		return nil
+	}
+	query, args, err := goqu.Dialect("postgres").From("submodel_element").Select("id_short").
+		Where(goqu.C("submodel_id").Eq(submodelDatabaseID), goqu.C("idshort_path").Eq(path)).
+		Prepared(true).ToSQL()
+	if err != nil {
+		return common.NewInternalServerError("SMREPO-PATCHSME-BUILDIDSHORT " + err.Error())
+	}
+	var stored sql.NullString
+	if err = tx.QueryRowContext(ctx, query, args...).Scan(&stored); err != nil {
+		return common.NewInternalServerError("SMREPO-PATCHSME-READIDSHORT " + err.Error())
+	}
+	if newIDShort, _ := idShort.(string); newIDShort != stored.String {
+		return common.NewErrDenied("SMREPO-PATCHSME-RENAMEDENIED access rules that depend on element names do not allow a changed idShort")
+	}
+	return nil
 }
