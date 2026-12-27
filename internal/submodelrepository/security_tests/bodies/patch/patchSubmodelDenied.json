@@ -1,0 +1,5 @@
+{
+  "id": "urn:smrepo:security:write:allowed",
+  "idShort": "SecurityWriteDeniedSubmodel",
+  "modelType": "Submodel"
+}

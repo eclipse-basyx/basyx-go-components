@@ -1,0 +1,7 @@
+kind: fixed
+body: PATCH of a submodel or a submodel element now returns 403 instead of 500 when access rules do not allow the changed state. This applies to the Submodel Repository and the AAS Environment. The write was already rejected before.
+time: 2026-12-27T15:45:00.000000+01:00
+custom:
+    Impact: Low
+    PullRequest: 1038
+    SecurityImpact: None.

@@ -403,6 +403,22 @@
     "expectedStatus": 201
   },
   {
+    "context": "PATCH submodel - userx denied if patched submodel would violate formula",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "PATCH",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOnNtcmVwbzpzZWN1cml0eTp3cml0ZTphbGxvd2Vk",
+    "data": "bodies/patch/patchSubmodelDenied.json",
+    "expectedStatus": 403
+  },
+  {
+    "context": "GET submodel after denied PATCH - unchanged",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/dXJuOnNtcmVwbzpzZWN1cml0eTp3cml0ZTphbGxvd2Vk",
+    "shouldMatch": "bodies/post/writeAllowedSubmodel.json",
+    "expectedStatus": 200
+  },
+  {
     "context": "POST submodel - userx denied for non-matching body condition",
     "token": { "user": "userx", "password": "pwd" },
     "method": "POST",
@@ -441,6 +457,22 @@
     "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityAllowedProperty",
     "data": "bodies/put/putSecurityAllowedPropertyUpdate.json",
     "expectedStatus": 403
+  },
+  {
+    "context": "PATCH SME - userx denied if patched data would violate formula",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "PATCH",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityAllowedProperty",
+    "data": "bodies/put/putSecurityAllowedPropertyUpdate.json",
+    "expectedStatus": 403
+  },
+  {
+    "context": "GET SME after denied PATCH - unchanged",
+    "token": { "user": "admin", "password": "pwd" },
+    "method": "GET",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityAllowedProperty",
+    "shouldMatch": "bodies/post/writeAllowedProperty.json",
+    "expectedStatus": 200
   },
   {
     "context": "PUT SME - usery denied if old data would violate formula (needs old+new check)",

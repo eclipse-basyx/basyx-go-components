@@ -63,6 +63,9 @@
       { "name": "demo_security_rename_property_route", "objects": [
         { "ROUTE": "/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityRenameSource" }
       ]},
+      { "name": "write_allowed_submodel_route", "objects": [
+        { "ROUTE": "/submodels/dXJuOnNtcmVwbzpzZWN1cml0eTp3cml0ZTphbGxvd2Vk" }
+      ]},
       { "name": "demo_file_attachment_route", "objects": [
         { "ROUTE": "/submodels/*/submodel-elements/DemoFile/attachment" }
       ]},
@@ -239,6 +242,7 @@
       { "USEACL": "update_role", "USEOBJECTS": [ "demo_security_allowed_property_route" ], "USEFORMULA": "editor_update_security_allowed_requires_old_and_new_value" },
       { "USEACL": "update_member", "USEOBJECTS": [ "demo_security_update_check_property_route" ], "USEFORMULA": "editor_member_update_security_check_requires_old_and_new_value" },
       { "USEACL": "update_role", "USEOBJECTS": [ "demo_security_rename_property_route" ], "USEFORMULA": "editor_update_security_rename_requires_old_and_new_idshort" },
+      { "USEACL": "update_role", "USEOBJECTS": [ "write_allowed_submodel_route" ], "USEFORMULA": "editor_create_allowed_submodel" },
       { "USEACL": "update_role", "USEOBJECTS": [ "demo_file_attachment_route" ], "USEFORMULA": "editor_only" },
       { "USEACL": "update_role", "USEOBJECTS": [ "hidden_non_file_attachment_route" ], "USEFORMULA": "editor_any_sme_nonexistent_semanticid" },
       { "USEACL": "delete_role", "USEOBJECTS": [ "demo_file_attachment_route" ], "USEFORMULA": "editor_any_sme_nonexistent_semanticid" },

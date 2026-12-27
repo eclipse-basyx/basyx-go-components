@@ -224,6 +224,27 @@ func TestSuperpathValuePatchIgnoresResponseMasks(t *testing.T) {
 	}
 }
 
+func TestSubmodelPatchOutsideFormulaIsForbidden(t *testing.T) {
+	admin, editor := superpathTestTokens(t)
+	id := fmt.Sprintf("urn:test:patch-denied:%d", time.Now().UnixNano())
+	installEnvironmentRules(t, admin)
+	requireEnvironmentUpload(t, admin, environmentFixture(id, "Product"), http.StatusOK)
+	formula := map[string]any{"$eq": []any{map[string]string{"$field": "$sm#idShort"}, map[string]string{"$strVal": "Product"}}}
+	installEnvironmentRules(t, admin, environmentObjectRule("aas", "*", "READ"), superpathFormulaRule("sm", formula, "READ", "UPDATE"))
+
+	submodelPath := "/submodels/" + common.EncodeString(id)
+	body := fmt.Sprintf(`{"modelType":"Submodel","id":%q,"idShort":"Renamed"}`, id)
+	for _, path := range []string{submodelPath, submodelPath + "/$metadata", superpathPath(id), superpathPath(id) + "/$metadata"} {
+		t.Run(path, func(t *testing.T) {
+			status, response := runSuperpathRequest(t, http.MethodPatch, path, body, "", editor)
+			require.Equal(t, http.StatusForbidden, status, response)
+			status, response = runSuperpathRequest(t, http.MethodGet, submodelPath, "", "", admin)
+			require.Equal(t, http.StatusOK, status, response)
+			require.NotContains(t, response, "Renamed")
+		})
+	}
+}
+
 func superpathTestTokens(t *testing.T) (string, string) {
 	t.Helper()
 	provider := testenv.NewPasswordGrantTokenProvider(testKeycloakTokenURL, "basyx-ui", 10*time.Second)
