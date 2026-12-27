@@ -1,0 +1,7 @@
+kind: fixed
+body: PUT and POST of a new concept description no longer return 500 when another client creates the same one at the same time. The later PUT now returns 204 and the later POST returns 409. A blank concept description ID is always rejected with 400.
+time: 2026-12-27T10:10:26.051122+01:00
+custom:
+    Impact: Low
+    PullRequest: 1030
+    SecurityImpact: The response no longer contains the PostgreSQL error with the constraint name in this case.
