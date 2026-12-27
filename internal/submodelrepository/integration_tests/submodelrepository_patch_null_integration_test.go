@@ -28,16 +28,11 @@ package main
 import (
 	"maps"
 	"net/http"
-	"slices"
 	"testing"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/stretchr/testify/require"
 )
-
-// patchRequiredFields cannot be cleared: the metamodel requires them, a PATCH
-// never renames an element, and the database requires an entityType.
-var patchRequiredFields = []string{"modelType", "id", "idShort", "valueType", "typeValueListElement", "entityType", "observed", "direction", "state"}
 
 func patchNullTestElements() []any {
 	reference := metadataTestExternalReference
@@ -59,7 +54,7 @@ func patchNullTestElements() []any {
 		map[string]any{"modelType": "Operation", "idShort": "Operation", "inputVariables": variables("In"), "outputVariables": variables("Out"), "inoutputVariables": variables("InOut")},
 		map[string]any{"modelType": "Capability", "idShort": "Capability"},
 		map[string]any{"modelType": "SubmodelElementCollection", "idShort": "Collection", "value": []any{metadataTestProperty("Child", "xs:string", "1")}},
-		map[string]any{"modelType": "SubmodelElementList", "idShort": "List", "typeValueListElement": "Property", "valueTypeListElement": "xs:string", "semanticIdListElement": reference("urn:item"), "value": []any{map[string]any{"modelType": "Property", "valueType": "xs:string", "value": "1"}}},
+		map[string]any{"modelType": "SubmodelElementList", "idShort": "List", "orderRelevant": false, "typeValueListElement": "Property", "valueTypeListElement": "xs:string", "semanticIdListElement": reference("urn:item"), "value": []any{map[string]any{"modelType": "Property", "valueType": "xs:string", "value": "1"}}},
 	}
 	for _, element := range elements {
 		maps.Copy(element.(map[string]any), patchNullTestMetadata())
@@ -75,41 +70,36 @@ func patchNullTestMetadata() map[string]any {
 		"semanticId":              metadataTestExternalReference("urn:semantic"),
 		"supplementalSemanticIds": []any{metadataTestExternalReference("urn:supplemental")},
 		"qualifiers":              []any{map[string]any{"type": "qualifier", "valueType": "xs:string", "value": "1"}},
-		"extensions":              []any{map[string]any{"name": "extension", "valueType": "xs:string", "value": "1"}},
+		"embeddedDataSpecifications": []any{map[string]any{
+			"dataSpecification": metadataTestExternalReference("urn:specification"),
+			"dataSpecificationContent": map[string]any{
+				"modelType": "DataSpecificationIec61360", "preferredName": []any{map[string]any{"language": "en", "text": "name"}},
+			},
+		}},
+		"extensions": []any{map[string]any{"name": "extension", "valueType": "xs:string", "value": "1"}},
 	}
 }
 
-// requireNullClearsEachField patches every optional field to null on its own
-// and expects that this field is gone and nothing else changed.
-func requireNullClearsEachField(t *testing.T, endpoint string, fields map[string]any) {
+// requireNullRejectedForEachField patches every field to null on its own and
+// expects 400 and an unchanged stored state.
+func requireNullRejectedForEachField(t *testing.T, endpoint string, fields map[string]any) {
 	t.Helper()
 	read := endpoint + "?extent=withBlobValue"
 	stored := getJSONMap(t, read)
 	for field := range fields {
-		require.Contains(t, stored, field)
-		if slices.Contains(patchRequiredFields, field) {
-			continue
-		}
 		t.Run(field, func(t *testing.T) {
-			patch := map[string]any{field: nil}
-			for _, required := range patchRequiredFields {
-				if requiredValue, present := stored[required]; present {
-					patch[required] = requiredValue
-				}
-			}
-			sendJSONExpectingStatus(t, http.MethodPatch, endpoint, patch, http.StatusNoContent)
-
-			expected := maps.Clone(stored)
-			delete(expected, field)
-			require.Equal(t, expected, getJSONMap(t, read))
-
-			sendJSONExpectingStatus(t, http.MethodPut, endpoint, stored, http.StatusNoContent)
+			require.Contains(t, stored, field)
+			patch := maps.Clone(stored)
+			patch[field] = nil
+			sendJSONExpectingStatus(t, http.MethodPatch, endpoint, patch, http.StatusBadRequest)
 			require.Equal(t, stored, getJSONMap(t, read))
 		})
 	}
+	sendJSONExpectingStatus(t, http.MethodPatch, endpoint, stored, http.StatusNoContent)
+	require.Equal(t, stored, getJSONMap(t, read))
 }
 
-func TestPatchNullClearsOptionalFields(t *testing.T) {
+func TestPatchRejectsNullFields(t *testing.T) {
 	for _, baseURL := range propertyPatchEndpoints() {
 		submodelFields := patchNullTestMetadata()
 		maps.Copy(submodelFields, map[string]any{
@@ -124,41 +114,21 @@ func TestPatchNullClearsOptionalFields(t *testing.T) {
 		for _, element := range patchNullTestElements() {
 			fields := element.(map[string]any)
 			t.Run(baseURL+"/"+fields["modelType"].(string), func(t *testing.T) {
-				requireNullClearsEachField(t, elementsURL+"/"+fields["idShort"].(string), fields)
+				requireNullRejectedForEachField(t, elementsURL+"/"+fields["idShort"].(string), fields)
 			})
 		}
 		t.Run(baseURL+"/Submodel", func(t *testing.T) {
-			submodelURL := baseURL + "/submodels/" + common.EncodeString(submodelID)
-			requireNullClearsEachField(t, submodelURL, submodelFields)
-
-			sendJSONExpectingStatus(t, http.MethodPatch, submodelURL, map[string]any{"modelType": "Submodel", "id": submodelID, "idShort": nil}, http.StatusNoContent)
-			require.NotContains(t, getJSONMap(t, submodelURL), "idShort")
+			requireNullRejectedForEachField(t, baseURL+"/submodels/"+common.EncodeString(submodelID), submodelFields)
+		})
+		t.Run(baseURL+"/nested", func(t *testing.T) {
+			for _, nested := range []map[string]any{
+				{"semanticId": map[string]any{"type": "ExternalReference", "referredSemanticId": nil}},
+				{"qualifiers": []any{map[string]any{"type": "qualifier", "valueType": "xs:string", "value": nil}}},
+			} {
+				patch := map[string]any{"modelType": "Property", "idShort": "Prop", "valueType": "xs:int"}
+				maps.Copy(patch, nested)
+				sendJSONExpectingStatus(t, http.MethodPatch, elementsURL+"/Prop", patch, http.StatusBadRequest)
+			}
 		})
 	}
-}
-
-func TestPatchNullKeepsElementNameAndRequiredFields(t *testing.T) {
-	_, elementsURL := createMetadataTestSubmodel(t, submodelRepositoryBaseURL, "patch-null-required", func(submodelID string) map[string]any {
-		return map[string]any{"modelType": "Submodel", "id": submodelID, "submodelElements": patchNullTestElements()}
-	})
-	endpoint := elementsURL + "/Prop"
-	expected := getJSONMap(t, endpoint)
-
-	sendJSONExpectingStatus(t, http.MethodPatch, endpoint, map[string]any{"modelType": "Property", "idShort": "Prop", "valueType": nil}, http.StatusBadRequest)
-	require.Equal(t, expected, getJSONMap(t, endpoint))
-	sendJSONExpectingStatus(t, http.MethodPatch, elementsURL+"/Entity", map[string]any{"modelType": "Entity", "idShort": "Entity", "entityType": nil}, http.StatusBadRequest)
-
-	sendJSONExpectingStatus(t, http.MethodPatch, endpoint, map[string]any{"modelType": "Property", "idShort": "Renamed", "valueType": "xs:int", "category": nil}, http.StatusNoContent)
-	delete(expected, "category")
-	require.Equal(t, expected, getJSONMap(t, endpoint))
-
-	semanticID := metadataTestExternalReference("urn:semantic")
-	withReferred := maps.Clone(semanticID)
-	withReferred["referredSemanticId"] = metadataTestExternalReference("urn:referred")
-	patch := map[string]any{"modelType": "Property", "idShort": "Prop", "valueType": "xs:int", "semanticId": withReferred}
-	sendJSONExpectingStatus(t, http.MethodPatch, endpoint, patch, http.StatusNoContent)
-	require.Contains(t, getJSONMap(t, endpoint)["semanticId"], "referredSemanticId")
-	withReferred["referredSemanticId"] = nil
-	sendJSONExpectingStatus(t, http.MethodPatch, endpoint, patch, http.StatusNoContent)
-	require.Equal(t, expected, getJSONMap(t, endpoint))
 }

@@ -1037,8 +1037,7 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelAasRep
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-	ctx := common.WithPatchNullFields(r.Context(), jsonable)
-	common.NormalizePayloadNullFields(jsonable)
+	// Unlike POST and PUT, keep null fields: the SDK rejects them, so they are not ignored silently.
 	submodelParam, err := aasjsonization.SubmodelFromJsonable(jsonable)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
@@ -1052,7 +1051,7 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelAasRep
 		levelParam = "core"
 	}
 
-	result, err := c.service.PatchSubmodelAasRepository(ctx, aasIdentifierParam, submodelIdentifierParam, submodelParam, levelParam)
+	result, err := c.service.PatchSubmodelAasRepository(r.Context(), aasIdentifierParam, submodelIdentifierParam, submodelParam, levelParam)
 	if err != nil {
 		c.errorHandler(w, r, err, &result)
 		return
@@ -1849,8 +1848,7 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelElemen
 		return
 	}
 
-	ctx := common.WithPatchNullFields(r.Context(), jsonable)
-	common.NormalizePayloadNullFields(jsonable)
+	// Unlike POST and PUT, keep null fields: the SDK rejects them, so they are not ignored silently.
 	submodelElementParam, err := aasjsonization.SubmodelElementFromJsonable(jsonable)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
@@ -1868,7 +1866,7 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelElemen
 	}
 
 	result, err := c.service.PatchSubmodelElementValueByPathAasRepository(
-		ctx,
+		r.Context(),
 		aasIdentifierParam,
 		submodelIdentifierParam,
 		idShortPathParam,

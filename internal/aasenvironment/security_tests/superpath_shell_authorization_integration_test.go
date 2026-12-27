@@ -245,30 +245,25 @@ func TestSubmodelPatchOutsideFormulaIsForbidden(t *testing.T) {
 	}
 }
 
-func TestPatchNullClearsFieldsWithRegistrySync(t *testing.T) {
+func TestPatchRejectsNullFieldsOnAllRoutes(t *testing.T) {
 	admin, _ := superpathTestTokens(t)
 	id := fmt.Sprintf("urn:test:patch-null:%d", time.Now().UnixNano())
 	installEnvironmentRules(t, admin)
+	requireEnvironmentUpload(t, admin, environmentFixture(id, "Product"), http.StatusOK)
 	submodelPath := "/submodels/" + common.EncodeString(id)
-	const element = "/submodel-elements/Public"
 	for _, path := range []string{submodelPath, superpathPath(id)} {
-		t.Run(path, func(t *testing.T) {
-			requireEnvironmentUpload(t, admin, environmentFixture(id, "Product"), http.StatusOK)
-
-			status, response := runSuperpathRequest(t, http.MethodPatch, path+element, `{"modelType":"Property","idShort":"Public","valueType":"xs:string","value":null}`, "", admin)
-			require.Equal(t, http.StatusNoContent, status, response)
-			_, response = runSuperpathRequest(t, http.MethodGet, submodelPath, "", "", admin)
-			require.NotContains(t, response, "public-value")
-			require.Contains(t, response, "secret-value")
-
-			status, response = runSuperpathRequest(t, http.MethodPatch, path, fmt.Sprintf(`{"modelType":"Submodel","id":%q,"semanticId":null}`, id), "", admin)
-			require.Equal(t, http.StatusNoContent, status, response)
-			for _, resource := range []string{submodelPath, "/submodel-descriptors/" + common.EncodeString(id)} {
-				status, response = runSuperpathRequest(t, http.MethodGet, resource, "", "", admin)
-				require.Equal(t, http.StatusOK, status, response)
-				require.NotContains(t, response, "semanticId")
-			}
-		})
+		for route, body := range map[string]string{
+			path:                               fmt.Sprintf(`{"modelType":"Submodel","id":%q,"semanticId":null}`, id),
+			path + "/submodel-elements/Public": `{"modelType":"Property","idShort":"Public","valueType":"xs:string","value":null}`,
+		} {
+			t.Run(route, func(t *testing.T) {
+				status, response := runSuperpathRequest(t, http.MethodPatch, route, body, "", admin)
+				require.Equal(t, http.StatusBadRequest, status, response)
+				_, response = runSuperpathRequest(t, http.MethodGet, submodelPath, "", "", admin)
+				require.Contains(t, response, "semanticId")
+				require.Contains(t, response, "public-value")
+			})
+		}
 	}
 }
 

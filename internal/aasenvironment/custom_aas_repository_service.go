@@ -678,7 +678,6 @@ func (s *CustomAASRepositoryService) PatchSubmodelAasRepository(ctx context.Cont
 	if patchJSONErr != nil {
 		return newAASRepoErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelData"), nil
 	}
-	common.RestorePatchNullFields(ctx, patchJSON)
 	_, patchIncludesSubmodelElements := patchJSON["submodelElements"]
 
 	err := s.patchSubmodelAndSyncDescriptorsInTransaction(ctx, decodedAASIdentifier, decodedSubmodelIdentifier, patchJSON, !patchIncludesSubmodelElements)

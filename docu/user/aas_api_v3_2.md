@@ -372,13 +372,9 @@ stored children: missing children are deleted, changed children are updated in
 place, and new children are inserted. A `PATCH` without these fields, including
 a `$metadata` `PATCH`, leaves the children untouched.
 
-A `PATCH` of a Submodel or a SubmodelElement keeps omitted fields and clears
-optional fields that are `null`. A `null` child field, such as `value` of a
-SubmodelElementCollection, removes all children. A `null` `value` of a File
-also releases its attachment. The AAS specification does not define `null` in a
-`PATCH`; this follows JSON Merge Patch (RFC 7396). A `null` required field
-returns `400 Bad Request`, and so does a `null` `entityType` of an Entity. A
-`PATCH` never changes the `idShort` of a SubmodelElement.
+A `PATCH` of a Submodel or a SubmodelElement keeps omitted fields. A `null`
+field returns `400 Bad Request`, because the AAS schemas do not allow `null`.
+Use `PUT` without the field to remove it.
 
 ## Value-Only Serialization
 

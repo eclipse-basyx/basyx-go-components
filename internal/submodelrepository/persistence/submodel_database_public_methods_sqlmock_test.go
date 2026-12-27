@@ -1032,7 +1032,7 @@ func TestPatchSubmodelElementLockFails(t *testing.T) {
 	mock.ExpectQuery(`SELECT .*`).WillReturnError(errors.New("lookup failed"))
 	mock.ExpectRollback()
 
-	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm", "path", false, nil)
+	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm", "path", nil)
 	require.Error(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

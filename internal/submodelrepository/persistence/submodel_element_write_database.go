@@ -110,10 +110,7 @@ func (s *SubmodelDatabase) addTopLevelSubmodelElementInTransaction(ctx context.C
 	return *submodelElement.IDShort(), nil
 }
 
-// updateSubmodelElementInTransaction updates the element at the path. With
-// replaceElement, attributes missing in submodelElement are cleared. With
-// replaceChildren, missing child elements are removed.
-func (s *SubmodelDatabase) updateSubmodelElementInTransaction(ctx context.Context, tx *sql.Tx, submodelID string, idShortOrPath string, submodelElement types.ISubmodelElement, replaceElement bool, replaceChildren bool) error {
+func (s *SubmodelDatabase) updateSubmodelElementInTransaction(ctx context.Context, tx *sql.Tx, submodelID string, idShortOrPath string, submodelElement types.ISubmodelElement, isPut bool) error {
 	modelType, err := lockSubmodelAndGetSMEModelTypeByPathInTx(ctx, tx, submodelID, idShortOrPath)
 	if err != nil {
 		return err
@@ -128,20 +125,20 @@ func (s *SubmodelDatabase) updateSubmodelElementInTransaction(ctx context.Contex
 		return err
 	}
 
-	children, reconcileChildren := submodelElementChildrenToReconcile(*modelType, submodelElement, replaceChildren)
+	children, reconcileChildren := submodelElementChildrenToReconcile(*modelType, submodelElement, isPut)
 	submodelDatabaseID := 0
 	if reconcileChildren {
 		if submodelDatabaseID, err = lockSubmodelForChildReconciliationTx(ctx, tx, submodelID); err != nil {
 			return err
 		}
 	}
-	if err = handler.Update(submodelID, idShortOrPath, submodelElement, tx, replaceElement); err != nil {
+	if err = handler.Update(submodelID, idShortOrPath, submodelElement, tx, isPut); err != nil {
 		return err
 	}
 	if !reconcileChildren {
 		return nil
 	}
-	updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, replaceElement)
+	updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, isPut)
 	return s.reconcileSubmodelElementChildrenTx(ctx, tx, submodelID, submodelDatabaseID, updatedPath, children)
 }
 
@@ -668,7 +665,7 @@ func (s *SubmodelDatabase) replaceSubmodelElementForPut(
 	idShortPath string,
 	submodelElement types.ISubmodelElement,
 ) (submodelElementRootMutation, error) {
-	if err := s.updateSubmodelElementInTransaction(ctx, tx, submodelID, idShortPath, submodelElement, true, true); err != nil {
+	if err := s.updateSubmodelElementInTransaction(ctx, tx, submodelID, idShortPath, submodelElement, true); err != nil {
 		return submodelElementRootMutation{}, err
 	}
 
@@ -808,19 +805,18 @@ func (s *SubmodelDatabase) ensureSubmodelElementCanBeDeleted(ctx context.Context
 
 // PatchSubmodelElement replaces a submodel element with the result of merge and
 // checks ABAC access on old and new state when ABAC is enabled. merge receives
-// the stored element, without child elements, after the Submodel is locked, so it
-// cannot miss an overlapping write. With clearsFields, merge also receives the
-// Blob content and must return the complete element: missing attributes are cleared.
+// the stored element, without child elements and Blob content, after the
+// Submodel is locked, so it cannot miss an overlapping write.
 // Before the transaction commits, the persisted element, or the enclosing list of a
 // list member, is verified according to the configured verification mode.
-func (s *SubmodelDatabase) PatchSubmodelElement(ctx context.Context, submodelID string, idShortOrPath string, clearsFields bool, merge func(types.ISubmodelElement) (types.ISubmodelElement, error)) (err error) {
+func (s *SubmodelDatabase) PatchSubmodelElement(ctx context.Context, submodelID string, idShortOrPath string, merge func(types.ISubmodelElement) (types.ISubmodelElement, error)) (err error) {
 	tx, cleanup, err := common.StartTransaction(s.db)
 	if err != nil {
 		return err
 	}
 	defer cleanup(&err)
 
-	submodelElement, err := s.mergeLockedSubmodelElementTx(ctx, tx, submodelID, idShortOrPath, clearsFields, merge)
+	submodelElement, err := s.mergeLockedSubmodelElementTx(ctx, tx, submodelID, idShortOrPath, merge)
 	if err != nil {
 		return err
 	}
@@ -840,7 +836,7 @@ func (s *SubmodelDatabase) PatchSubmodelElement(ctx context.Context, submodelID 
 		return err
 	}
 
-	err = s.updateSubmodelElementInTransaction(ctx, tx, submodelID, idShortOrPath, submodelElement, clearsFields, false)
+	err = s.updateSubmodelElementInTransaction(ctx, tx, submodelID, idShortOrPath, submodelElement, false)
 	if err != nil {
 		return err
 	}
@@ -866,7 +862,7 @@ func (s *SubmodelDatabase) PatchSubmodelElement(ctx context.Context, submodelID 
 	return common.CommitTransaction(tx)
 }
 
-func (s *SubmodelDatabase) mergeLockedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, idShortOrPath string, includeBlobValue bool, merge func(types.ISubmodelElement) (types.ISubmodelElement, error)) (types.ISubmodelElement, error) {
+func (s *SubmodelDatabase) mergeLockedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, idShortOrPath string, merge func(types.ISubmodelElement) (types.ISubmodelElement, error)) (types.ISubmodelElement, error) {
 	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodelID); err != nil {
 		return nil, err
 	}
@@ -877,7 +873,7 @@ func (s *SubmodelDatabase) mergeLockedSubmodelElementTx(ctx context.Context, tx 
 	if err != nil {
 		return nil, err
 	}
-	existing, err := submodelelements.GetSubmodelElementWithoutChildrenByPathTx(mergeCtx, tx, submodelID, idShortOrPath, includeBlobValue)
+	existing, err := submodelelements.GetSubmodelElementWithoutChildrenByPathTx(mergeCtx, tx, submodelID, idShortOrPath, false)
 	if err != nil {
 		return nil, err
 	}

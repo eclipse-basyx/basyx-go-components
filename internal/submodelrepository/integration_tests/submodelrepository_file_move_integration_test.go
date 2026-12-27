@@ -310,7 +310,7 @@ func TestPutFileKeepingCopiedValueDoesNotReceiveAttachment(t *testing.T) {
 }
 
 // TestPatchFileWithoutValueKeepsAttachment changes other fields of a File that
-// has an attachment. Only a PATCH that contains a value or null releases the content.
+// has an attachment. Only a PATCH that contains a value replaces the content.
 func TestPatchFileWithoutValueKeepsAttachment(t *testing.T) {
 	submodel := newManagedFileSubmodel(t, "patch-without-value", attachmentFolder("Folder", "Doc"))
 	content := uniqueAttachmentContent("patched file")
@@ -334,12 +334,8 @@ func TestPatchFileWithoutValueKeepsAttachment(t *testing.T) {
 		require.Equal(t, int64(1), managedReferenceCount(t, submodel))
 	}
 
-	element := patch(map[string]any{"category": nil})
-	require.Equal(t, value, element["value"])
-	requireAttachmentContent(t, submodel, "Folder.Doc", content)
-
-	element = patch(map[string]any{"value": nil})
-	require.NotContains(t, element, "value")
+	element := patch(map[string]any{"value": ""})
+	require.Nil(t, element["value"])
 	require.Zero(t, managedReferenceCount(t, submodel))
 
 	uploadManagedAttachment(t, submodel, "Folder.Doc", "doc.txt", content)
