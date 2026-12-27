@@ -180,6 +180,8 @@ func TestConcurrentUploadsReleasingSharedAttachmentContentInOppositeOrderSucceed
 // With history, single writes must take the history lock of their Submodel or
 // Shell before its row, like the upload does. Without it, the upload must lock
 // those rows before the binary content, like the single writes do.
+// Writes of a Submodel through its Shell lock the Shell first, so the upload
+// must lock Shells before Submodels as well.
 func TestConcurrentUploadAndSingleWritesOfTheSameResourcesSucceed(t *testing.T) {
 	t.Run("HistoryAPI", requireUploadAndSingleWritesOfTheSameResourcesSucceed)
 	t.Run("HistoryOff", func(t *testing.T) {
@@ -196,8 +198,13 @@ func requireUploadAndSingleWritesOfTheSameResourcesSucceed(t *testing.T) {
 	submodelIDs := concurrentIdentifiers("urn:basyx:integration:concurrent-single:submodel", 8)
 	shellIDs := concurrentIdentifiers("urn:basyx:integration:concurrent-single:shell", 8)
 	shells := make([]any, 0, len(shellIDs))
+	superpaths := make([]string, 0, len(shellIDs))
+	submodelIDByPath := make(map[string]string, len(shellIDs))
 	for index, shellID := range shellIDs {
 		shells = append(shells, concurrentShell(shellID, submodelIDs[index]))
+		superpath := "/shells/" + encodeAtomicUploadID(shellID) + "/submodels/" + encodeAtomicUploadID(submodelIDs[index])
+		superpaths = append(superpaths, superpath)
+		submodelIDByPath[superpath] = submodelIDs[index]
 	}
 	attachment := fixtureEmbeddedFile{FileName: "shared.txt", ContentType: "text/plain", Content: []byte("shared by all uploaded submodels")}
 	attachments := slices.Repeat([]string{attachment.FileName}, len(submodelIDs))
@@ -229,6 +236,17 @@ func requireUploadAndSingleWritesOfTheSameResourcesSucceed(t *testing.T) {
 			result := sendConcurrentUpload(http.MethodPut, "/shells/"+encodeAtomicUploadID(identifier)+"/asset-information/thumbnail",
 				concurrentUpload{content: []byte("thumbnail of " + identifier), fileName: "thumbnail.png"})
 			return result.status, []byte(result.body), result.err
+		}},
+		{"PutSubmodelOfShell", superpaths, func(superpath string) (int, []byte, error) {
+			submodel := concurrentSubmodels([]string{submodelIDByPath[superpath]}, "Single", nil)[0]
+			return doAASEnvRawJSONRequest(http.MethodPut, aasEnvBaseURL+superpath, submodel)
+		}},
+		{"DeleteSubmodelOfShell", superpaths, func(superpath string) (int, []byte, error) {
+			status, body, err := doAASEnvRawJSONRequest(http.MethodDelete, aasEnvBaseURL+superpath, nil)
+			if status == http.StatusNotFound { // deleted by an earlier round, not uploaded again yet
+				status = http.StatusNoContent
+			}
+			return status, body, err
 		}},
 	}
 	for _, testCase := range writes {
