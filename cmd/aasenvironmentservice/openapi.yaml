@@ -3234,6 +3234,8 @@ paths:
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden
         '404':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/not-found
+        '409':
+          $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/conflict
         '500':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error
         '412':
@@ -3972,6 +3974,8 @@ paths:
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden
         '404':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/not-found
+        '409':
+          $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/conflict
         '500':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error
         '412':
@@ -4085,6 +4089,8 @@ paths:
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden
         '404':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/not-found
+        '409':
+          $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/conflict
         '500':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error
         '412':
@@ -5094,6 +5100,8 @@ paths:
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden
         '404':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/not-found
+        '409':
+          $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/conflict
         '500':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error
         '412':
@@ -5836,6 +5844,8 @@ paths:
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden
         '404':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/not-found
+        '409':
+          $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/conflict
         '500':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error
         '412':
@@ -5947,6 +5957,8 @@ paths:
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden
         '404':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/not-found
+        '409':
+          $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/conflict
         '500':
           $ref: ../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error
         '412':
@@ -6632,6 +6644,8 @@ paths:
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden'
         '404':
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/not-found'
+        '409':
+          $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/conflict'
         '500':
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error'
         default:
