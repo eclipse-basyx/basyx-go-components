@@ -500,7 +500,6 @@ func TestCustomSubmodelRepositoryServiceSyncReferencingAASDescriptorsGuardsMissi
 		context.Background(),
 		nil,
 		commonmodel.SubmodelDescriptor{Id: "urn:example:submodel:guard"},
-		nil,
 		false,
 	)
 	require.Error(t, err)
@@ -515,7 +514,6 @@ func TestCustomSubmodelRepositoryServiceSyncReferencingAASDescriptorsGuardsMissi
 		context.Background(),
 		nil,
 		commonmodel.SubmodelDescriptor{Id: "urn:example:submodel:guard"},
-		nil,
 		false,
 	)
 	require.Error(t, err)

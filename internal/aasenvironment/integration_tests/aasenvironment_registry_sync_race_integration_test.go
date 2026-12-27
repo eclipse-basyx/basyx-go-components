@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -413,4 +414,285 @@ func requireRegistrySyncRaceReferenceCount(t *testing.T, body []byte, expectedCo
 	}
 	require.NoError(t, json.Unmarshal(body, &payload))
 	require.Len(t, payload.Result, expectedCount)
+}
+
+type registrySyncRequest struct {
+	method  string
+	path    string
+	payload any
+	status  int
+}
+
+type registrySyncOverlap struct {
+	shell     string
+	submodelX string
+	submodelY string
+}
+
+func (o registrySyncOverlap) shellPath() string {
+	return "/shells/" + encodeRegistrySyncID(o.shell)
+}
+
+func (o registrySyncOverlap) put(submodelID string) registrySyncRequest {
+	return registrySyncRequest{http.MethodPut, "/submodels/" + encodeRegistrySyncID(submodelID), registrySyncSubmodel(submodelID, "new"), http.StatusNoContent}
+}
+
+func (o registrySyncOverlap) delete(submodelID string) registrySyncRequest {
+	return registrySyncRequest{http.MethodDelete, "/submodels/" + encodeRegistrySyncID(submodelID), nil, http.StatusNoContent}
+}
+
+func (o registrySyncOverlap) nested(method string, submodelID string, status int) registrySyncRequest {
+	return registrySyncRequest{method, o.shellPath() + "/submodels/" + encodeRegistrySyncID(submodelID), registrySyncSubmodel(submodelID, "new"), status}
+}
+
+func (o registrySyncOverlap) postReference(submodelID string) registrySyncRequest {
+	reference := map[string]any{"type": "ModelReference", "keys": []any{map[string]any{"type": "Submodel", "value": submodelID}}}
+	return registrySyncRequest{http.MethodPost, o.shellPath() + "/submodel-refs", reference, http.StatusCreated}
+}
+
+func (o registrySyncOverlap) deleteReference(submodelID string) registrySyncRequest {
+	return registrySyncRequest{http.MethodDelete, o.shellPath() + "/submodel-refs/" + encodeRegistrySyncID(submodelID), nil, http.StatusNoContent}
+}
+
+func (o registrySyncOverlap) deleteShell() registrySyncRequest {
+	return registrySyncRequest{http.MethodDelete, o.shellPath(), nil, http.StatusNoContent}
+}
+
+func (o registrySyncOverlap) putAssetInformation() registrySyncRequest {
+	assetInformation := map[string]any{"assetKind": "Instance", "globalAssetId": o.shell + "/asset"}
+	return registrySyncRequest{http.MethodPut, o.shellPath() + "/asset-information", assetInformation, http.StatusNoContent}
+}
+
+func (o registrySyncOverlap) lockDescriptor(t *testing.T, tx *sql.Tx) {
+	lockRegistrySyncIdentifier(t, tx, "descriptor_history:"+o.shell)
+}
+
+func (o registrySyncOverlap) lockShellRow(t *testing.T, tx *sql.Tx) {
+	t.Helper()
+	query, args, err := goqu.Dialect("postgres").From("aas").Select("id").
+		Where(goqu.C("aas_id").Eq(o.shell)).ForUpdate(goqu.Wait).Prepared(true).ToSQL()
+	require.NoError(t, err)
+	var databaseID int64
+	require.NoError(t, tx.QueryRowContext(t.Context(), query, args...).Scan(&databaseID))
+}
+
+// TestRegistrySyncOverlappingWritesKeepDescriptorsInSync covers issue #1028. A
+// database lock holds the first request at a chosen point until the second one
+// waits too or has finished.
+func TestRegistrySyncOverlappingWritesKeepDescriptorsInSync(t *testing.T) {
+	testCases := []struct {
+		name       string
+		references string
+		missingX   bool
+		lock       func(registrySyncOverlap, *testing.T, *sql.Tx)
+		requests   func(registrySyncOverlap) []registrySyncRequest
+		expected   map[string]string
+	}{
+		{name: "PUT and PUT of another submodel", references: "xy", lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.put(o.submodelX), o.put(o.submodelY)}
+			}, expected: map[string]string{"x": "new", "y": "new"}},
+		{name: "DELETE and DELETE of another submodel", references: "xy", lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.delete(o.submodelX), o.delete(o.submodelY)}
+			}, expected: map[string]string{}},
+		{name: "nested PATCH and nested PATCH of another submodel", references: "xy", lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.nested(http.MethodPatch, o.submodelX, http.StatusNoContent), o.nested(http.MethodPatch, o.submodelY, http.StatusNoContent)}
+			}, expected: map[string]string{"x": "new", "y": "new"}},
+		{name: "nested PUT and PUT of another submodel", references: "xy", lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.nested(http.MethodPut, o.submodelX, http.StatusNoContent), o.put(o.submodelY)}
+			}, expected: map[string]string{"x": "new", "y": "new"}},
+		{name: "PUT of asset information and PUT", references: "xy", lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.put(o.submodelX), o.putAssetInformation()}
+			}, expected: map[string]string{"x": "new", "y": "old"}},
+		{name: "DELETE of the shell and PUT", references: "xy", lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.deleteShell(), o.put(o.submodelX)}
+			}},
+		{name: "DELETE of the shell and nested PATCH", references: "xy", lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.deleteShell(), o.nested(http.MethodPatch, o.submodelX, http.StatusNotFound)}
+			}},
+		{name: "DELETE of the reference and PUT", references: "xy", lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.deleteReference(o.submodelX), o.put(o.submodelX)}
+			}, expected: map[string]string{"y": "old"}},
+		{name: "DELETE of the reference and nested PATCH", references: "xy", lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.deleteReference(o.submodelX), o.nested(http.MethodPatch, o.submodelX, http.StatusNotFound)}
+			}, expected: map[string]string{"y": "old"}},
+		{name: "PUT and POST of a reference to another submodel", references: "x", lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.put(o.submodelX), o.postReference(o.submodelY)}
+			}, expected: map[string]string{"x": "new", "y": "old"}},
+		{name: "POST of a reference and PUT", lock: registrySyncOverlap.lockShellRow,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.postReference(o.submodelX), o.put(o.submodelX)}
+			}, expected: map[string]string{"x": "new"}},
+		{name: "POST of a reference and DELETE", lock: registrySyncOverlap.lockShellRow,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				return []registrySyncRequest{o.postReference(o.submodelX), o.delete(o.submodelX)}
+			}, expected: map[string]string{"x": ""}},
+		{name: "POST of a reference and creation of the submodel", missingX: true, lock: registrySyncOverlap.lockDescriptor,
+			requests: func(o registrySyncOverlap) []registrySyncRequest {
+				create := registrySyncRequest{http.MethodPost, "/submodels", registrySyncSubmodel(o.submodelX, "new"), http.StatusCreated}
+				return []registrySyncRequest{o.postReference(o.submodelX), create}
+			}, expected: map[string]string{"x": "new"}},
+	}
+
+	for history, baseURL := range map[string]string{"history on": aasEnvBaseURL, "history off": aasEnvHistoryOffBaseURL} {
+		t.Run(history, func(t *testing.T) {
+			resetDatabase(t)
+			db, err := sql.Open("pgx", integrationTestDSN)
+			require.NoError(t, err)
+			defer func() { _ = db.Close() }()
+			for index, testCase := range testCases {
+				t.Run(testCase.name, func(t *testing.T) {
+					overlap := newRegistrySyncOverlap(t, fmt.Sprintf("overlap-%d-%d", time.Now().UnixNano(), index), testCase.references, testCase.missingX)
+					lock := func(tx *sql.Tx) { testCase.lock(overlap, t, tx) }
+					sendOverlappingRegistrySyncRequests(t, db, baseURL, lock, testCase.requests(overlap))
+					require.Equal(t, testCase.expected, embeddedSubmodelIDShorts(t, overlap, overlap.shell))
+				})
+			}
+		})
+	}
+}
+
+func TestRegistrySyncNestedWriteUpdatesAllShellsThatShareTheSubmodel(t *testing.T) {
+	resetDatabase(t)
+	for _, testCase := range []struct {
+		method   string
+		expected map[string]string
+	}{
+		{method: http.MethodPut, expected: map[string]string{"x": "new"}},
+		{method: http.MethodPatch, expected: map[string]string{"x": "new"}},
+		{method: http.MethodDelete, expected: map[string]string{}},
+	} {
+		t.Run(testCase.method, func(t *testing.T) {
+			overlap := newRegistrySyncOverlap(t, fmt.Sprintf("shared-%d", time.Now().UnixNano()), "x", false)
+			otherShell := registrySyncOverlap{shell: overlap.shell + "-other"}
+			createRegistrySyncRaceShell(t, otherShell.shell, "OtherShell")
+			sendRegistrySyncRequest(t, otherShell.postReference(overlap.submodelX))
+			require.Equal(t, map[string]string{"x": "old"}, embeddedSubmodelIDShorts(t, overlap, otherShell.shell))
+
+			sendRegistrySyncRequest(t, overlap.nested(testCase.method, overlap.submodelX, http.StatusNoContent))
+
+			require.Equal(t, testCase.expected, embeddedSubmodelIDShorts(t, overlap, overlap.shell))
+			require.Equal(t, testCase.expected, embeddedSubmodelIDShorts(t, overlap, otherShell.shell))
+		})
+	}
+}
+
+func newRegistrySyncOverlap(t *testing.T, suffix string, references string, missingX bool) registrySyncOverlap {
+	t.Helper()
+	overlap := registrySyncOverlap{
+		shell:     "https://example.org/aas/" + suffix,
+		submodelX: "https://example.org/sm/" + suffix + "/x",
+		submodelY: "https://example.org/sm/" + suffix + "/y",
+	}
+	createRegistrySyncRaceShell(t, overlap.shell, "OverlapShell")
+	for name, submodelID := range map[string]string{"x": overlap.submodelX, "y": overlap.submodelY} {
+		if name == "x" && missingX {
+			continue
+		}
+		sendRegistrySyncRequest(t, registrySyncRequest{http.MethodPost, "/submodels", registrySyncSubmodel(submodelID, "old"), http.StatusCreated})
+		if strings.Contains(references, name) {
+			sendRegistrySyncRequest(t, overlap.postReference(submodelID))
+		}
+	}
+	return overlap
+}
+
+func sendRegistrySyncRequest(t *testing.T, request registrySyncRequest) {
+	t.Helper()
+	status, body, err := doAASEnvRawJSONRequest(request.method, aasEnvBaseURL+request.path, request.payload)
+	require.NoError(t, err)
+	require.Equal(t, request.status, status, "%s %s response=%s", request.method, request.path, string(body))
+}
+
+func sendOverlappingRegistrySyncRequests(t *testing.T, db *sql.DB, baseURL string, lock func(*sql.Tx), requests []registrySyncRequest) {
+	t.Helper()
+	blockerTx, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = blockerTx.Rollback() }()
+	lock(blockerTx)
+
+	results := make([]registrySyncRacePostResult, len(requests))
+	finished := make([]chan struct{}, len(requests))
+	for index, request := range requests {
+		finished[index] = make(chan struct{})
+		go func() {
+			defer close(finished[index])
+			status, body, requestErr := doAASEnvRawJSONRequest(request.method, baseURL+request.path, request.payload)
+			results[index] = registrySyncRacePostResult{index: index, status: status, body: body, err: requestErr}
+		}()
+		waitUntilFinishedOrLocked(t, db, finished[index], index+1)
+	}
+	require.NoError(t, blockerTx.Commit())
+
+	for index, request := range requests {
+		select {
+		case <-finished[index]:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("timed out waiting for %s %s", request.method, request.path)
+		}
+		require.NoError(t, results[index].err)
+		require.Equal(t, request.status, results[index].status, "%s %s response=%s", request.method, request.path, string(results[index].body))
+	}
+}
+
+func waitUntilFinishedOrLocked(t *testing.T, db *sql.DB, finished <-chan struct{}, waiters int) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		select {
+		case <-finished:
+			return true
+		default:
+			return databaseLockWaiterCount(t, db) >= waiters
+		}
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
+func lockRegistrySyncIdentifier(t *testing.T, tx *sql.Tx, key string) {
+	t.Helper()
+	query, args, err := goqu.Dialect("postgres").
+		Select(goqu.Func("pg_advisory_xact_lock", goqu.Func("hashtextextended", key, 0))).Prepared(true).ToSQL()
+	require.NoError(t, err)
+	_, err = tx.ExecContext(t.Context(), query, args...)
+	require.NoError(t, err)
+}
+
+func registrySyncSubmodel(submodelID string, idShort string) map[string]any {
+	return map[string]any{"modelType": "Submodel", "id": submodelID, "idShort": idShort}
+}
+
+func encodeRegistrySyncID(identifier string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(identifier))
+}
+
+// embeddedSubmodelIDShorts returns the idShorts of the submodel descriptors in the
+// AAS descriptor by submodel, or nil when the AAS descriptor does not exist.
+func embeddedSubmodelIDShorts(t *testing.T, overlap registrySyncOverlap, shell string) map[string]string {
+	t.Helper()
+	status, body, _ := doAASEnvRequest(t, aasEnvNoRedirectClient, http.MethodGet, aasEnvBaseURL+"/shell-descriptors/"+encodeRegistrySyncID(shell), nil)
+	if status == http.StatusNotFound {
+		return nil
+	}
+	require.Equal(t, http.StatusOK, status, "response=%s", string(body))
+	var descriptor struct {
+		SubmodelDescriptors []struct {
+			ID      string `json:"id"`
+			IDShort string `json:"idShort"`
+		} `json:"submodelDescriptors"`
+	}
+	require.NoError(t, json.Unmarshal(body, &descriptor))
+	names := map[string]string{overlap.submodelX: "x", overlap.submodelY: "y"}
+	idShorts := make(map[string]string, len(descriptor.SubmodelDescriptors))
+	for _, submodel := range descriptor.SubmodelDescriptors {
+		idShorts[names[submodel.ID]] = submodel.IDShort
+	}
+	return idShorts
 }
