@@ -291,6 +291,13 @@ func TestRangeBoundsFollowAccessRules(t *testing.T) {
 		for _, path := range []string{submodelPath, superpathPath(id)} {
 			requireLimitsHidden(t, path, editor)
 		}
+		query := fmt.Sprintf(`{"$condition":{"$eq":[{"$field":"$sm#id"},{"$strVal":%q}]}}`, id)
+		for path, request := range map[string][2]string{"/submodels": {http.MethodGet, ""}, "/query/submodels": {http.MethodPost, query}} {
+			status, body := runSuperpathRequest(t, request[0], path, request[1], "", editor)
+			require.Equal(t, http.StatusOK, status, body)
+			require.Contains(t, body, "open-lower", path)
+			require.NotContains(t, body, "er-bound", path)
+		}
 	})
 
 	hiddenElement := superpathIDRule("sm", id, "READ", "UPDATE")
