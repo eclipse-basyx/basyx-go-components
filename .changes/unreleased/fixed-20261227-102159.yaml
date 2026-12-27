@@ -2,6 +2,6 @@ kind: fixed
 body: PUT and POST in the AAS Registry and Submodel Registry now return the specified status when several clients write the same descriptor at the same time. Concurrent PUTs of a new descriptor return 201 and 204 instead of 409 or 500, concurrent POSTs in the Submodel Registry return 201 and 409 instead of 500, and a PUT that races a DELETE returns 204 or 201 instead of 403.
 time: 2026-12-27T10:21:59.407981+01:00
 custom:
-    Impact: Medium
+    Impact: Low
     PullRequest: 1031
     SecurityImpact: PUT now selects the CREATE or UPDATE access rule from an existence check inside the write transaction. The Submodel Registry no longer returns the PostgreSQL constraint error in this case.
