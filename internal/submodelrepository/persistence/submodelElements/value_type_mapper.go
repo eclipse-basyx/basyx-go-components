@@ -122,6 +122,7 @@ func isValidNumeric(value string) bool {
 }
 
 // validateStoredLexical checks that a value can be stored for its valueType.
+// The error omits the value, because it can be a stored one that the caller may not read.
 func validateStoredLexical(valueType types.DataTypeDefXSD, value string) error {
 	switch valueType {
 	case types.DataTypeDefXSDBoolean,
@@ -130,8 +131,7 @@ func validateStoredLexical(valueType types.DataTypeDefXSD, value string) error {
 		types.DataTypeDefXSDDateTime:
 		if !verification.ValueConsistentWithXSDType(value, valueType) {
 			return common.NewErrBadRequest(fmt.Sprintf(
-				"SMREPO-MAPVALUE-INVALIDXSD value %q is not consistent with %s",
-				value,
+				"SMREPO-MAPVALUE-INVALIDXSD value is not consistent with %s",
 				stringification.MustDataTypeDefXSDToString(valueType),
 			))
 		}

@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,6 +265,69 @@ func TestPatchRejectsNullFieldsOnAllRoutes(t *testing.T) {
 				require.Contains(t, response, "public-value")
 			})
 		}
+	}
+}
+
+func TestRangeBoundsFollowAccessRules(t *testing.T) {
+	admin, editor := superpathTestTokens(t)
+	id := fmt.Sprintf("urn:test:range-bounds:%d", time.Now().UnixNano())
+	installEnvironmentRules(t, admin)
+	environment := environmentFixture(id, "Product")
+	environment["submodels"].([]any)[0].(map[string]any)["submodelElements"] = []any{
+		map[string]any{"modelType": "Range", "idShort": "Limits", "valueType": "xs:string", "min": "lower-bound", "max": "upper-bound"},
+		map[string]any{"modelType": "Range", "idShort": "Open", "valueType": "xs:string", "min": "open-lower", "max": "open-upper"},
+	}
+	requireEnvironmentUpload(t, admin, environment, http.StatusOK)
+	hidden := func(fragment string) map[string]any {
+		return map[string]any{"FRAGMENT": fragment, "CONDITION": map[string]bool{"$boolean": false}}
+	}
+	shell := superpathIDRule("aas", id, "READ", "UPDATE")
+	submodelPath := "/submodels/" + common.EncodeString(id)
+
+	t.Run("value FILTER hides the bounds", func(t *testing.T) {
+		submodel := superpathIDRule("sm", id, "READ")
+		submodel["FILTER"] = hidden("$sme.Limits#value")
+		installEnvironmentRules(t, admin, shell, submodel)
+		for _, path := range []string{submodelPath, superpathPath(id)} {
+			requireLimitsHidden(t, path, editor)
+		}
+	})
+
+	hiddenElement := superpathIDRule("sm", id, "READ", "UPDATE")
+	hiddenElement["FILTER"] = hidden("$sme.Limits")
+	for name, submodel := range map[string]map[string]any{
+		"without READ": superpathIDRule("sm", id, "UPDATE"), "hidden element": hiddenElement,
+	} {
+		t.Run("valueType error omits the stored bounds "+name, func(t *testing.T) {
+			installEnvironmentRules(t, admin, shell, submodel)
+			for _, path := range []string{submodelPath, superpathPath(id)} {
+				requireValueTypeErrorWithoutBounds(t, path, editor)
+			}
+		})
+	}
+}
+
+func requireLimitsHidden(t *testing.T, path, token string) {
+	t.Helper()
+	for suffix, showsOpenRange := range map[string]bool{
+		"": true, "/$value": true, "/submodel-elements": true, "/submodel-elements/$value": true,
+		"/submodel-elements/Limits": false, "/submodel-elements/Limits/$value": false,
+	} {
+		status, body := runSuperpathRequest(t, http.MethodGet, path+suffix, "", "", token)
+		require.Equal(t, http.StatusOK, status, body)
+		require.NotContains(t, body, "er-bound", path+suffix)
+		require.Equal(t, showsOpenRange, strings.Contains(body, "open-lower") && strings.Contains(body, "open-upper"), path+suffix)
+	}
+}
+
+func requireValueTypeErrorWithoutBounds(t *testing.T, path, token string) {
+	t.Helper()
+	for _, bound := range []string{"", `,"min":"true"`} {
+		patch := `{"modelType":"Range","idShort":"Limits","valueType":"xs:boolean"` + bound + `}`
+		status, body := runSuperpathRequest(t, http.MethodPatch, path+"/submodel-elements/Limits", patch, "", token)
+		require.Equal(t, http.StatusBadRequest, status, body)
+		require.Contains(t, body, "not consistent with xs:boolean")
+		require.NotContains(t, body, "er-bound")
 	}
 }
 

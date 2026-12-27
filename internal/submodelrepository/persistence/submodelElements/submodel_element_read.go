@@ -1536,7 +1536,7 @@ func listMemberIDShortVisibility(dialect goqu.DialectWrapper, dataAlias string, 
 }
 
 func buildMaskedSMEValuePayloadExpr(rawValue exp.IdentifierExpression) exp.Expression {
-	return goqu.L("(COALESCE(?::jsonb, '{}'::jsonb) - 'value')", rawValue)
+	return goqu.L("(COALESCE(?::jsonb, '{}'::jsonb) - ARRAY['value', 'min', 'max'])", rawValue)
 }
 
 type smeReadMasks struct {
