@@ -104,6 +104,10 @@ func TestSubmodelDescriptorPutPreservesUnchangedRows(t *testing.T) {
 	require.Equal(t, afterChange, afterNoOp)
 }
 
+func TestConcurrentSubmodelDescriptorWritesReturnSpecifiedStatus(t *testing.T) {
+	testenv.RunDescriptorWriteRaceConformance(t, smRegistryBaseURL+"/submodel-descriptors", "SUBMODEL-3.0")
+}
+
 func readSubmodelDescriptorPersistenceState(t *testing.T, db *sql.DB, submodelID string) submodelDescriptorPersistenceState {
 	t.Helper()
 	submodel := goqu.T(common.TblSubmodelDescriptor).As("submodel")

@@ -249,66 +249,7 @@ func (s *AssetAdministrationShellRegistryAPIAPIService) PutAssetAdministrationSh
 		), nil
 	}
 
-	shouldEnforceFormula, enforceErr := auth.ShouldEnforceFormula(ctx)
-	if enforceErr != nil {
-		return common.NewErrorResponse(
-			enforceErr, http.StatusInternalServerError, componentName, "PutAssetAdministrationShellDescriptorById", "ShouldEnforceFormula",
-		), enforceErr
-	}
-
-	writerReadCtx := common.WithWriterPostgresReads(auth.WithoutQueryFilter(ctx))
-	if exists, chkErr := s.aasRegistryBackend.ExistsAASByID(writerReadCtx, assetAdministrationShellDescriptor.Id); chkErr != nil {
-		slog.ErrorContext(ctx, "Error in PutAssetAdministrationShellDescriptorById: existence check failed", "error.code", "API-PUTASSETADMINISTRATIONSHELLDESCRIPTORBYID-CHECKEXISTS", "error", chkErr, "component", componentName)
-		return common.NewErrorResponse(
-			chkErr, http.StatusInternalServerError, componentName, "PutAssetAdministrationShellDescriptorById", "Unhandled-Precheck",
-		), chkErr
-	} else if !exists {
-		if shouldEnforceFormula {
-			ctx = auth.SelectPutFormulaByExistence(ctx, false)
-		}
-
-		result, err := s.aasRegistryBackend.InsertAdministrationShellDescriptor(ctx, assetAdministrationShellDescriptor)
-		if err != nil {
-			switch {
-			case common.IsErrBadRequest(err):
-				slog.ErrorContext(ctx, "Error in InsertAdministrationShellDescriptor: bad request", "error.code", "API-PUTASSETADMINISTRATIONSHELLDESCRIPTORBYID-VALIDATE", "error", err, "component", componentName)
-				return common.NewErrorResponse(
-					err, http.StatusBadRequest, componentName, "InsertAdministrationShellDescriptor", "BadRequest",
-				), nil
-			case common.IsErrConflict(err):
-				slog.ErrorContext(ctx, "Error in InsertAdministrationShellDescriptor: conflict", "error.code", "API-PUTASSETADMINISTRATIONSHELLDESCRIPTORBYID-CHECKCONFLICT", "error", err, "component", componentName)
-				return common.NewErrorResponse(
-					err, http.StatusConflict, componentName, "InsertAdministrationShellDescriptor", "Conflict",
-				), nil
-			case common.IsErrNotFound(err), common.IsErrDenied(err):
-				deniedErr := common.NewErrDenied("AAS Descriptor access not allowed")
-				slog.ErrorContext(ctx, "Error in InsertAdministrationShellDescriptor: not allowed", "error.code", "API-PUTASSETADMINISTRATIONSHELLDESCRIPTORBYID-AUTHORIZE", "error", err, "component", componentName)
-				return common.NewErrorResponse(
-					deniedErr, http.StatusForbidden, componentName, "InsertAdministrationShellDescriptor", "DENIED",
-				), nil
-			default:
-				slog.ErrorContext(ctx, "Error in InsertAdministrationShellDescriptor: internal", "error.code", "API-PUTASSETADMINISTRATIONSHELLDESCRIPTORBYID-EXECUTE", "error", err, "component", componentName)
-				return common.NewErrorResponse(
-					err, http.StatusInternalServerError, componentName, "InsertAdministrationShellDescriptor", "Unhandled",
-				), err
-			}
-		}
-		j, toJsonErr := result.ToJsonable()
-		if toJsonErr != nil {
-			slog.ErrorContext(ctx, "Error in PostAssetAdministrationShellDescriptor: ToJsonable failed", "error.code", "API-PUTASSETADMINISTRATIONSHELLDESCRIPTORBYID-SERIALIZERESPONSE", "error", toJsonErr, "component", componentName, "result_id", result.Id)
-			return common.NewErrorResponse(
-				toJsonErr, http.StatusInternalServerError, componentName, "PostAssetAdministrationShellDescriptor", "Unhandled-ToJsonable",
-			), toJsonErr
-		}
-
-		return model.Response(http.StatusCreated, j), nil
-	}
-
-	if shouldEnforceFormula {
-		ctx = auth.SelectPutFormulaByExistence(ctx, true)
-	}
-
-	_, err = s.aasRegistryBackend.ReplaceAdministrationShellDescriptor(ctx, assetAdministrationShellDescriptor)
+	result, created, err := s.aasRegistryBackend.PutAdministrationShellDescriptor(ctx, assetAdministrationShellDescriptor)
 	if err != nil {
 		switch {
 		case common.IsErrBadRequest(err):
@@ -321,7 +262,7 @@ func (s *AssetAdministrationShellRegistryAPIAPIService) PutAssetAdministrationSh
 			return common.NewErrorResponse(
 				err, http.StatusConflict, componentName, "PutAssetAdministrationShellDescriptorById", "Conflict",
 			), nil
-		case common.IsErrNotFound(err):
+		case common.IsErrNotFound(err), common.IsErrDenied(err):
 			deniedErr := common.NewErrDenied("AAS Descriptor access not allowed")
 			slog.ErrorContext(ctx, "Error in PutAssetAdministrationShellDescriptorById: not allowed", "error.code", "API-PUTASSETADMINISTRATIONSHELLDESCRIPTORBYID-AUTHORIZE", "error", err, "component", componentName)
 			return common.NewErrorResponse(
@@ -330,10 +271,20 @@ func (s *AssetAdministrationShellRegistryAPIAPIService) PutAssetAdministrationSh
 		default:
 			slog.ErrorContext(ctx, "Error in PutAssetAdministrationShellDescriptorById: internal", "error.code", "API-PUTASSETADMINISTRATIONSHELLDESCRIPTORBYID-EXECUTE", "error", err, "component", componentName, "decoded_aas", decodedAAS)
 			return common.NewErrorResponse(
-				err, http.StatusInternalServerError, componentName, "PutAssetAdministrationShellDescriptorById", "Unhandled-Replace",
+				err, http.StatusInternalServerError, componentName, "PutAssetAdministrationShellDescriptorById", "Unhandled-Put",
 			), err
 		}
+	}
 
+	if created {
+		j, toJsonErr := result.ToJsonable()
+		if toJsonErr != nil {
+			slog.ErrorContext(ctx, "Error in PutAssetAdministrationShellDescriptorById: ToJsonable failed", "error.code", "API-PUTASSETADMINISTRATIONSHELLDESCRIPTORBYID-SERIALIZERESPONSE", "error", toJsonErr, "component", componentName, "result_id", result.Id)
+			return common.NewErrorResponse(
+				toJsonErr, http.StatusInternalServerError, componentName, "PutAssetAdministrationShellDescriptorById", "Unhandled-ToJsonable",
+			), toJsonErr
+		}
+		return model.Response(http.StatusCreated, j), nil
 	}
 
 	return model.Response(http.StatusNoContent, nil), nil

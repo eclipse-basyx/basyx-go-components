@@ -252,15 +252,26 @@ func insertAdministrationShellDescriptorDetailsTx(ctx context.Context, tx *sql.T
 // entries, including identifiers that do not yet exist. Use the same key as
 // the descriptor history writer before taking any row or relationship locks.
 func LockAdministrationShellDescriptorsTx(ctx context.Context, tx *sql.Tx, aasIDs ...string) error {
-	if len(aasIDs) == 0 {
+	return lockDescriptorIdentifiersTx(ctx, tx, history.TableDescriptor, aasIDs)
+}
+
+// LockSubmodelDescriptorsTx serializes writers of global Submodel descriptors,
+// including identifiers that do not yet exist. It uses the same key as the
+// descriptor history writer. Take it before any row lock.
+func LockSubmodelDescriptorsTx(ctx context.Context, tx *sql.Tx, submodelIDs ...string) error {
+	return lockDescriptorIdentifiersTx(ctx, tx, history.TableSubmodelDescriptor, submodelIDs)
+}
+
+func lockDescriptorIdentifiersTx(ctx context.Context, tx *sql.Tx, table string, identifiers []string) error {
+	if len(identifiers) == 0 {
 		return nil
 	}
-	q, args, err := common.PostgreSQLIdentifierLocks(history.TableDescriptor, aasIDs...).Prepared(true).ToSQL()
+	q, args, err := common.PostgreSQLIdentifierLocks(table, identifiers...).Prepared(true).ToSQL()
 	if err != nil {
-		return common.NewInternalServerError("AASDESC-LOCK-BUILDSQL " + err.Error())
+		return common.NewInternalServerError("DESC-LOCK-BUILDSQL " + err.Error())
 	}
 	if _, err = tx.ExecContext(ctx, q, args...); err != nil {
-		return common.NewInternalServerError("AASDESC-LOCK-EXECSQL " + err.Error())
+		return common.NewInternalServerError("DESC-LOCK-EXECSQL " + err.Error())
 	}
 	return nil
 }

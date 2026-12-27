@@ -48,6 +48,7 @@ func TestDeleteSubmodelSuccessCleansLargeObjectsAndDeletesSubmodel(t *testing.T)
 	submodelDatabaseID := 101
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(submodelDatabaseID))
 	expectSubmodelHistoryAppend(mock)
@@ -70,6 +71,7 @@ func TestDeleteSubmodelNotFoundReturnsErrNotFound(t *testing.T) {
 	sut := &SubmodelDatabase{db: db}
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectRollback()
@@ -92,6 +94,7 @@ func TestDeleteSubmodelDeleteFailsRollsBack(t *testing.T) {
 	submodelDatabaseID := 202
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(submodelDatabaseID))
 	expectSubmodelHistoryAppend(mock)
@@ -118,6 +121,7 @@ func TestDeleteSubmodelCommitFailsReturnsInternalError(t *testing.T) {
 	submodelDatabaseID := 303
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(submodelDatabaseID))
 	expectSubmodelHistoryAppend(mock)
@@ -144,6 +148,7 @@ func TestDeleteSubmodelOrphanCleanupFailsRollsBack(t *testing.T) {
 	submodelDatabaseID := 404
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(submodelDatabaseID))
 	expectSubmodelHistoryAppend(mock)

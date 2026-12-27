@@ -385,11 +385,13 @@ func validateAppendInputs(tx *sql.Tx, identifier string) (string, error) {
 	return identifier, nil
 }
 
-// LockMutationTx serializes mutations observed by evidence or a mutation sink
-// before their pre-mutation snapshots are read. The transaction keeps the lock
-// through the live-model change and all dependent event writes.
+// LockMutationTx serializes mutations recorded by history, evidence or a
+// mutation sink. Call it before reading the pre-mutation snapshot and before
+// locking any row of the entity, because appending history takes the same lock.
+// The transaction keeps the lock through the live-model change and all
+// dependent event writes.
 func LockMutationTx(ctx context.Context, tx *sql.Tx, table string, identifier string) error {
-	if !LiveSnapshotRequired() {
+	if !MutationRecordingEnabled() {
 		return nil
 	}
 	identifier, err := validateAppendInputs(tx, identifier)
@@ -397,18 +399,6 @@ func LockMutationTx(ctx context.Context, tx *sql.Tx, table string, identifier st
 		return err
 	}
 	return lockIdentifierTx(ctx, tx, table, identifier)
-}
-
-// LockMutationsTx acquires entity locks in stable order for bulk mutations.
-func LockMutationsTx(ctx context.Context, tx *sql.Tx, table string, identifiers []string) error {
-	ordered := append([]string(nil), identifiers...)
-	sort.Strings(ordered)
-	for _, identifier := range ordered {
-		if err := LockMutationTx(ctx, tx, table, identifier); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // AcquireMutationLocksTx takes the entity locks of identifiers in stable order

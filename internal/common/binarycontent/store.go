@@ -376,6 +376,41 @@ type ContentOwners struct {
 	AASIdentifiers      []string
 }
 
+// LockContentOwnerRowsTx locks the existing Shell rows, then the existing
+// Submodel rows of owners, each in identifier order. Single writes lock their
+// owner row before descriptors and binary content, so a transaction over
+// several owners takes these locks before both.
+//
+// Parameters:
+//   - ctx: Context used for the lock statements.
+//   - tx: Transaction that holds the row locks until it ends.
+//   - owners: Owners to lock; identifiers without a row are skipped.
+//
+// Returns:
+//   - error: Query build or execution error.
+func LockContentOwnerRowsTx(ctx context.Context, tx *sql.Tx, owners ContentOwners) error {
+	if err := lockOwnerRowsTx(ctx, tx, "aas", "aas_id", owners.AASIdentifiers); err != nil {
+		return err
+	}
+	return lockOwnerRowsTx(ctx, tx, "submodel", "submodel_identifier", owners.SubmodelIdentifiers)
+}
+
+func lockOwnerRowsTx(ctx context.Context, tx *sql.Tx, table string, identifierColumn string, identifiers []string) error {
+	if len(identifiers) == 0 {
+		return nil
+	}
+	query, args, err := goqu.Dialect("postgres").From(table).Select("id").
+		Where(common.PostgreSQLTextArrayContains(goqu.C(identifierColumn), identifiers)).
+		Order(goqu.C(identifierColumn).Asc()).ForUpdate(exp.Wait).Prepared(true).ToSQL()
+	if err != nil {
+		return common.NewInternalServerError("BINARYCONTENT-LOCKOWNERS-BUILD " + err.Error())
+	}
+	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
+		return common.NewInternalServerError("BINARYCONTENT-LOCKOWNERS-EXEC " + err.Error())
+	}
+	return nil
+}
+
 // LockAffectedContentRowsTx locks, in ascending id order, the canonical content rows a
 // transaction may change: the content referenced by File elements of the
 // owner Submodels, the content referenced by thumbnails of the owner Shells,

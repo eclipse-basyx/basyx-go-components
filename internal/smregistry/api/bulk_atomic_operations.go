@@ -35,7 +35,6 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/asyncjob"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/createprecheck"
-	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 )
@@ -109,7 +108,7 @@ func (s *SubmodelRegistryAPIAPIService) executeAtomicSubmodelDescriptorBulk(
 ) asyncjob.BulkResult {
 	failure := asyncjob.ItemFailure{}
 	err := s.smRegistryBackend.ExecuteInTransaction(startErrorCode, commitErrorCode, func(tx *sql.Tx) error {
-		if lockErr := history.LockMutationsTx(ctx, tx, history.TableSubmodelDescriptor, descriptorIDsFromSubmodelDescriptors(descriptors)); lockErr != nil {
+		if lockErr := s.smRegistryBackend.LockSubmodelDescriptorsInTransaction(ctx, tx, descriptorIDsFromSubmodelDescriptors(descriptors)); lockErr != nil {
 			return lockErr
 		}
 		for idx, descriptor := range descriptors {

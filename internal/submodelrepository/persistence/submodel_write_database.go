@@ -860,7 +860,7 @@ func (s *SubmodelDatabase) deleteSubmodelInTransaction(ctx context.Context, tx *
 		}
 		return common.NewInternalServerError("SMREPO-DELSM-GETSMDATABASEID " + err.Error())
 	}
-	previousSnapshot, err := s.loadSubmodelHistorySnapshotBeforeMutationTx(ctx, tx, submodelID)
+	previousSnapshot, err := s.loadLockedSubmodelHistorySnapshot(ctx, tx, submodelID)
 	if err != nil {
 		return err
 	}

@@ -266,5 +266,44 @@
     "method": "GET",
     "endpoint": "{{BASYX_IT_API_URL}}/submodel-descriptors/aHR0cHM6Ly9leGFtcGxlLm9yZy9YL1NNLVg",
     "expectedStatus": 404
+  },
+  {
+    "context": "PUT hidden Submodel B - User X - DENIED",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "PUT",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodel-descriptors/aHR0cHM6Ly9leGFtcGxlLm9yZy9YL1NNLUI",
+    "data": "postBody/put_smd_b_userx.json",
+    "expectedStatus": 403
+  },
+  {
+    "context": "PUT create Submodel - User A - DENIED",
+    "token": { "user": "usera", "password": "pwd" },
+    "method": "PUT",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodel-descriptors/aHR0cHM6Ly9leGFtcGxlLm9yZy9YL1NNLVBVVA",
+    "data": "postBody/put_create_smd_userx.json",
+    "expectedStatus": 403
+  },
+  {
+    "context": "PUT create Submodel - User X - ALLOWED",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "PUT",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodel-descriptors/aHR0cHM6Ly9leGFtcGxlLm9yZy9YL1NNLVBVVA",
+    "data": "postBody/put_create_smd_userx.json",
+    "expectedStatus": 201
+  },
+  {
+    "context": "PUT update Submodel - User X - ALLOWED",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "PUT",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodel-descriptors/aHR0cHM6Ly9leGFtcGxlLm9yZy9YL1NNLVBVVA",
+    "data": "postBody/put_create_smd_userx.json",
+    "expectedStatus": 204
+  },
+  {
+    "context": "DELETE created Submodel - User X - ALLOWED",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "DELETE",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodel-descriptors/aHR0cHM6Ly9leGFtcGxlLm9yZy9YL1NNLVBVVA",
+    "expectedStatus": 204
   }
 ]

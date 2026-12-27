@@ -65,6 +65,7 @@ func TestBulkSubmodelInsertSkipsReadbackForUnrestrictedCreate(t *testing.T) {
 	}
 
 	mock.ExpectBegin()
+	mock.ExpectExec(`pg_advisory_xact_lock`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`SELECT nextval`).
 		WillReturnRows(sqlmock.NewRows([]string{"nextval"}).AddRow(int64(21)))
 	mock.ExpectExec(`INSERT INTO "descriptor"`).

@@ -40,6 +40,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -362,12 +363,13 @@ func (s *UploadAPIService) storeEnvironmentResources(ctx context.Context, tx *sq
 
 // lockEnvironmentImport takes the upload's locks before its first write in
 // one global order: the Shell creation locks; the resource locks of the Concept
-// Descriptions, Submodels and Shells, each sorted; then the locks of every AAS
-// descriptor that registry synchronization may update, sorted; then the
-// advisory content locks of the incoming binaries, sorted by digest; then the
-// canonical content rows the upload may reference or release, sorted by id.
-// Concurrent uploads therefore wait for each other instead of acquiring locks
-// in opposite orders and deadlocking.
+// Descriptions, Shells and Submodels, each sorted; then the existing Shell and
+// Submodel rows, each sorted; then the locks of every AAS descriptor that
+// registry synchronization may update, sorted; then the advisory content locks
+// of the incoming binaries, sorted by digest; then the canonical content rows
+// the upload may reference or release, sorted by id.
+// Concurrent uploads and single writes of existing resources therefore wait for
+// each other instead of acquiring locks in opposite orders and deadlocking.
 func (s *UploadAPIService) lockEnvironmentImport(ctx context.Context, tx *sql.Tx, upload environmentImport) (context.Context, error) {
 	environment := upload.environment
 	submodelIDs := identifiablesIDs(environment.Submodels())
@@ -379,11 +381,15 @@ func (s *UploadAPIService) lockEnvironmentImport(ctx context.Context, tx *sql.Tx
 	if err := history.AcquireMutationLocksTx(ctx, tx, history.TableConcept, identifiablesIDs(environment.ConceptDescriptions())); err != nil {
 		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKCD failed to lock the uploaded Concept Descriptions: %w", err)
 	}
+	if err := history.AcquireMutationLocksTx(ctx, tx, history.TableAAS, shellIDs); err != nil {
+		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKAAS failed to lock the uploaded Asset Administration Shells: %w", err)
+	}
 	if err := history.AcquireMutationLocksTx(ctx, tx, history.TableSubmodel, submodelIDs); err != nil {
 		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKSM failed to lock the uploaded Submodels: %w", err)
 	}
-	if err := history.AcquireMutationLocksTx(ctx, tx, history.TableAAS, shellIDs); err != nil {
-		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKAAS failed to lock the uploaded Asset Administration Shells: %w", err)
+	owners := binarycontent.ContentOwners{SubmodelIdentifiers: submodelIDs, AASIdentifiers: shellIDs}
+	if err := binarycontent.LockContentOwnerRowsTx(ctx, tx, owners); err != nil {
+		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKROWS failed to lock the stored Asset Administration Shells and Submodels: %w", err)
 	}
 	if err := s.lockDescriptorSync(ctx, tx, submodelIDs, shellIDs); err != nil {
 		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKDESC failed to lock the synchronized Asset Administration Shell descriptors: %w", err)
@@ -391,7 +397,6 @@ func (s *UploadAPIService) lockEnvironmentImport(ctx context.Context, tx *sql.Tx
 	if err := binarycontent.LockContentDigestsTx(ctx, tx, upload.binaryContent); err != nil {
 		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKBINARY failed to lock the uploaded binary content: %w", err)
 	}
-	owners := binarycontent.ContentOwners{SubmodelIdentifiers: submodelIDs, AASIdentifiers: shellIDs}
 	if err := binarycontent.LockAffectedContentRowsTx(ctx, tx, owners, upload.binaryContent); err != nil {
 		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKCONTENT failed to lock the binary content referenced by the upload: %w", err)
 	}
@@ -445,12 +450,19 @@ func (s *UploadAPIService) storeEnvironmentConceptDescriptions(ctx context.Conte
 	return nil
 }
 
+// storeEnvironmentSubmodels stores the Submodels in identifier order. Each one
+// is written before its synchronized descriptor, as in single Submodel writes,
+// and the descriptors are locked in the order that bulk descriptor writes use.
 func (s *UploadAPIService) storeEnvironmentSubmodels(ctx context.Context, tx *sql.Tx, submodels []aastypes.ISubmodel) error {
 	ctx, err := auth.EnvironmentResourceContext(ctx, auth.SemanticResourceSM)
 	if err != nil {
 		return err
 	}
-	for _, submodel := range submodels {
+	ordered := slices.Clone(submodels)
+	slices.SortStableFunc(ordered, func(left, right aastypes.ISubmodel) int {
+		return strings.Compare(left.ID(), right.ID())
+	})
+	for _, submodel := range ordered {
 		if err := s.storeEnvironmentSubmodel(ctx, tx, submodel); err != nil {
 			return fmt.Errorf("AASENV-PROCESSENV-PUTSM failed to store Submodel %q: %w", submodel.ID(), err)
 		}

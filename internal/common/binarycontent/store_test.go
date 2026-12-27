@@ -194,6 +194,27 @@ func TestLockAffectedContentRowsLocksReferencedAndIncomingContentInIDOrder(t *te
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestLockContentOwnerRowsLocksShellsBeforeSubmodelsInIdentifierOrder(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	mock.ExpectBegin()
+	mock.ExpectExec(`SELECT "id" FROM "aas" WHERE "aas_id" = ANY\(\$1::text\[\]\) ORDER BY "aas_id" ASC FOR UPDATE`).
+		WithArgs(`{"urn:aas"}`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`SELECT "id" FROM "submodel" WHERE "submodel_identifier" = ANY\(\$1::text\[\]\) ORDER BY "submodel_identifier" ASC FOR UPDATE`).
+		WithArgs(`{"urn:sm:b","urn:sm:a"}`).WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectRollback()
+
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	require.NoError(t, LockContentOwnerRowsTx(t.Context(), tx,
+		ContentOwners{SubmodelIdentifiers: []string{"urn:sm:b", "urn:sm:a"}, AASIdentifiers: []string{"urn:aas"}},
+	))
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestLockAffectedContentRowsSkipsTheQueryWithoutOwnersOrDigests(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)

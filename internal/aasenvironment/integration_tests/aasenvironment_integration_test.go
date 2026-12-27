@@ -43,6 +43,7 @@ const composeFilePath = "./docker_compose/docker_compose.yml"
 
 var aasEnvBaseURL = testenv.LocalURLFromEnv("BASYX_IT_API_PORT", 6004)
 var aasEnvSyncOffBaseURL = testenv.LocalURLFromEnv("BASYX_IT_SYNC_OFF_API_PORT", 6005)
+var aasEnvHistoryOffBaseURL = testenv.LocalURLFromEnv("BASYX_IT_HISTORY_OFF_API_PORT", 6010)
 var aasEnvEventFeedBaseURL = testenv.LocalURLFromEnv("BASYX_IT_EVENT_FEED_API_PORT", 6009)
 var integrationTestDSN = testenv.PostgresKeywordDSNFromEnv("BASYX_IT_DB_PORT", 6432, "basyxTestDB")
 
@@ -74,6 +75,7 @@ func TestMain(m *testing.M) {
 		{Name: "sync-off-api", EnvVar: "BASYX_IT_SYNC_OFF_API_PORT"},
 		{Name: "sync-off-db", EnvVar: "BASYX_IT_SYNC_OFF_DB_PORT"},
 		{Name: "event-feed-api", EnvVar: "BASYX_IT_EVENT_FEED_API_PORT"},
+		{Name: "history-off-api", EnvVar: "BASYX_IT_HISTORY_OFF_API_PORT"},
 	})
 	mqttBrokerURL = "mqtt://" + strings.TrimPrefix(runtime.LocalURL("mqtt"), "http://")
 	mqttAuthURL = "mqtt://" + strings.TrimPrefix(runtime.LocalURL("mqtt-auth"), "http://")
@@ -81,6 +83,7 @@ func TestMain(m *testing.M) {
 	mqttContainer = runtime.ProjectName + "-mqtt_it-1"
 	aasEnvBaseURL = runtime.LocalURL("api")
 	aasEnvSyncOffBaseURL = runtime.LocalURL("sync-off-api")
+	aasEnvHistoryOffBaseURL = runtime.LocalURL("history-off-api")
 	aasEnvEventFeedBaseURL = runtime.LocalURL("event-feed-api")
 	integrationTestDSN = runtime.PostgresKeywordDSN("db", "basyxTestDB")
 	serializationBaseURL = runtime.LocalURL("api")

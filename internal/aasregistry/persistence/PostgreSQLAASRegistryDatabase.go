@@ -159,38 +159,44 @@ func (p *PostgreSQLAASRegistryDatabase) InsertAdministrationShellDescriptor(
 		return p.insertAdministrationShellDescriptorBatch(ctx, aasd)
 	}
 
-	batch, err := descriptors.BuildAdministrationShellDescriptorCreateBatch(ctx, aasd)
-	if err != nil {
-		return model.AssetAdministrationShellDescriptor{}, err
-	}
-
 	var result model.AssetAdministrationShellDescriptor
-	err = common.ExecuteInTransaction(p.writerDB, "AASREG-INSERTAASDESC-STARTTX", "AASREG-INSERTAASDESC-COMMIT", func(tx *sql.Tx) error {
-		if lockErr := history.LockMutationTx(ctx, tx, history.TableDescriptor, aasd.Id); lockErr != nil {
-			return lockErr
-		}
-		if batchErr := descriptors.ExecuteCreateBatchTx(ctx, tx, batch, auth.SemanticResourceAASDesc, aasd.Id); batchErr != nil {
-			return mapInsertAASDescriptorError(batchErr)
-		}
-
-		stored, getErr := descriptors.GetAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasd.Id)
-		if getErr != nil {
-			if common.IsErrNotFound(getErr) {
-				return common.NewErrDenied("AAS Descriptor access not allowed")
-			}
-			return getErr
-		}
-		if historyErr := appendDescriptorHistoryTx(ctx, tx, stored, nil, history.ChangeCreated, false); historyErr != nil {
-			return historyErr
-		}
-
-		result = stored
-		return nil
+	err := common.ExecuteInTransaction(p.writerDB, "AASREG-INSERTAASDESC-STARTTX", "AASREG-INSERTAASDESC-COMMIT", func(tx *sql.Tx) error {
+		var txErr error
+		result, txErr = insertAdministrationShellDescriptorTx(ctx, tx, aasd)
+		return txErr
 	})
 	if err != nil {
 		return model.AssetAdministrationShellDescriptor{}, mapInsertAASDescriptorError(err)
 	}
 	return result, nil
+}
+
+func insertAdministrationShellDescriptorTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	aasd model.AssetAdministrationShellDescriptor,
+) (model.AssetAdministrationShellDescriptor, error) {
+	batch, err := descriptors.BuildAdministrationShellDescriptorCreateBatch(ctx, aasd)
+	if err != nil {
+		return model.AssetAdministrationShellDescriptor{}, err
+	}
+	if err = history.LockMutationTx(ctx, tx, history.TableDescriptor, aasd.Id); err != nil {
+		return model.AssetAdministrationShellDescriptor{}, err
+	}
+	if err = descriptors.ExecuteCreateBatchTx(ctx, tx, batch, auth.SemanticResourceAASDesc, aasd.Id); err != nil {
+		return model.AssetAdministrationShellDescriptor{}, mapInsertAASDescriptorError(err)
+	}
+	stored, err := descriptors.GetAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasd.Id)
+	if err != nil {
+		if common.IsErrNotFound(err) {
+			return model.AssetAdministrationShellDescriptor{}, common.NewErrDenied("AAS Descriptor access not allowed")
+		}
+		return model.AssetAdministrationShellDescriptor{}, err
+	}
+	if err = appendDescriptorHistoryTx(ctx, tx, stored, nil, history.ChangeCreated, false); err != nil {
+		return model.AssetAdministrationShellDescriptor{}, err
+	}
+	return stored, nil
 }
 
 // canInsertWithoutTransaction reports whether a descriptor can be inserted
@@ -529,7 +535,6 @@ func loadAuthorizedAASDescriptorEvidenceSnapshotTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	aasID string,
-	allowNotFound bool,
 ) (map[string]any, error) {
 	if !history.ActiveConfig().EvidenceEnabled {
 		return nil, nil
@@ -539,7 +544,7 @@ func loadAuthorizedAASDescriptorEvidenceSnapshotTx(
 	}
 	if !descriptors.CanSkipUpdateReadback(ctx) {
 		if _, err := descriptors.GetAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasID); err != nil {
-			if allowNotFound && common.IsErrNotFound(err) {
+			if common.IsErrNotFound(err) {
 				return nil, nil
 			}
 			return nil, err
@@ -547,7 +552,7 @@ func loadAuthorizedAASDescriptorEvidenceSnapshotTx(
 	}
 	snapshot, err := loadDescriptorHistorySnapshotAfterMutationLockTx(ctx, tx, aasID)
 	if err != nil {
-		if allowNotFound && common.IsErrNotFound(err) {
+		if common.IsErrNotFound(err) {
 			return nil, nil
 		}
 		return nil, err
@@ -576,54 +581,49 @@ func loadAuthorizedEmbeddedDescriptorEvidenceSnapshotTx(
 	return loadDescriptorHistorySnapshotAfterMutationLockTx(ctx, tx, aasID)
 }
 
-// ReplaceAdministrationShellDescriptor replaces an existing AAS descriptor
-// with the given value and reports whether it existed.
-func (p *PostgreSQLAASRegistryDatabase) ReplaceAdministrationShellDescriptor(
+// PutAdministrationShellDescriptor creates an AAS descriptor or replaces the
+// existing one. It decides under the descriptor lock, so concurrent writers of
+// the same identifier cannot change the outcome.
+//
+// Parameters:
+//   - ctx: Request context carrying configuration and security data.
+//   - aasd: AAS descriptor to store.
+//
+// Returns:
+//   - model.AssetAdministrationShellDescriptor: Created descriptor; empty after a replacement.
+//   - bool: True when the descriptor was created.
+//   - error: Not found when access rules hide the existing descriptor, or a write error.
+func (p *PostgreSQLAASRegistryDatabase) PutAdministrationShellDescriptor(
 	ctx context.Context,
 	aasd model.AssetAdministrationShellDescriptor,
-) (model.AssetAdministrationShellDescriptor, error) {
-	var result model.AssetAdministrationShellDescriptor
-	err := common.ExecuteInTransaction(p.writerDB, "AASREG-REPLACEAASDESC-STARTTX", "AASREG-REPLACEAASDESC-COMMIT", func(tx *sql.Tx) error {
-		previousSnapshot, snapshotErr := loadAuthorizedAASDescriptorEvidenceSnapshotTx(ctx, tx, aasd.Id, false)
-		if snapshotErr != nil {
-			return snapshotErr
+) (model.AssetAdministrationShellDescriptor, bool, error) {
+	var stored model.AssetAdministrationShellDescriptor
+	created := false
+	err := common.ExecuteInTransaction(p.writerDB, "AASREG-PUTAASDESC-STARTTX", "AASREG-PUTAASDESC-COMMIT", func(tx *sql.Tx) error {
+		if err := descriptors.LockAdministrationShellDescriptorsTx(ctx, tx, aasd.Id); err != nil {
+			return err
 		}
-		descriptorID, err := descriptors.LockAdministrationShellDescriptorForUpdateTx(ctx, tx, aasd.Id)
+		existing, err := p.ExistingAASDescriptorIDsInTransaction(ctx, tx, []string{aasd.Id})
 		if err != nil {
 			return err
 		}
-		previous, err := loadAASDescriptorForUpdateTx(ctx, tx, aasd.Id)
+		enforceFormula, err := auth.ShouldEnforceFormula(ctx)
 		if err != nil {
 			return err
 		}
-		changed, err := descriptors.UpdateAdministrationShellDescriptorTx(ctx, tx, descriptorID, previous, aasd)
-		if err != nil {
-			return err
+		_, exists := existing[aasd.Id]
+		writeCtx := ctx
+		if enforceFormula {
+			writeCtx = auth.SelectPutFormulaByExistence(ctx, exists)
 		}
-
-		stored := previous
-		if changed {
-			aasd.CreatedAt = previous.CreatedAt
-			stored = aasd
-			if !descriptors.CanSkipUpdateReadback(ctx) || history.MutationRecordingEnabled() {
-				stored, err = descriptors.GetAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasd.Id)
-				if err != nil {
-					return err
-				}
-			}
+		if exists {
+			return p.UpsertAdministrationShellDescriptorInTransaction(writeCtx, tx, aasd)
 		}
-		if history.MutationRecordingEnabled() {
-			if err = appendDescriptorHistoryTx(ctx, tx, stored, previousSnapshot, history.ChangeUpdated, false); err != nil {
-				return err
-			}
-		}
-		result = stored
-		return nil
+		created = true
+		stored, err = insertAdministrationShellDescriptorTx(writeCtx, tx, aasd)
+		return err
 	})
-	if err != nil {
-		return model.AssetAdministrationShellDescriptor{}, err
-	}
-	return result, nil
+	return stored, created, err
 }
 
 // LockAdministrationShellDescriptorUpsertsInTransaction takes, for each AAS
@@ -657,11 +657,11 @@ func (p *PostgreSQLAASRegistryDatabase) UpsertAdministrationShellDescriptorInTra
 		return common.NewInternalServerError("AASREG-UPSERTAASDESC-NILTX transaction must not be nil")
 	}
 
-	previousSnapshot, err := loadAuthorizedAASDescriptorEvidenceSnapshotTx(ctx, tx, aasd.Id, true)
+	previousSnapshot, err := loadAuthorizedAASDescriptorEvidenceSnapshotTx(ctx, tx, aasd.Id)
 	if err != nil {
 		return err
 	}
-	created := false
+	created, changed := false, false
 	stored := aasd
 	descriptorID, lockErr := descriptors.LockAdministrationShellDescriptorForUpdateTx(ctx, tx, aasd.Id)
 	switch {
@@ -670,9 +670,9 @@ func (p *PostgreSQLAASRegistryDatabase) UpsertAdministrationShellDescriptorInTra
 		if getErr != nil {
 			return getErr
 		}
-		changed, updateErr := descriptors.UpdateAdministrationShellDescriptorTx(ctx, tx, descriptorID, previous, aasd)
-		if updateErr != nil {
-			return updateErr
+		changed, err = descriptors.UpdateAdministrationShellDescriptorTx(ctx, tx, descriptorID, previous, aasd)
+		if err != nil {
+			return err
 		}
 		stored = previous
 		if changed {
@@ -692,7 +692,7 @@ func (p *PostgreSQLAASRegistryDatabase) UpsertAdministrationShellDescriptorInTra
 	if created {
 		canSkipReadback = descriptors.CanSkipCreateReadback(ctx)
 	}
-	if !canSkipReadback || history.MutationRecordingEnabled() {
+	if (created || changed) && (!canSkipReadback || history.MutationRecordingEnabled()) {
 		stored, err = descriptors.GetAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasd.Id)
 		if err != nil {
 			return err

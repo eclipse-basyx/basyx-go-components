@@ -195,6 +195,8 @@ func TestPutAssetAdministrationShellUnchangedAppendsHistoryWithoutLiveMutation(t
 	aas := types.NewAssetAdministrationShell(aasID, assetInformation)
 
 	expectShellCreateIdentifierLock(mock, aasID)
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(history.TableAAS+":"+aasID, int64(0)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`SELECT .*FROM "aas".*FOR UPDATE`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(42)))
 	expectExistingAASRead(mock, aasID, globalAssetID, "")
