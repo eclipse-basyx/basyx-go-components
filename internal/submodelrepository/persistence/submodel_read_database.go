@@ -117,7 +117,7 @@ func (s *SubmodelDatabase) GetSubmodelByIDForUpdateInTransaction(
 	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodelIdentifier); err != nil {
 		return nil, err
 	}
-	if _, err := persistenceutils.GetSubmodelDatabaseIDForUpdate(tx, submodelIdentifier); err != nil {
+	if _, err := persistenceutils.GetSubmodelDatabaseIDForUpdateContext(ctx, tx, submodelIdentifier); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, common.NewErrNotFound("SMREPO-GETSMBYIDFORUPDATE-NOTFOUND Submodel with ID '" + submodelIdentifier + "' not found")
 		}
