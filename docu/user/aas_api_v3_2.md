@@ -396,7 +396,8 @@ A new `idShort` changes the `idShortPath` of the element and of all its child
 elements. If the path is already in use, the request returns `409 Conflict`.
 With ABAC enabled, a changed `idShort` returns `403 Forbidden` if the rules of the
 caller depend on element names, for example a FILTER on `$sme.Secret#value` or a
-READ rule for `$sme("<id>").Public`. A caller with unrestricted access to the
+READ rule for `$sme("<id>").Public`. This includes rules with a time limit that is
+not active now. A caller with unrestricted access to the
 elements of the Submodel can still rename.
 
 Fields that a FILTER hides from the caller are kept. Child elements are different:

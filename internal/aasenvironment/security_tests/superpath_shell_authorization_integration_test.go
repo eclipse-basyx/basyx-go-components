@@ -28,6 +28,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -347,6 +348,18 @@ func TestMergePatchRenameKeepsAccessRules(t *testing.T) {
 		return superpathRouteRule("/submodels/"+common.EncodeString(id)+suffix, map[string]any{"$boolean": true})
 	}
 
+	route := func(suffix string, rights ...string) map[string]any {
+		rule := readRoute("/submodel-elements/" + suffix)
+		rule["ACL"] = environmentObjectRule("sm", "*", rights...)["ACL"]
+		return rule
+	}
+	readAll := environmentObjectRule("sm", "*", "READ")
+	later := map[string]any{"$ge": []any{map[string]any{"$attribute": map[string]string{"GLOBAL": "UTCNOW"}}, map[string]string{"$dateTimeVal": "2999-01-01T00:00:00Z"}}}
+	readPublicLater := maps.Clone(readPublic)
+	readPublicLater["FORMULA"] = later
+	hiddenLater := superpathIDRule("sm", id, "READ", "UPDATE")
+	hiddenLater["FILTER"] = map[string]any{"FRAGMENT": "$sme.Secret#value", "CONDITION": map[string]any{"$not": later}}
+
 	for name, test := range map[string]struct {
 		rules  []map[string]any
 		status int
@@ -358,6 +371,10 @@ func TestMergePatchRenameKeepsAccessRules(t *testing.T) {
 		"read granted by name end":  {[]map[string]any{shell, superpathIDRule("sm", id, "UPDATE"), readRoute("/submodel-elements/*Public")}, http.StatusForbidden},
 		"attachment read by name":   {[]map[string]any{shell, superpathIDRule("sm", id, "UPDATE"), readRoute(""), readRoute("/submodel-elements/Free/attachment")}, http.StatusForbidden},
 		"read of all elements":      {[]map[string]any{shell, superpathIDRule("sm", id, "UPDATE"), readRoute("/*"), readRoute("/submodel-elements/Free")}, http.StatusNoContent},
+		"value writable by name":    {[]map[string]any{shell, readAll, superpathIDRule("sm", id, "READ"), route("*/$metadata", "UPDATE"), route("Secret", "UPDATE"), route("Free/$value", "UPDATE")}, http.StatusForbidden},
+		"children created by name":  {[]map[string]any{shell, superpathIDRule("sm", id, "READ", "UPDATE"), route("Free", "CREATE")}, http.StatusForbidden},
+		"read by name later":        {[]map[string]any{shell, superpathIDRule("sm", id, "UPDATE"), readPublicLater}, http.StatusForbidden},
+		"value hidden later":        {[]map[string]any{shell, hiddenLater}, http.StatusForbidden},
 		"unrestricted second grant": {[]map[string]any{shell, filtered("$sme.Secret#value"), environmentObjectRule("sm", "*", "READ")}, http.StatusNoContent},
 	} {
 		t.Run(name, func(t *testing.T) {

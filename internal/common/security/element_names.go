@@ -37,13 +37,17 @@ import (
 // CanRenameSubmodelElements reports whether the caller keeps the same access when
 // an element of the Submodel gets another idShort. Otherwise a rename could move
 // an element out of a rule that hides it, or into one that grants access.
-// UPDATE is not included, because writes check it on the old and the new state.
+// The write check on the old and the new state covers only the current route, so
+// UPDATE is included for the other routes of the element.
 func CanRenameSubmodelElements(ctx context.Context, submodelID string) bool {
 	session := AuthorizationSessionFromContext(ctx)
 	if session == nil || session.model == nil {
 		return true
 	}
-	for _, right := range []grammar.RightsEnum{grammar.RightsEnumREAD, grammar.RightsEnumVIEW, grammar.RightsEnumDELETE, grammar.RightsEnumEXECUTE} {
+	for _, right := range []grammar.RightsEnum{
+		grammar.RightsEnumREAD, grammar.RightsEnumVIEW, grammar.RightsEnumCREATE,
+		grammar.RightsEnumUPDATE, grammar.RightsEnumDELETE, grammar.RightsEnumEXECUTE,
+	} {
 		if session.accessDependsOnElementNames(submodelID, right) {
 			return false
 		}
@@ -58,7 +62,7 @@ func (s *AuthorizationSession) accessDependsOnElementNames(submodelID string, ri
 			!ruleAllowsRight(rule.acl.RIGHTS, right) || !attributesSatisfiedAll(rule.attrs, s.claims) {
 			continue
 		}
-		conditions, fragments, applicable := s.remainingRuleConditions(rule)
+		conditions, fragments, applicable := s.remainingRuleConditions(rule, right)
 		if !applicable {
 			continue
 		}
@@ -71,13 +75,11 @@ func (s *AuthorizationSession) accessDependsOnElementNames(submodelID string, ri
 }
 
 // remainingRuleConditions returns the conditions of rule that still depend on
-// stored data after the claims are applied, and the fragments that it hides.
-func (s *AuthorizationSession) remainingRuleConditions(rule materializedRule) ([]grammar.LogicalExpression, []grammar.FragmentStringPattern, bool) {
-	resolver := func(attribute grammar.AttributeValue) any {
-		return resolveAttributeValue(attribute, s.claims, s.globals)
-	}
+// stored data or on the time after the claims are applied, and the fragments
+// that it hides. FILTERs do not limit CREATE and UPDATE.
+func (s *AuthorizationSession) remainingRuleConditions(rule materializedRule, right grammar.RightsEnum) ([]grammar.LogicalExpression, []grammar.FragmentStringPattern, bool) {
 	var conditions []grammar.LogicalExpression
-	formula, decision := rule.lexpr.SimplifyForBackendFilterWithOptions(resolver, s.options)
+	formula, decision := s.simplifyExceptTime(*rule.lexpr)
 	switch decision {
 	case grammar.SimplifyFalse, grammar.SimplifyIndeterminate:
 		return nil, nil, false
@@ -85,12 +87,15 @@ func (s *AuthorizationSession) remainingRuleConditions(rule materializedRule) ([
 	default:
 		conditions = append(conditions, formula)
 	}
+	if right == grammar.RightsEnumCREATE || right == grammar.RightsEnumUPDATE {
+		return conditions, nil, true
+	}
 	var fragments []grammar.FragmentStringPattern
 	for _, filter := range rule.filterList {
 		if filter.FRAGMENT == nil || filter.CONDITION == nil {
 			continue
 		}
-		condition, filterDecision := filter.CONDITION.SimplifyForBackendFilterWithOptions(resolver, s.options)
+		condition, filterDecision := s.simplifyExceptTime(*filter.CONDITION)
 		if filterDecision == grammar.SimplifyTrue {
 			continue
 		}
@@ -98,6 +103,25 @@ func (s *AuthorizationSession) remainingRuleConditions(rule materializedRule) ([
 		fragments = append(fragments, *filter.FRAGMENT)
 	}
 	return conditions, fragments, true
+}
+
+// simplifyExceptTime applies the claims to condition. A condition that uses the
+// current time stays undecided, because its result changes later.
+func (s *AuthorizationSession) simplifyExceptTime(condition grammar.LogicalExpression) (grammar.LogicalExpression, grammar.SimplifyDecision) {
+	usesTime := false
+	simplified, decision := condition.SimplifyForBackendFilterWithOptions(func(attribute grammar.AttributeValue) any {
+		if values, ok := asStringMap(attribute); ok {
+			switch values["GLOBAL"] {
+			case "UTCNOW", "LOCALNOW", "CLIENTNOW":
+				usesTime = true
+			}
+		}
+		return resolveAttributeValue(attribute, s.claims, s.globals)
+	}, s.options)
+	if usesTime {
+		return condition, grammar.SimplifyUndecided
+	}
+	return simplified, decision
 }
 
 // grantsAllElements reports whether an object of rule covers every operation on
