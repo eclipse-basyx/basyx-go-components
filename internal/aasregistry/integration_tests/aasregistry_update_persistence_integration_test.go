@@ -36,6 +36,7 @@ import (
 
 	"github.com/doug-martin/goqu/v9"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/testenv"
 	"github.com/stretchr/testify/require"
 )
 
@@ -127,6 +128,10 @@ func TestAASDescriptorPostPreservesEmbeddedSubmodelAdministrationTimestamps(t *t
 	require.NoError(t, err)
 	require.True(t, expectedCreatedAt.Equal(storedCreatedAt))
 	require.True(t, expectedUpdatedAt.Equal(storedUpdatedAt))
+}
+
+func TestConcurrentAASDescriptorWritesReturnSpecifiedStatus(t *testing.T) {
+	testenv.RunDescriptorWriteRaceConformance(t, aasRegistryBaseURL+"/shell-descriptors", "AAS-3.0")
 }
 
 func readAASDescriptorPersistenceState(t *testing.T, db *sql.DB, aasID string) aasDescriptorPersistenceState {
