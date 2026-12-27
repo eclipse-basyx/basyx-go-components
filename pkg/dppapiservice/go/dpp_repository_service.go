@@ -70,9 +70,8 @@ type DPPRepositoryService struct {
 }
 
 type aasRegistryPersistence interface {
+	registrysync.AASDescriptorStore
 	InsertAdministrationShellDescriptorInTransaction(context.Context, *sql.Tx, commonmodel.AssetAdministrationShellDescriptor) error
-	UpsertAdministrationShellDescriptorInTransaction(context.Context, *sql.Tx, commonmodel.AssetAdministrationShellDescriptor) error
-	GetAssetAdministrationShellDescriptorByIDInTransaction(context.Context, *sql.Tx, string) (commonmodel.AssetAdministrationShellDescriptor, error)
 	DeleteAssetAdministrationShellDescriptorByIDInTransaction(context.Context, *sql.Tx, string) error
 }
 
@@ -221,8 +220,8 @@ func (s *DPPRepositoryService) syncUpdatedDescriptors(
 			return fmt.Errorf("DPP-REGSYNC-UPDATE-GETAASDESC get AAS descriptor: %w", err)
 		}
 	}
-	if err = s.aasRegistry.UpsertAdministrationShellDescriptorInTransaction(
-		registrysync.WithAASRegistrySyncUpsertAudit(ctx), tx, descriptor,
+	if err = registrysync.UpsertAASDescriptor(
+		registrysync.WithAASRegistrySyncUpsertAudit(ctx), tx, s.aasRegistry, descriptor,
 	); err != nil {
 		return fmt.Errorf("DPP-REGSYNC-UPDATE-UPSERTAASDESC upsert AAS descriptor: %w", err)
 	}

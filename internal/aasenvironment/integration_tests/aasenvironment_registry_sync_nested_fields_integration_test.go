@@ -49,41 +49,47 @@ func TestRegistrySyncUpdatesDescriptorsForChangesInNestedFields(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, status, actual, string(body))
 	}
-	requireDescriptorContains := func(path string, expected string, outdated string) {
+	requireDescriptor := func(path string, outdated string, expected ...string) {
 		t.Helper()
 		status, body, err := doAASEnvRawJSONRequest(http.MethodGet, aasEnvBaseURL+path, nil)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusOK, status, string(body))
-		require.Contains(t, string(body), expected)
+		for _, value := range expected {
+			require.Contains(t, string(body), value)
+		}
 		require.NotContains(t, string(body), outdated)
 	}
 	id := fmt.Sprintf("https://example.org/nested-fields/%d", time.Now().UnixNano())
 	encodedID := encodeAtomicUploadID(id)
-
+	submodelReference := map[string]any{"type": "ModelReference", "keys": []any{map[string]any{"type": "Submodel", "value": id}}}
+	submodel := func(semanticID string) map[string]any {
+		return map[string]any{"modelType": "Submodel", "id": id, "idShort": "NestedFields", "semanticId": reference(semanticID)}
+	}
 	shell := func(subject string) map[string]any {
 		assetID := map[string]any{"name": "serial", "value": "1", "externalSubjectId": reference(subject)}
 		return map[string]any{
-			"modelType": "AssetAdministrationShell", "id": id, "idShort": "NestedFields",
+			"modelType": "AssetAdministrationShell", "id": id, "idShort": "NestedFields", "submodels": []any{submodelReference},
 			"assetInformation": map[string]any{"assetKind": "Instance", "specificAssetIds": []any{assetID}},
 		}
 	}
+
 	send(http.MethodPost, "/shells", shell("subject-created"), http.StatusCreated)
+	send(http.MethodPost, "/submodels", submodel("semantic-created"), http.StatusCreated)
+	send(http.MethodPut, "/submodels/"+encodedID, submodel("semantic-put"), http.StatusNoContent)
+	requireDescriptor("/submodel-descriptors/"+encodedID, "semantic-created", "semantic-put")
+	requireDescriptor("/shell-descriptors/"+encodedID, "semantic-created", "semantic-put")
+
 	send(http.MethodPut, "/shells/"+encodedID, shell("subject-put"), http.StatusNoContent)
-	requireDescriptorContains("/shell-descriptors/"+encodedID, "subject-put", "subject-created")
+	requireDescriptor("/shell-descriptors/"+encodedID, "subject-created", "subject-put", "semantic-put")
 	environment, err := json.Marshal(map[string]any{"assetAdministrationShells": []any{shell("subject-uploaded")}})
 	require.NoError(t, err)
 	uploaded := postConcurrentUpload(concurrentUpload{content: environment, fileName: "nested-fields.json"})
 	require.NoError(t, uploaded.err)
 	require.Equal(t, http.StatusOK, uploaded.status, uploaded.body)
-	requireDescriptorContains("/shell-descriptors/"+encodedID, "subject-uploaded", "subject-put")
+	requireDescriptor("/shell-descriptors/"+encodedID, "subject-put", "subject-uploaded", "semantic-put")
 
-	submodel := func(semanticID string) map[string]any {
-		return map[string]any{"modelType": "Submodel", "id": id, "idShort": "NestedFields", "semanticId": reference(semanticID)}
-	}
-	send(http.MethodPost, "/submodels", submodel("semantic-created"), http.StatusCreated)
-	submodelReference := map[string]any{"type": "ModelReference", "keys": []any{map[string]any{"type": "Submodel", "value": id}}}
-	send(http.MethodPost, "/shells/"+encodedID+"/submodel-refs", submodelReference, http.StatusCreated)
-	send(http.MethodPut, "/submodels/"+encodedID, submodel("semantic-put"), http.StatusNoContent)
-	requireDescriptorContains("/submodel-descriptors/"+encodedID, "semantic-put", "semantic-created")
-	requireDescriptorContains("/shell-descriptors/"+encodedID, "semantic-put", "semantic-created")
+	withoutReference := shell("subject-uploaded")
+	delete(withoutReference, "submodels")
+	send(http.MethodPut, "/shells/"+encodedID, withoutReference, http.StatusNoContent)
+	requireDescriptor("/shell-descriptors/"+encodedID, "semantic-put", "subject-uploaded")
 }
