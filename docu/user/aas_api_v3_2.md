@@ -372,6 +372,11 @@ stored children: missing children are deleted, changed children are updated in
 place, and new children are inserted. A `PATCH` without these fields, including
 a `$metadata` `PATCH`, leaves the children untouched.
 
+A `PATCH` of a Submodel or a SubmodelElement keeps omitted fields. A `null`
+field returns `400 Bad Request`, because the AAS schemas do not allow `null`.
+Use `PUT` without the field to remove it.
+This does not apply to `$metadata` and `$value`, where `null` clears some fields.
+
 ## Value-Only Serialization
 
 `$value` endpoints use the JSON types of the IDTA-01001 ValueOnly mapping.

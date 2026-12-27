@@ -1,0 +1,7 @@
+kind: changed
+body: PATCH of a submodel or a submodel element now returns 400 when a field in the request is `null`. Before, `null` was ignored and the request returned 204, although nothing was cleared. This applies to `/submodels/{submodelIdentifier}` and its `/submodel-elements/{idShortPath}`, also below `/shells/{aasIdentifier}`. Clients must omit fields they do not want to change, and use PUT to remove a field. POST, PUT, `$metadata` and `$value` requests handle `null` as before.
+time: 2026-12-27T17:00:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: 1039
+    SecurityImpact: None.

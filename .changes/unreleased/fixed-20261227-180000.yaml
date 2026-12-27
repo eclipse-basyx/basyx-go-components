@@ -1,0 +1,7 @@
+kind: fixed
+body: A FILTER on `$sme#value` or `$sme.<idShortPath>#value` now also hides `min` and `max` of a Range, in normal and `$value` responses. Outside `$value` requests, the 400 response for a value that does not match its `valueType` no longer repeats the value.
+time: 2026-12-27T18:00:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: 1039
+    SecurityImpact: With ABAC enabled, a FILTER on the value of a Range did not hide its bounds, and a PATCH that changed the `valueType` of a Range could return a stored bound to a caller without read access to it.

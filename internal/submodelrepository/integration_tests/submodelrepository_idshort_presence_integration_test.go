@@ -425,7 +425,7 @@ func (h *idShortHarness) checkPatch(t *testing.T, testCase idShortPatchCase) {
 		expected = testCase.value
 	}
 	status := http.StatusNoContent
-	if testCase.value != nil && *testCase.value == "" {
+	if (testCase.value != nil && *testCase.value == "") || (testCase.null && testCase.variant == "normal") {
 		status = http.StatusBadRequest
 		expected = testCase.previous
 	}

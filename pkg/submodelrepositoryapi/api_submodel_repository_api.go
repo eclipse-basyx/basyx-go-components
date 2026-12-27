@@ -954,7 +954,7 @@ func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelByID(w http.ResponseWr
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-	common.NormalizePayloadNullFields(jsonable)
+	// Keep null fields: the SDK rejects them, so they are not ignored silently.
 	submodelParam, err := aasjsonization.SubmodelFromJsonable(jsonable)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
@@ -1712,7 +1712,7 @@ func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelElementByPathSubmodelR
 	}
 
 	// Use SDK's jsonization to deserialize into proper SDK type
-	common.NormalizePayloadNullFields(jsonable)
+	// Keep null fields: the SDK rejects them, so they are not ignored silently.
 	submodelElementParam, err := aasjsonization.SubmodelElementFromJsonable(jsonable)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
