@@ -26,10 +26,14 @@
 package smregistrypostgresql
 
 import (
+	"errors"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBuildSubmodelDescriptorUpsertLockSQLUsesPostgresPlaceholders(t *testing.T) {
@@ -70,5 +74,40 @@ func TestSubmodelRegistryReadPoolSelection(t *testing.T) {
 	writerCtx := common.WithWriterPostgresReads(t.Context())
 	if got := backend.readDB(writerCtx); got != writer {
 		t.Fatal("consistency-sensitive registry read did not select the writer")
+	}
+}
+
+func TestSubmodelDescriptorWritesTakeHistoryLockFirst(t *testing.T) {
+	previousConfig := history.ActiveConfig()
+	t.Cleanup(func() { history.Configure(previousConfig) })
+	history.Configure(history.Config{Mode: history.ModeAPI})
+
+	writes := map[string]func(*PostgreSQLSMDatabase) error{
+		"replace": func(backend *PostgreSQLSMDatabase) error {
+			_, err := backend.ReplaceSubmodelDescriptor(t.Context(), model.SubmodelDescriptor{Id: "submodel-1"})
+			return err
+		},
+		"delete": func(backend *PostgreSQLSMDatabase) error {
+			return backend.DeleteSubmodelDescriptorByID(t.Context(), "submodel-1")
+		},
+	}
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			defer func() { _ = db.Close() }()
+			backend, err := NewPostgreSQLSMBackendFromPools(db, db)
+			require.NoError(t, err)
+
+			lockReached := errors.New("history lock reached")
+			mock.ExpectBegin()
+			mock.ExpectExec(`SELECT pg_advisory_xact_lock`).
+				WithArgs(history.TableSubmodelDescriptor+":submodel-1", int64(0)).
+				WillReturnError(lockReached)
+			mock.ExpectRollback()
+
+			require.ErrorContains(t, write(backend), lockReached.Error())
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
 	}
 }

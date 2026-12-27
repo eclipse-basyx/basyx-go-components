@@ -1,5 +1,5 @@
 kind: fixed
-body: An environment upload no longer fails with 500 when another client writes one of its Submodels or Asset Administration Shells at the same time and history is recorded. PostgreSQL reported a deadlock, because single writes locked the resource and its history in the opposite order to the upload.
+body: An environment upload no longer fails with 500 when history is recorded and another client writes one of its Submodels through `/submodels` or one of its Asset Administration Shells at the same time. PostgreSQL reported a deadlock, because single writes locked the resource and its history in the opposite order to the upload.
 time: 2026-12-27T11:15:00.000000+01:00
 custom:
     Impact: Low
