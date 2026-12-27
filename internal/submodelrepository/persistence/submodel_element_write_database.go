@@ -544,7 +544,7 @@ func (s *SubmodelDatabase) PutSubmodelElementInTransaction(
 		if err == sql.ErrNoRows {
 			return false, common.NewErrNotFound("SMREPO-PUTSME-SMNOTFOUND Submodel with ID '" + submodelID + "' not found")
 		}
-		return false, err
+		return false, common.NewInternalServerError("SMREPO-PUTSME-LOCKSUBMODEL " + err.Error())
 	}
 
 	var elementExists bool
@@ -588,9 +588,6 @@ func (s *SubmodelDatabase) writeSubmodelElementForPut(
 	submodelElement types.ISubmodelElement,
 	elementExists bool,
 ) (submodelElementRootMutation, error) {
-	if err := s.lockSubmodelForListVerificationTx(ctx, tx, submodelID, idShortPath, submodelElement); err != nil {
-		return submodelElementRootMutation{}, err
-	}
 	writeForPut := s.createSubmodelElementForPut
 	if elementExists {
 		writeForPut = s.replaceSubmodelElementForPut
@@ -1275,7 +1272,7 @@ func lockSubmodelAndGetSMEModelTypeByPathInTx(ctx context.Context, tx *sql.Tx, s
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, common.NewErrNotFound("SMREPO-GETMODELTYPE-SMNOTFOUND Submodel with ID '" + submodelID + "' not found")
 		}
-		return nil, err
+		return nil, common.NewInternalServerError("SMREPO-GETMODELTYPE-LOCKSUBMODEL " + err.Error())
 	}
 
 	query, args, err := submodelqueries.BuildSubmodelElementModelTypeByPathSQL(submodelDatabaseID, idShortOrPath)

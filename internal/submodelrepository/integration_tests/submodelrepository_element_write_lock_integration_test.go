@@ -87,7 +87,7 @@ func TestElementWritesWaitForOverlappingSubmodelPut(t *testing.T) {
 
 func TestPutSubmodelElementRecreatesConcurrentlyDeletedElement(t *testing.T) {
 	fixture := newElementReconciliationFixture(t, "element-put-delete", reconciliationTestProperty("PropX", "1"))
-	endpoint := submodelRepositoryBaseURL + "/submodels/" + common.EncodeString(fixture.submodelID) + "/submodel-elements/PropX"
+	endpoint := fixture.elementEndpoint("PropX")
 	release := lockPropertyRow(t, fixture, "PropX")
 
 	elementDelete := sendInBackground(http.MethodDelete, endpoint, nil)
@@ -105,7 +105,7 @@ func TestConcurrentPutsOfNewSubmodelElementCreateAndReplace(t *testing.T) {
 	fixture := newElementReconciliationFixture(t, "element-put-put", reconciliationTestCollection("Group"))
 	for _, path := range []string{"PropX", "Group.PropX"} {
 		t.Run(path, func(t *testing.T) {
-			endpoint := submodelRepositoryBaseURL + "/submodels/" + common.EncodeString(fixture.submodelID) + "/submodel-elements/" + path
+			endpoint := fixture.elementEndpoint(path)
 			release := lockRow(t, fixture.db, goqu.Dialect("postgres").From("submodel").Select("id").
 				Where(goqu.C("submodel_identifier").Eq(fixture.submodelID)).ForUpdate(goqu.Wait))
 
