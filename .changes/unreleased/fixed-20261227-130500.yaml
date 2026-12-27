@@ -1,0 +1,7 @@
+kind: fixed
+body: Creating or updating a passport or one of its elements through the DPP API no longer deadlocks with an environment upload that contains Submodels of the passport without its shell. Before, one of the two requests could fail with 500.
+time: 2026-12-27T13:05:00.000000+01:00
+custom:
+    Impact: Low
+    PullRequest: 1034
+    SecurityImpact: None.

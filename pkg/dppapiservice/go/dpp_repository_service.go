@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -42,6 +43,7 @@ import (
 	aasrepositorydb "github.com/eclipse-basyx/basyx-go-components/internal/aasrepository/persistence"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/conditional"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	commonmodel "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 	"github.com/eclipse-basyx/basyx-go-components/internal/registrysync"
@@ -325,6 +327,9 @@ func (s *DPPRepositoryService) CreateDPPFromJSON(ctx context.Context, data []byt
 		if err := s.aasRepo.CreateAssetAdministrationShellInTransaction(ctx, tx, aas); err != nil {
 			return fmt.Errorf("DPP-CREATEDPP-CREATEAAS create AAS: %w", err)
 		}
+		if err := lockDPPSubmodelsInTransaction(ctx, tx, dppMembers(aas)); err != nil {
+			return err
+		}
 		for _, submodel := range submodels {
 			if err := s.createPassportSubmodelInTransaction(ctx, tx, aas.ID(), submodel); err != nil {
 				return fmt.Errorf("DPP-CREATEDPP-CREATESUBMODEL create submodel %s: %w", submodel.ID(), err)
@@ -471,7 +476,26 @@ func (s *DPPRepositoryService) lockDPPForUpdateInTransaction(
 	if err := s.aasRepo.LockAssetAdministrationShellForUpdateInTransaction(ctx, tx, dppID); err != nil {
 		return fmt.Errorf("DPP-UPDDPP-LOCKAAS lock AAS %s: %w", dppID, err)
 	}
+	if err := lockDPPSubmodelsInTransaction(ctx, tx, append(slices.Clone(before), after...)); err != nil {
+		return err
+	}
 	conditional.TouchComposite(ctx, tx, dppRef(dppID), before, after, conditional.OpUpdate)
+	return nil
+}
+
+// lockDPPSubmodelsInTransaction locks the Submodels of a DPP before the first
+// of them is written. An environment upload takes the same locks before its
+// first write, so the two wait for each other instead of deadlocking.
+func lockDPPSubmodelsInTransaction(ctx context.Context, tx *sql.Tx, members []conditional.ResourceRef) error {
+	submodelIDs := make([]string, 0, len(members))
+	for _, member := range members {
+		if member.Kind == conditional.KindSubmodel {
+			submodelIDs = append(submodelIDs, member.Identifier)
+		}
+	}
+	if err := history.AcquireMutationLocksTx(ctx, tx, history.TableSubmodel, submodelIDs); err != nil {
+		return fmt.Errorf("DPP-LOCKDPP-LOCKSUBMODELS lock submodels: %w", err)
+	}
 	return nil
 }
 
