@@ -42,6 +42,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func patchSubmodelInOwnTransaction(ctx context.Context, sut *SubmodelDatabase, submodelID string, submodel types.ISubmodel) error {
+	return common.ExecuteInTransaction(sut.db, "", "", func(tx *sql.Tx) error {
+		return sut.PatchSubmodelInTransaction(ctx, submodelID, tx, submodel)
+	})
+}
+
 func TestPatchSubmodelIDMismatchReturnsBadRequest(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -52,7 +58,9 @@ func TestPatchSubmodelIDMismatchReturnsBadRequest(t *testing.T) {
 	sut := &SubmodelDatabase{db: db}
 	submodel := types.NewSubmodel("sm-body")
 
-	err = sut.PatchSubmodel(contextWithABACDisabled(t), "sm-path", submodel)
+	mock.ExpectBegin()
+	mock.ExpectRollback()
+	err = patchSubmodelInOwnTransaction(contextWithABACDisabled(t), sut, "sm-path", submodel)
 	require.Error(t, err)
 	require.True(t, common.IsErrBadRequest(err))
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -102,7 +110,7 @@ func TestPatchSubmodelNotFoundRollsBack(t *testing.T) {
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectRollback()
 
-	err = sut.PatchSubmodel(contextWithABACDisabled(t), "sm-missing", submodel)
+	err = patchSubmodelInOwnTransaction(contextWithABACDisabled(t), sut, "sm-missing", submodel)
 	require.Error(t, err)
 	require.True(t, common.IsErrNotFound(err))
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -130,7 +138,7 @@ func TestPatchSubmodelWithoutChangesKeepsSubmodelRows(t *testing.T) {
 	expectSubmodelRevisionUpsert(mock, "sm-1")
 	mock.ExpectCommit()
 
-	err = sut.PatchSubmodel(contextWithABACDisabled(t), "sm-1", submodel)
+	err = patchSubmodelInOwnTransaction(contextWithABACDisabled(t), sut, "sm-1", submodel)
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -159,7 +167,7 @@ func TestPatchSubmodelChangedSubmodelExecutesReconciliation(t *testing.T) {
 	expectSubmodelRevisionUpsert(mock, "sm-1")
 	mock.ExpectCommit()
 
-	err = sut.PatchSubmodel(contextWithABACDisabled(t), "sm-1", submodel)
+	err = patchSubmodelInOwnTransaction(contextWithABACDisabled(t), sut, "sm-1", submodel)
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

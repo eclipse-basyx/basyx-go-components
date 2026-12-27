@@ -106,8 +106,7 @@ func TestConcurrentPutsOfNewSubmodelElementCreateAndReplace(t *testing.T) {
 	for _, path := range []string{"PropX", "Group.PropX"} {
 		t.Run(path, func(t *testing.T) {
 			endpoint := fixture.elementEndpoint(path)
-			release := lockRow(t, fixture.db, goqu.Dialect("postgres").From("submodel").Select("id").
-				Where(goqu.C("submodel_identifier").Eq(fixture.submodelID)).ForUpdate(goqu.Wait))
+			release := lockSubmodelRow(t, fixture)
 
 			first := sendInBackground(http.MethodPut, endpoint, reconciliationTestProperty("PropX", "1"))
 			second := sendInBackground(http.MethodPut, endpoint, reconciliationTestProperty("PropX", "1"))
@@ -188,6 +187,37 @@ func TestPatchSubmodelElementKeepsOverlappingElementWrite(t *testing.T) {
 	}
 }
 
+func TestPatchSubmodelKeepsOverlappingPatch(t *testing.T) {
+	for _, baseURL := range propertyPatchEndpoints() {
+		for _, suffix := range []string{"", "/$metadata"} {
+			t.Run(baseURL+suffix, func(t *testing.T) {
+				fixture := newElementReconciliationFixture(t, "submodel-patch-merge", reconciliationTestProperty("PropX", "1"))
+				endpoint := baseURL + "/submodels/" + common.EncodeString(fixture.submodelID) + suffix
+				release := lockSubmodelRow(t, fixture)
+
+				categoryPatch := sendInBackground(http.MethodPatch, endpoint, map[string]any{
+					"modelType": "Submodel", "id": fixture.submodelID, "category": "PARAMETER",
+				})
+				testenv.WaitForLockWaiters(t, fixture.db, 1)
+				descriptionPatch := sendInBackground(http.MethodPatch, endpoint, map[string]any{
+					"modelType": "Submodel", "id": fixture.submodelID,
+					"description": []any{map[string]any{"language": "en", "text": "patched"}},
+				})
+				testenv.WaitForLockWaiters(t, fixture.db, 2)
+				release()
+
+				requireWriteStatus(t, categoryPatch, http.StatusNoContent)
+				requireWriteStatus(t, descriptionPatch, http.StatusNoContent)
+				status, body := sendReconciliationRequest(t, http.MethodGet, fixture.endpoint, nil)
+				require.Equal(t, http.StatusOK, status, "response=%s", string(body))
+				require.Contains(t, string(body), `"category":"PARAMETER"`)
+				require.Contains(t, string(body), `"text":"patched"`)
+				require.Equal(t, "1", fixture.element("PropX")["value"])
+			})
+		}
+	}
+}
+
 func elementWriteLockElements(propY string) []any {
 	return []any{
 		reconciliationTestProperty("PropX", "1"),
@@ -205,6 +235,12 @@ func lockPropertyRow(t *testing.T, fixture elementReconciliationFixture, path st
 		Select(goqu.I("property.id")).
 		Where(goqu.I("submodel.submodel_identifier").Eq(fixture.submodelID), goqu.I("element.idshort_path").Eq(path)).
 		ForUpdate(goqu.Wait, goqu.T("property"), goqu.T("element")))
+}
+
+func lockSubmodelRow(t *testing.T, fixture elementReconciliationFixture) func() {
+	t.Helper()
+	return lockRow(t, fixture.db, goqu.Dialect("postgres").From("submodel").Select("id").
+		Where(goqu.C("submodel_identifier").Eq(fixture.submodelID)).ForUpdate(goqu.Wait))
 }
 
 func lockRow(t *testing.T, db *sql.DB, dataset *goqu.SelectDataset) func() {

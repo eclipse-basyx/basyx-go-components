@@ -31,7 +31,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/types"
@@ -361,44 +360,10 @@ func (s *CustomSubmodelRepositoryService) PatchSubmodelByID(ctx context.Context,
 	}
 
 	_, patchIncludesSubmodelElements := patchJSON["submodelElements"]
-	existingSubmodels, _, getErr := s.persistence.SubmodelRepository.GetSubmodels(ctx, 1, "", decodedIdentifier, "", time.Time{}, time.Time{})
-	if getErr != nil {
-		if common.IsErrNotFound(getErr) || errors.Is(getErr, sql.ErrNoRows) {
-			return newSubmodelRepoErrorResponse(getErr, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-		}
-		return newSubmodelRepoErrorResponse(getErr, http.StatusInternalServerError, operation, "GetSubmodelByID"), nil
-	}
-	if len(existingSubmodels) == 0 {
-		return newSubmodelRepoErrorResponse(common.NewErrNotFound(decodedIdentifier), http.StatusNotFound, operation, "SubmodelNotFound"), nil
-	}
-
-	existingSubmodel := existingSubmodels[0]
-	if existingSubmodel == nil {
-		nilErr := common.NewInternalServerError("SMREPO-PATCHSM-EXISTINGNIL Existing submodel is nil")
-		return newSubmodelRepoErrorResponse(nilErr, http.StatusInternalServerError, operation, "GetSubmodelByID"), nil
-	}
-
-	existingJSON, existingJSONErr := jsonization.ToJsonable(existingSubmodel)
-	if existingJSONErr != nil {
-		return newSubmodelRepoErrorResponse(existingJSONErr, http.StatusInternalServerError, operation, "ToJsonableCurrentSubmodel"), nil
-	}
-	patchJSON["id"] = decodedIdentifier
-
-	mergedJSON := mergeSubmodelJSON(existingJSON, patchJSON)
-	mergedSubmodel, mergedErr := jsonization.SubmodelFromJsonable(mergedJSON)
-	if mergedErr != nil {
-		return newSubmodelRepoErrorResponse(mergedErr, http.StatusBadRequest, operation, "InvalidPatchedSubmodel"), nil
-	}
-
 	err := s.ExecuteInTransaction(func(tx *sql.Tx) error {
-		if patchIncludesSubmodelElements {
-			if patchErr := s.persistence.SubmodelRepository.PatchSubmodelInTransaction(ctx, decodedIdentifier, tx, mergedSubmodel); patchErr != nil {
-				return patchErr
-			}
-		} else {
-			if patchErr := s.persistence.SubmodelRepository.PatchSubmodelMetadataInTransaction(ctx, decodedIdentifier, tx, mergedSubmodel); patchErr != nil {
-				return patchErr
-			}
+		mergedSubmodel, patchErr := s.persistence.SubmodelRepository.MergePatchSubmodelInTransaction(ctx, tx, decodedIdentifier, patchJSON, !patchIncludesSubmodelElements)
+		if patchErr != nil {
+			return patchErr
 		}
 
 		descriptor, descriptorErr := s.syncConfig.BuildSubmodelDescriptor(mergedSubmodel)
@@ -456,39 +421,10 @@ func (s *CustomSubmodelRepositoryService) PatchSubmodelByIDMetadata(ctx context.
 	if patchJSON["modelType"] != "Submodel" {
 		return newSubmodelRepoErrorResponse(errors.New("modelType for Submodel metadata must be 'Submodel'"), http.StatusBadRequest, operation, "InvalidSubmodelMetadata"), nil
 	}
-	patchJSON["id"] = decodedIdentifier
-
-	existingSubmodels, _, getErr := s.persistence.SubmodelRepository.GetSubmodels(ctx, 1, "", decodedIdentifier, "", time.Time{}, time.Time{})
-	if getErr != nil {
-		if common.IsErrNotFound(getErr) || errors.Is(getErr, sql.ErrNoRows) {
-			return newSubmodelRepoErrorResponse(getErr, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-		}
-		return newSubmodelRepoErrorResponse(getErr, http.StatusInternalServerError, operation, "GetSubmodelByID"), nil
-	}
-	if len(existingSubmodels) == 0 {
-		return newSubmodelRepoErrorResponse(common.NewErrNotFound(decodedIdentifier), http.StatusNotFound, operation, "SubmodelNotFound"), nil
-	}
-
-	existingSubmodel := existingSubmodels[0]
-	if existingSubmodel == nil {
-		nilErr := common.NewInternalServerError("SMREPO-PATCHSMMETA-EXISTINGNIL Existing submodel is nil")
-		return newSubmodelRepoErrorResponse(nilErr, http.StatusInternalServerError, operation, "GetSubmodelByID"), nil
-	}
-
-	existingJSON, existingJSONErr := jsonization.ToJsonable(existingSubmodel)
-	if existingJSONErr != nil {
-		return newSubmodelRepoErrorResponse(existingJSONErr, http.StatusInternalServerError, operation, "ToJsonableCurrentSubmodel"), nil
-	}
-
-	mergedJSON := mergeSubmodelJSON(existingJSON, patchJSON)
-	delete(mergedJSON, "submodelElements")
-	mergedSubmodel, mergedErr := jsonization.SubmodelFromJsonable(mergedJSON)
-	if mergedErr != nil {
-		return newSubmodelRepoErrorResponse(mergedErr, http.StatusBadRequest, operation, "InvalidPatchedSubmodel"), nil
-	}
 
 	err := s.ExecuteInTransaction(func(tx *sql.Tx) error {
-		if patchErr := s.persistence.SubmodelRepository.PatchSubmodelMetadataInTransaction(ctx, decodedIdentifier, tx, mergedSubmodel); patchErr != nil {
+		mergedSubmodel, patchErr := s.persistence.SubmodelRepository.MergePatchSubmodelInTransaction(ctx, tx, decodedIdentifier, patchJSON, true)
+		if patchErr != nil {
 			return patchErr
 		}
 
@@ -536,32 +472,6 @@ func submodelMetadataToPatchJSON(metadata commonmodel.SubmodelMetadata) (map[str
 
 func newSubmodelRepoErrorResponse(err error, status int, operation string, info string) commonmodel.ImplResponse {
 	return common.NewErrorResponse(err, status, "SMREPO", operation, info)
-}
-
-func mergeSubmodelJSON(base map[string]any, patch map[string]any) map[string]any {
-	merged := make(map[string]any, len(base))
-	for key, value := range base {
-		merged[key] = value
-	}
-
-	for key, patchValue := range patch {
-		if patchValue == nil {
-			delete(merged, key)
-			continue
-		}
-
-		baseValue, baseExists := merged[key]
-		baseMap, baseIsMap := baseValue.(map[string]any)
-		patchMap, patchIsMap := patchValue.(map[string]any)
-		if baseExists && baseIsMap && patchIsMap {
-			merged[key] = mergeSubmodelJSON(baseMap, patchMap)
-			continue
-		}
-
-		merged[key] = patchValue
-	}
-
-	return merged
 }
 
 func (s *CustomSubmodelRepositoryService) syncReferencingAASDescriptorsInTransaction(

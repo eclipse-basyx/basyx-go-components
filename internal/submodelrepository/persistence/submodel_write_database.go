@@ -31,6 +31,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/FriedJannik/aas-go-sdk/verification"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
@@ -315,41 +316,44 @@ func (s *SubmodelDatabase) verifyWithMode(errorPrefix string, discloseDetails bo
 	)
 }
 
-// PatchSubmodel updates an existing submodel in the database with the provided submodel data
-// while preserving ABAC visibility checks from ctx.
-func (s *SubmodelDatabase) PatchSubmodel(ctx context.Context, submodelID string, submodel types.ISubmodel) error {
-	if submodelID != submodel.ID() {
-		return common.NewErrBadRequest("SMREPO-PATCHSM-IDMISMATCH Submodel ID in path and body do not match")
-	}
-
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PATCHSM"); err != nil {
+// MergePatchSubmodel merges patch into the stored Submodel like
+// MergePatchSubmodelInTransaction in its own transaction.
+func (s *SubmodelDatabase) MergePatchSubmodel(ctx context.Context, submodelID string, patch map[string]any, metadataOnly bool) error {
+	return common.ExecuteInTransaction(s.db, "SMREPO-PATCHSM-STARTTX", "SMREPO-PATCHSM-COMMIT", func(tx *sql.Tx) error {
+		_, err := s.MergePatchSubmodelInTransaction(ctx, tx, submodelID, patch, metadataOnly)
 		return err
-	}
+	})
+}
 
-	tx, cleanup, err := common.StartTransaction(s.db)
+// MergePatchSubmodelInTransaction locks the Submodel before it reads the stored
+// metadata, so the merge with patch cannot miss an overlapping write. With
+// metadataOnly the stored elements stay untouched. It returns the merged Submodel.
+func (s *SubmodelDatabase) MergePatchSubmodelInTransaction(ctx context.Context, tx *sql.Tx, submodelID string, patch map[string]any, metadataOnly bool) (types.ISubmodel, error) {
+	mergeCtx, err := auth.ContextWithoutFragmentFilters(ctx)
 	if err != nil {
-		return common.NewInternalServerError("SMREPO-PATCHSM-STARTTX " + err.Error())
+		return nil, err
 	}
-	defer cleanup(&err)
-	previousSnapshot, err := s.beginSubmodelMutationTx(ctx, tx, submodelID)
+	existing, err := s.GetSubmodelByIDForUpdateInTransaction(mergeCtx, tx, submodelID, "", true, true)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	if err = s.patchSubmodelInTransactionValidated(ctx, submodelID, tx, submodel); err != nil {
-		return err
-	}
-
-	if err = s.appendCurrentSubmodelHistoryTx(ctx, tx, submodelID, previousSnapshot, history.ChangeUpdated); err != nil {
-		return err
-	}
-
-	err = common.CommitTransaction(tx)
+	existingJSON, err := jsonization.ToJsonable(existing)
 	if err != nil {
-		return common.CommitError("SMREPO-PATCHSM-COMMIT", err)
+		return nil, common.NewInternalServerError("SMREPO-PATCHSM-EXISTINGTOJSON " + err.Error())
 	}
-
-	return nil
+	mergedJSON := common.MergeMetadataPatch(existingJSON, patch)
+	mergedJSON["id"] = submodelID
+	if metadataOnly {
+		delete(mergedJSON, "submodelElements")
+	}
+	merged, err := jsonization.SubmodelFromJsonable(mergedJSON)
+	if err != nil {
+		return nil, common.NewErrBadRequest("SMREPO-PATCHSM-MERGEDFROMJSON " + err.Error())
+	}
+	if metadataOnly {
+		return merged, s.PatchSubmodelMetadataInTransaction(ctx, submodelID, tx, merged)
+	}
+	return merged, s.PatchSubmodelInTransaction(ctx, submodelID, tx, merged)
 }
 
 // PatchSubmodelInTransaction reconciles an existing submodel with the patched state and appends history in an existing transaction.
@@ -414,43 +418,6 @@ func (s *SubmodelDatabase) reconcileExistingSubmodelForPatchTx(ctx context.Conte
 		return err
 	}
 	return s.executeSubmodelReconciliationTx(ctx, tx, submodel.ID(), plan)
-}
-
-// PatchSubmodelMetadata updates a submodel without rewriting submodel elements
-// while preserving ABAC visibility checks from ctx.
-func (s *SubmodelDatabase) PatchSubmodelMetadata(ctx context.Context, submodelID string, submodel types.ISubmodel) error {
-	if submodelID != submodel.ID() {
-		return common.NewErrBadRequest("SMREPO-PATCHSMMETA-IDMISMATCH Submodel ID in path and body do not match")
-	}
-
-	if err := s.verifySubmodelMetadata(submodel); err != nil {
-		return err
-	}
-
-	tx, cleanup, err := common.StartTransaction(s.db)
-	if err != nil {
-		return common.NewInternalServerError("SMREPO-PATCHSMMETA-STARTTX " + err.Error())
-	}
-	defer cleanup(&err)
-	previousSnapshot, err := s.beginSubmodelMutationTx(ctx, tx, submodelID)
-	if err != nil {
-		return err
-	}
-
-	if err = s.patchSubmodelMetadataInTransactionValidated(ctx, submodelID, tx, submodel); err != nil {
-		return err
-	}
-
-	if err = s.appendSubmodelMetadataHistoryTx(ctx, tx, submodelID, previousSnapshot, submodel); err != nil {
-		return err
-	}
-
-	err = common.CommitTransaction(tx)
-	if err != nil {
-		return common.CommitError("SMREPO-PATCHSMMETA-COMMIT", err)
-	}
-
-	return nil
 }
 
 // PatchSubmodelMetadataInTransaction updates submodel metadata and appends history in an existing transaction.

@@ -31,7 +31,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/types"
@@ -681,12 +680,7 @@ func (s *CustomAASRepositoryService) PatchSubmodelAasRepository(ctx context.Cont
 	}
 	_, patchIncludesSubmodelElements := patchJSON["submodelElements"]
 
-	mergedSubmodel, mergeResponse, mergeOk := s.buildMergedPatchedSubmodel(ctx, operation, decodedSubmodelIdentifier, patchJSON, false)
-	if !mergeOk {
-		return mergeResponse, nil
-	}
-
-	err := s.patchSubmodelAndSyncDescriptorsInTransaction(ctx, decodedAASIdentifier, decodedSubmodelIdentifier, mergedSubmodel, patchIncludesSubmodelElements)
+	err := s.patchSubmodelAndSyncDescriptorsInTransaction(ctx, decodedAASIdentifier, decodedSubmodelIdentifier, patchJSON, !patchIncludesSubmodelElements)
 	if err != nil {
 		if common.IsErrDenied(err) {
 			return newAASRepoErrorResponse(err, http.StatusForbidden, operation, "Forbidden"), nil
@@ -737,14 +731,8 @@ func (s *CustomAASRepositoryService) PatchSubmodelByIdMetadataAasRepository(ctx 
 		err := errors.New("modelType for Submodel metadata must be 'Submodel'")
 		return newAASRepoErrorResponse(err, http.StatusBadRequest, operation, "InvalidSubmodelMetadata"), nil
 	}
-	patchJSON["id"] = decodedSubmodelIdentifier
 
-	mergedSubmodel, mergeResponse, mergeOk := s.buildMergedPatchedSubmodel(ctx, operation, decodedSubmodelIdentifier, patchJSON, true)
-	if !mergeOk {
-		return mergeResponse, nil
-	}
-
-	err := s.patchSubmodelAndSyncDescriptorsInTransaction(ctx, decodedAASIdentifier, decodedSubmodelIdentifier, mergedSubmodel, false)
+	err := s.patchSubmodelAndSyncDescriptorsInTransaction(ctx, decodedAASIdentifier, decodedSubmodelIdentifier, patchJSON, true)
 	if err != nil {
 		if common.IsErrDenied(err) {
 			return newAASRepoErrorResponse(err, http.StatusForbidden, operation, "Forbidden"), nil
@@ -793,63 +781,19 @@ func (s *CustomAASRepositoryService) decodeAndEnsureAASSubmodelReference(ctx con
 	return decodedAASIdentifier, decodedSubmodelIdentifier, commonmodel.ImplResponse{}, true
 }
 
-func (s *CustomAASRepositoryService) buildMergedPatchedSubmodel(ctx context.Context, operation string, submodelID string, patchJSON map[string]any, metadataOnly bool) (types.ISubmodel, commonmodel.ImplResponse, bool) {
-	existingSubmodels, _, getErr := s.persistence.SubmodelRepository.GetSubmodels(ctx, 1, "", submodelID, "", time.Time{}, time.Time{})
-	if getErr != nil {
-		if common.IsErrNotFound(getErr) || errors.Is(getErr, sql.ErrNoRows) {
-			return nil, newAASRepoErrorResponse(getErr, http.StatusNotFound, operation, "SubmodelNotFound"), false
-		}
-		return nil, newAASRepoErrorResponse(getErr, http.StatusInternalServerError, operation, "GetSubmodelByID"), false
-	}
-	if len(existingSubmodels) == 0 {
-		notFoundErr := common.NewErrNotFound(submodelID)
-		return nil, newAASRepoErrorResponse(notFoundErr, http.StatusNotFound, operation, "SubmodelNotFound"), false
-	}
-
-	existingSubmodel := existingSubmodels[0]
-	if existingSubmodel == nil {
-		nilErr := common.NewInternalServerError("AASENV-AASREPO-BUILDPATCHEDSM-EXISTINGNIL Existing submodel is nil")
-		return nil, newAASRepoErrorResponse(nilErr, http.StatusInternalServerError, operation, "GetSubmodelByID"), false
-	}
-
-	existingJSON, existingJSONErr := jsonization.ToJsonable(existingSubmodel)
-	if existingJSONErr != nil {
-		return nil, newAASRepoErrorResponse(existingJSONErr, http.StatusInternalServerError, operation, "ToJsonableCurrentSubmodel"), false
-	}
-
-	patchJSON["id"] = submodelID
-	mergedJSON := mergeSubmodelJSON(existingJSON, patchJSON)
-	if metadataOnly {
-		delete(mergedJSON, "submodelElements")
-	}
-
-	mergedSubmodel, mergedErr := jsonization.SubmodelFromJsonable(mergedJSON)
-	if mergedErr != nil {
-		return nil, newAASRepoErrorResponse(mergedErr, http.StatusBadRequest, operation, "InvalidPatchedSubmodel"), false
-	}
-
-	return mergedSubmodel, commonmodel.ImplResponse{}, true
-}
-
-func (s *CustomAASRepositoryService) patchSubmodelAndSyncDescriptorsInTransaction(ctx context.Context, aasID string, submodelID string, submodel types.ISubmodel, patchIncludesSubmodelElements bool) error {
-	submodelDescriptor, descriptorErr := s.syncConfig.BuildSubmodelDescriptor(submodel)
-	if descriptorErr != nil {
-		return descriptorErr
-	}
-
+func (s *CustomAASRepositoryService) patchSubmodelAndSyncDescriptorsInTransaction(ctx context.Context, aasID string, submodelID string, patch map[string]any, metadataOnly bool) error {
 	return s.ExecuteInTransaction(func(tx *sql.Tx) error {
 		if checkErr := s.persistence.AASRepository.CheckIfSubmodelReferenceExistsInAssetAdministrationShellInTransaction(tx, aasID, submodelID); checkErr != nil {
 			return checkErr
 		}
 
-		if patchIncludesSubmodelElements {
-			if patchErr := s.persistence.SubmodelRepository.PatchSubmodelInTransaction(ctx, submodelID, tx, submodel); patchErr != nil {
-				return patchErr
-			}
-		} else {
-			if patchErr := s.persistence.SubmodelRepository.PatchSubmodelMetadataInTransaction(ctx, submodelID, tx, submodel); patchErr != nil {
-				return patchErr
-			}
+		submodel, patchErr := s.persistence.SubmodelRepository.MergePatchSubmodelInTransaction(ctx, tx, submodelID, patch, metadataOnly)
+		if patchErr != nil {
+			return patchErr
+		}
+		submodelDescriptor, descriptorErr := s.syncConfig.BuildSubmodelDescriptor(submodel)
+		if descriptorErr != nil {
+			return descriptorErr
 		}
 
 		if s.syncConfig.SubmodelRegistryIntegration {
