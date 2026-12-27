@@ -1,0 +1,7 @@
+kind: fixed
+body: PATCH of a File element without a `value` now keeps the stored value and the uploaded attachment. Before, changing only another field, such as the description, removed both and still returned 204. A `null` value counts as missing. To clear the value, send an empty `value`, or use PUT without one.
+time: 2026-12-27T16:30:00.000000+01:00
+custom:
+    Impact: High
+    PullRequest: 1039
+    SecurityImpact: None.
