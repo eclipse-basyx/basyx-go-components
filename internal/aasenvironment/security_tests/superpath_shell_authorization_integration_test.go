@@ -246,26 +246,115 @@ func TestSubmodelPatchOutsideFormulaIsForbidden(t *testing.T) {
 	}
 }
 
-func TestPatchRejectsNullFieldsOnAllRoutes(t *testing.T) {
+func TestMergePatchOnAllRoutes(t *testing.T) {
 	admin, _ := superpathTestTokens(t)
-	id := fmt.Sprintf("urn:test:patch-null:%d", time.Now().UnixNano())
+	id := fmt.Sprintf("urn:test:merge-patch:%d", time.Now().UnixNano())
 	installEnvironmentRules(t, admin)
 	requireEnvironmentUpload(t, admin, environmentFixture(id, "Product"), http.StatusOK)
 	submodelPath := "/submodels/" + common.EncodeString(id)
+	patch := func(t *testing.T, path, body string, expectedStatus int) {
+		t.Helper()
+		status, response := runSuperpathRequest(t, http.MethodPatch, path+"?level=ignored", body, "", admin)
+		require.Equal(t, expectedStatus, status, response)
+	}
 	for _, path := range []string{submodelPath, superpathPath(id)} {
-		for route, body := range map[string]string{
-			path:                               fmt.Sprintf(`{"modelType":"Submodel","id":%q,"semanticId":null}`, id),
-			path + "/submodel-elements/Public": `{"modelType":"Property","idShort":"Public","valueType":"xs:string","value":null}`,
-		} {
-			t.Run(route, func(t *testing.T) {
-				status, response := runSuperpathRequest(t, http.MethodPatch, route, body, "", admin)
-				require.Equal(t, http.StatusBadRequest, status, response)
-				_, response = runSuperpathRequest(t, http.MethodGet, submodelPath, "", "", admin)
-				require.Contains(t, response, "semanticId")
-				require.Contains(t, response, "public-value")
+		for _, suffix := range []string{"", "/$metadata"} {
+			for _, route := range []string{path, path + "/submodel-elements/Public"} {
+				t.Run(route+suffix, func(t *testing.T) {
+					before := requireJSONObject(t, route, admin)
+					patch(t, route+suffix, `{"category":"added","description":[{"language":"en","text":"added"}]}`, http.StatusNoContent)
+					patch(t, route+suffix, `{"category":"added","modelType":"Capability"}`, http.StatusBadRequest)
+					patch(t, route+suffix, `{"category":null}`, http.StatusNoContent)
+					after := requireJSONObject(t, route, admin)
+					require.Contains(t, after, "description")
+					require.NotContains(t, after, "category")
+					patch(t, route+suffix, `{"description":null}`, http.StatusNoContent)
+					require.Equal(t, before, requireJSONObject(t, route, admin))
+				})
+			}
+			t.Run("rename "+path+suffix, func(t *testing.T) {
+				patch(t, path+"/submodel-elements/Public"+suffix, `{"idShort":"Renamed"}`, http.StatusNoContent)
+				require.Equal(t, "public-value", requireJSONObject(t, path+"/submodel-elements/Renamed", admin)["value"])
+				patch(t, path+"/submodel-elements/Renamed"+suffix, `{"idShort":"Public"}`, http.StatusNoContent)
 			})
 		}
 	}
+}
+
+func TestMergePatchFollowsAccessRules(t *testing.T) {
+	admin, editor := superpathTestTokens(t)
+	id := fmt.Sprintf("urn:test:merge-patch-rules:%d", time.Now().UnixNano())
+	installEnvironmentRules(t, admin)
+	environment := environmentFixture(id, "Product")
+	environment["submodels"].([]any)[0].(map[string]any)["submodelElements"] = []any{
+		map[string]any{"modelType": "Property", "idShort": "Public", "category": "old", "valueType": "xs:string", "value": "hidden-value"},
+	}
+	requireEnvironmentUpload(t, admin, environment, http.StatusOK)
+	shell := superpathIDRule("aas", id, "READ", "UPDATE")
+	submodelPath := "/submodels/" + common.EncodeString(id)
+	paths := []string{submodelPath, superpathPath(id)}
+
+	t.Run("hidden value is kept and not returned", func(t *testing.T) {
+		submodel := superpathIDRule("sm", id, "READ", "UPDATE")
+		submodel["FILTER"] = map[string]any{"FRAGMENT": "$sme.Public#value", "CONDITION": map[string]bool{"$boolean": false}}
+		installEnvironmentRules(t, admin, shell, submodel)
+		for _, path := range paths {
+			require.NotContains(t, requireJSONObject(t, path+"/submodel-elements/Public", editor), "value")
+			requirePatchesKeepHiddenValue(t, path, submodelPath, editor, admin)
+		}
+	})
+
+	t.Run("caller without UPDATE learns nothing about the merge", func(t *testing.T) {
+		installEnvironmentRules(t, admin, shell, superpathIDRule("sm", id, "READ"))
+		for _, path := range paths {
+			for _, suffix := range []string{"", "/$metadata"} {
+				requirePatchesForbidden(t, path+"/submodel-elements/Public"+suffix, editor)
+			}
+		}
+	})
+
+	t.Run("rename out of the allowed elements is rolled back", func(t *testing.T) {
+		formula := map[string]any{"$eq": []any{map[string]string{"$field": "$sme.Public#idShort"}, map[string]string{"$strVal": "Public"}}}
+		installEnvironmentRules(t, admin, environmentObjectRule("aas", "*", "READ"), superpathFormulaRule("sm", formula, "READ", "UPDATE"))
+		for _, path := range paths {
+			for _, suffix := range []string{"", "/$metadata"} {
+				status, response := runSuperpathRequest(t, http.MethodPatch, path+"/submodel-elements/Public"+suffix, `{"idShort":"Moved"}`, "", editor)
+				require.Equal(t, http.StatusForbidden, status, response)
+				require.Equal(t, "hidden-value", requireJSONObject(t, submodelPath+"/submodel-elements/Public", admin)["value"])
+			}
+		}
+	})
+}
+
+func requirePatchesKeepHiddenValue(t *testing.T, path, submodelPath, editor, admin string) {
+	t.Helper()
+	for body, expectedStatus := range map[string]int{
+		`{"category":null}`: http.StatusNoContent, `{"category":"new"}`: http.StatusNoContent,
+		`{"idShort":"Public","description":null}`: http.StatusNoContent, `{"valueType":null}`: http.StatusBadRequest,
+		`{"valueType":"xs:boolean"}`: http.StatusBadRequest,
+	} {
+		status, response := runSuperpathRequest(t, http.MethodPatch, path+"/submodel-elements/Public", body, "", editor)
+		require.Equal(t, expectedStatus, status, response)
+		require.NotContains(t, response, "hidden-value")
+		require.Equal(t, "hidden-value", requireJSONObject(t, submodelPath+"/submodel-elements/Public", admin)["value"])
+	}
+}
+
+func requirePatchesForbidden(t *testing.T, path, token string) {
+	t.Helper()
+	for _, body := range []string{`{"idShort":"Moved"}`, `{"valueType":null}`, `{"valueType":"xs:boolean"}`} {
+		status, response := runSuperpathRequest(t, http.MethodPatch, path, body, "", token)
+		require.Equal(t, http.StatusForbidden, status, response)
+	}
+}
+
+func requireJSONObject(t *testing.T, path, token string) map[string]any {
+	t.Helper()
+	status, body := runSuperpathRequest(t, http.MethodGet, path, "", "", token)
+	require.Equal(t, http.StatusOK, status, body)
+	var object map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &object))
+	return object
 }
 
 func TestRangeBoundsFollowAccessRules(t *testing.T) {

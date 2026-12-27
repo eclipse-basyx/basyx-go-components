@@ -37,21 +37,6 @@ import (
 	persistenceutils "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/utils"
 )
 
-// submodelElementChildrenToReconcile returns the children a write replaces.
-// PUT always replaces the children of a container, PATCH only when the patch
-// carries the children field.
-func submodelElementChildrenToReconcile(
-	modelType types.ModelType,
-	submodelElement types.ISubmodelElement,
-	isPut bool,
-) ([]types.ISubmodelElement, bool) {
-	if !submodelelements.IsContainerModelType(modelType) {
-		return nil, false
-	}
-	children, provided := submodelelements.ProvidedChildElements(submodelElement)
-	return children, isPut || provided
-}
-
 // lockSubmodelForChildReconciliationTx serializes child reconciliations of one
 // Submodel. It must run before element rows are updated to keep the lock order
 // of other element writes.

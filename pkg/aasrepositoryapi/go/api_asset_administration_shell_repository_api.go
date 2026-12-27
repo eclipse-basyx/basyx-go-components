@@ -1011,11 +1011,6 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) DeleteSubmodelByIdA
 // PatchSubmodelAasRepository - Updates the Submodel
 // nolint:revive
 func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelAasRepository(w http.ResponseWriter, r *http.Request) {
-	query, err := parseQuery(r.URL.RawQuery)
-	if err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
 	aasIdentifierParam := chi.URLParam(r, "aasIdentifier")
 	if aasIdentifierParam == "" {
 		c.errorHandler(w, r, &RequiredError{"aasIdentifier"}, nil)
@@ -1027,31 +1022,12 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelAasRep
 		return
 	}
 
-	bodyBytes, err := io.ReadAll(r.Body)
+	patch, err := common.DecodeMergePatch(r.Body)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-	var jsonable interface{}
-	if err := json.Unmarshal(bodyBytes, &jsonable); err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-	// Keep null fields: the SDK rejects them, so they are not ignored silently.
-	submodelParam, err := aasjsonization.SubmodelFromJsonable(jsonable)
-	if err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-
-	levelParam := ""
-	if query.Has("level") {
-		levelParam = query.Get("level")
-	} else {
-		levelParam = "core"
-	}
-
-	result, err := c.service.PatchSubmodelAasRepository(r.Context(), aasIdentifierParam, submodelIdentifierParam, submodelParam, levelParam)
+	result, err := c.service.PatchSubmodelAasRepository(r.Context(), aasIdentifierParam, submodelIdentifierParam, patch)
 	if err != nil {
 		c.errorHandler(w, r, err, &result)
 		return
@@ -1095,35 +1071,12 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelByIdMe
 		return
 	}
 
-	var jsonable any
-	d := json.NewDecoder(r.Body)
-	d.DisallowUnknownFields()
-	if err := d.Decode(&jsonable); err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-
-	submodelMetadataParam, err := common.ParseSubmodelMetadataPayload(jsonable)
+	patch, err := common.DecodeMergePatch(r.Body)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-	rawMetadataPayload, ok := jsonable.(map[string]any)
-	if !ok {
-		c.errorHandler(w, r, &ParsingError{Err: errors.New("metadata payload must be an object")}, nil)
-		return
-	}
-	if err := model.AssertSubmodelMetadataRequired(submodelMetadataParam); err != nil {
-		c.errorHandler(w, r, err, nil)
-		return
-	}
-	if err := model.AssertSubmodelMetadataConstraints(submodelMetadataParam); err != nil {
-		c.errorHandler(w, r, err, nil)
-		return
-	}
-
-	ctxWithRawPatch := common.WithSubmodelMetadataPatch(r.Context(), rawMetadataPayload)
-	result, err := c.service.PatchSubmodelByIdMetadataAasRepository(ctxWithRawPatch, aasIdentifierParam, submodelIdentifierParam, submodelMetadataParam)
+	result, err := c.service.PatchSubmodelByIdMetadataAasRepository(r.Context(), aasIdentifierParam, submodelIdentifierParam, patch)
 	if err != nil {
 		c.errorHandler(w, r, err, &result)
 		return
@@ -1812,12 +1765,6 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) DeleteSubmodelEleme
 // PatchSubmodelElementValueByPathAasRepository - Updates an existing submodel element value at a specified path within submodel elements hierarchy
 // nolint:revive
 func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelElementValueByPathAasRepository(w http.ResponseWriter, r *http.Request) {
-	query, err := parseQuery(r.URL.RawQuery)
-	if err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-
 	aasIdentifierParam := chi.URLParam(r, "aasIdentifier")
 	if aasIdentifierParam == "" {
 		c.errorHandler(w, r, &RequiredError{"aasIdentifier"}, nil)
@@ -1836,43 +1783,12 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelElemen
 		return
 	}
 
-	bodyBytes, err := io.ReadAll(r.Body)
+	patch, err := common.DecodeMergePatch(r.Body)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-
-	var jsonable interface{}
-	if err := json.Unmarshal(bodyBytes, &jsonable); err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-
-	// Keep null fields: the SDK rejects them, so they are not ignored silently.
-	submodelElementParam, err := aasjsonization.SubmodelElementFromJsonable(jsonable)
-	if err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-
-	if err = c.validateSubmodelElementWithMode(submodelElementParam, "AASREPO-PATCHSMEVALUEBYPATH-VERIFY"); err != nil {
-		c.errorHandler(w, r, err, nil)
-		return
-	}
-
-	levelParam := "core"
-	if query.Has("level") {
-		levelParam = query.Get("level")
-	}
-
-	result, err := c.service.PatchSubmodelElementValueByPathAasRepository(
-		r.Context(),
-		aasIdentifierParam,
-		submodelIdentifierParam,
-		idShortPathParam,
-		submodelElementParam,
-		levelParam,
-	)
+	result, err := c.service.PatchSubmodelElementValueByPathAasRepository(r.Context(), aasIdentifierParam, submodelIdentifierParam, idShortPathParam, patch)
 	if err != nil {
 		c.errorHandler(w, r, err, &result)
 		return
@@ -1945,33 +1861,12 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelElemen
 		return
 	}
 
-	var jsonable any
-	d := json.NewDecoder(r.Body)
-	d.DisallowUnknownFields()
-	if err := d.Decode(&jsonable); err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-
-	submodelElementMetadataParam, err := common.ParseSubmodelElementMetadataPayload(jsonable)
+	patch, err := common.DecodeMergePatch(r.Body)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-	rawMetadataPayload, ok := jsonable.(map[string]any)
-	if !ok {
-		c.errorHandler(w, r, &ParsingError{Err: errors.New("metadata payload must be an object")}, nil)
-		return
-	}
-
-	ctxWithRawPatch := common.WithSubmodelElementMetadataPatch(r.Context(), rawMetadataPayload)
-	result, err := c.service.PatchSubmodelElementValueByPathMetadata(
-		ctxWithRawPatch,
-		aasIdentifierParam,
-		submodelIdentifierParam,
-		idShortPathParam,
-		submodelElementMetadataParam,
-	)
+	result, err := c.service.PatchSubmodelElementValueByPathMetadata(r.Context(), aasIdentifierParam, submodelIdentifierParam, idShortPathParam, patch)
 	if err != nil {
 		c.errorHandler(w, r, err, &result)
 		return

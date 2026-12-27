@@ -102,9 +102,12 @@ func ApplyMetadataPatchTx(ctx context.Context, tx *sql.Tx, target MetadataTarget
 	if err != nil {
 		return err
 	}
+	if _, present := patch["modelType"]; !present {
+		patch["modelType"], _ = stringification.ModelTypeToString(target.ModelType)
+	}
 	metadata, err := common.ParseSubmodelElementMetadataPayload(patch)
 	if err != nil {
-		return common.NewErrBadRequest("SMREPO-METADATA-PAYLOAD invalid resulting metadata")
+		return common.NewErrBadRequest("SMREPO-METADATA-PAYLOAD " + err.Error())
 	}
 	if metadata.ModelType != target.ModelType {
 		return common.NewErrBadRequest("SMREPO-METADATA-MODELTYPEMISMATCH metadata modelType must match stored modelType")
@@ -252,6 +255,9 @@ func buildMetadataTypeRecord(modelType types.ModelType, patch map[string]any, cu
 }
 
 func metadataTypeColumnValue(field string, value any) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
 	switch field {
 	case "typeValueListElement":
 		return metadataEnumValue(value, stringification.AASSubmodelElementsFromString)

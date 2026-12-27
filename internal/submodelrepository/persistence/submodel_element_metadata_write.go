@@ -30,9 +30,10 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/FriedJannik/aas-go-sdk/reporting"
 	"github.com/FriedJannik/aas-go-sdk/types"
+	"github.com/FriedJannik/aas-go-sdk/verification"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
-	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 	submodelpath "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/path"
 	submodelelements "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/submodelElements"
@@ -48,11 +49,7 @@ func (s *SubmodelDatabase) PatchSubmodelElementMetadata(ctx context.Context, sub
 	if _, err = submodelpath.ParseIDShortPathSegments(path); err != nil {
 		return common.NewErrBadRequest("SMREPO-PATCHSMEMETA-PATH " + err.Error())
 	}
-	metadata, err := common.ParseSubmodelElementMetadataPayload(patch)
-	if err != nil {
-		return common.NewErrBadRequest("SMREPO-PATCHSMEMETA-PAYLOAD " + err.Error())
-	}
-	if err = validateMetadataPatchIDShort(patch); err != nil {
+	if err = validatePatchedIDShort(patch, path, "SMREPO-PATCHSMEMETA"); err != nil {
 		return err
 	}
 	tx, cleanup, err := common.StartTransaction(s.db)
@@ -74,69 +71,74 @@ func (s *SubmodelDatabase) PatchSubmodelElementMetadata(ctx context.Context, sub
 	if err != nil {
 		return err
 	}
-	if err = s.patchSubmodelElementMetadataTx(ctx, tx, submodelID, path, patch, metadata, shouldEnforce); err != nil {
+	updatedPath, err := s.patchSubmodelElementMetadataTx(ctx, tx, submodelID, path, patch, shouldEnforce)
+	if err != nil {
 		return err
 	}
 	if err = s.appendChangedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, submodelElementRootMutation{
 		previousPath: path,
-		currentPath:  path,
+		currentPath:  updatedPath,
 	}); err != nil {
 		return err
 	}
 	return common.CommitTransaction(tx)
 }
 
-// validateMetadataPatchIDShort rejects an invalid idShort in a metadata patch.
-// A metadata PATCH never renames the element.
-func validateMetadataPatchIDShort(patch map[string]any) error {
-	idShort, present := patch["idShort"].(string)
-	if !present {
-		return nil
-	}
-	return common.ValidateOptionalIDShort("SMREPO-PATCHSMEMETA", "Submodel element in the request body", &idShort)
-}
-
-func (s *SubmodelDatabase) patchSubmodelElementMetadataTx(ctx context.Context, tx *sql.Tx, submodelID, path string, patch map[string]any, metadata gen.SubmodelElementMetadata, shouldEnforce bool) error {
-	target, err := lockMetadataTargetTx(ctx, tx, submodelID, path, metadata.ModelType)
+// patchSubmodelElementMetadataTx returns the path of the element after the write.
+func (s *SubmodelDatabase) patchSubmodelElementMetadataTx(ctx context.Context, tx *sql.Tx, submodelID, path string, patch map[string]any, shouldEnforce bool) (string, error) {
+	submodelDatabaseID, target, err := lockMetadataTargetTx(ctx, tx, submodelID, path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if shouldEnforce {
 		if err = s.ensureUpdatedSubmodelElementIsVisible(ctx, tx, submodelID, path); err != nil {
-			return err
+			return "", err
 		}
+	}
+	if err = s.verifyPatchedArraysNotEmpty(patch); err != nil {
+		return "", err
 	}
 	current, err := readMetadataValueTypeStateTx(ctx, tx, submodelID, path, patch)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err = submodelelements.ApplyMetadataPatchTx(ctx, tx, target, patch, current); err != nil {
-		return err
+		return "", err
+	}
+	updatedPath, err := s.applyPatchedIDShortTx(ctx, tx, submodelID, submodelDatabaseID, path, patch)
+	if err != nil {
+		return "", err
 	}
 	if shouldEnforce {
-		if err = s.ensureUpdatedSubmodelElementIsVisible(ctx, tx, submodelID, path); err != nil {
-			return err
+		if err = s.ensureUpdatedSubmodelElementIsVisible(ctx, tx, submodelID, updatedPath); err != nil {
+			return "", err
 		}
 	}
-	return s.verifyWrittenSubmodelElementTx(ctx, tx, submodelID, path, target.ModelType == types.ModelTypeSubmodelElementList, "SMREPO-PATCHSMEMETA-VERIFY")
+	return updatedPath, s.verifyWrittenSubmodelElementTx(ctx, tx, submodelID, updatedPath, target.ModelType == types.ModelTypeSubmodelElementList, "SMREPO-PATCHSMEMETA-VERIFY")
 }
 
-func lockMetadataTargetTx(ctx context.Context, tx *sql.Tx, submodelID, path string, modelType types.ModelType) (submodelelements.MetadataTarget, error) {
+// verifyPatchedArraysNotEmpty checks the patch itself, because an empty array is
+// stored like a missing one and the persisted element no longer shows it.
+func (s *SubmodelDatabase) verifyPatchedArraysNotEmpty(patch map[string]any) error {
+	return s.verifyWithMode("SMREPO-PATCHSMEMETA-VERIFY", true, func(collector func(*verification.VerificationError) bool) {
+		for field, value := range patch {
+			if items, isArray := value.([]any); isArray && len(items) == 0 {
+				collector(&verification.VerificationError{Path: &reporting.Path{}, Message: field + " must be either not set or have at least one item"})
+			}
+		}
+	})
+}
+
+func lockMetadataTargetTx(ctx context.Context, tx *sql.Tx, submodelID, path string) (int, submodelelements.MetadataTarget, error) {
 	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseIDForNoKeyUpdateContext(ctx, tx, submodelID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return submodelelements.MetadataTarget{}, common.NewErrNotFound("SMREPO-PATCHSMEMETA-SMNOTFOUND " + submodelID)
+			return 0, submodelelements.MetadataTarget{}, common.NewErrNotFound("SMREPO-PATCHSMEMETA-SMNOTFOUND " + submodelID)
 		}
-		return submodelelements.MetadataTarget{}, common.NewInternalServerError("SMREPO-PATCHSMEMETA-LOCKSUBMODEL " + err.Error())
+		return 0, submodelelements.MetadataTarget{}, common.NewInternalServerError("SMREPO-PATCHSMEMETA-LOCKSUBMODEL " + err.Error())
 	}
 	target, err := submodelelements.LockMetadataTargetTx(ctx, tx, submodelDatabaseID, path)
-	if err != nil {
-		return target, err
-	}
-	if target.ModelType != modelType {
-		return target, common.NewErrBadRequest("SMREPO-PATCHSMEMETA-MODELTYPEMISMATCH metadata modelType must match existing submodel element modelType")
-	}
-	return target, nil
+	return submodelDatabaseID, target, err
 }
 
 func readMetadataValueTypeStateTx(ctx context.Context, tx *sql.Tx, submodelID, path string, patch map[string]any) (types.ISubmodelElement, error) {

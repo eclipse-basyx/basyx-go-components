@@ -192,6 +192,9 @@ func buildUpdateEntityRecordObject(isPut bool, entity *types.Entity) (goqu.Recor
 	updateRecord := goqu.Record{}
 
 	if isPut {
+		if entity.EntityType() == nil {
+			return nil, common.NewErrBadRequest("SMREPO-UPDENTITY-MISSINGTYPE an Entity without entityType cannot be stored")
+		}
 		// PUT: Always update all fields
 		json := jsoniter.ConfigCompatibleWithStandardLibrary
 		specificAssetIDs := "[]"

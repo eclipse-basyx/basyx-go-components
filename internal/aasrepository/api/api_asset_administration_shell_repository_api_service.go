@@ -1178,14 +1178,14 @@ func isAASSubmodelMutationOperation(operation string) bool {
 }
 
 // PatchSubmodelAasRepository - Updates the Submodel
-func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, submodel types.ISubmodel, level string) (gen.ImplResponse, error) {
+func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, patch map[string]any) (gen.ImplResponse, error) {
 	const operation = "PatchSubmodelAasRepository"
 
 	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
 	}
 
-	return s.submodelAPI.PatchSubmodelByID(ctx, submodelIdentifier, submodel, level)
+	return s.submodelAPI.PatchSubmodelByID(ctx, submodelIdentifier, patch)
 }
 
 // GetSubmodelByIdMetadataAasRepository - Returns the Submodel&#39;s metadata elements
@@ -1200,14 +1200,14 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelByIdMetadat
 }
 
 // PatchSubmodelByIdMetadataAasRepository - Updates the metadata attributes of the Submodel
-func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelByIdMetadataAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, submodelMetadata gen.SubmodelMetadata) (gen.ImplResponse, error) {
+func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelByIdMetadataAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, patch map[string]any) (gen.ImplResponse, error) {
 	const operation = "PatchSubmodelByIdMetadataAasRepository"
 
 	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
 	}
 
-	return s.submodelAPI.PatchSubmodelByIDMetadata(ctx, submodelIdentifier, submodelMetadata)
+	return s.submodelAPI.PatchSubmodelByIDMetadata(ctx, submodelIdentifier, patch)
 }
 
 // GetSubmodelByIdValueOnlyAasRepository - Returns the Submodel&#39;s ValueOnly representation
@@ -1385,14 +1385,14 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) DeleteSubmodelElementB
 }
 
 // PatchSubmodelElementValueByPathAasRepository - Updates an existing submodel element value at a specified path within submodel elements hierarchy
-func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelElementValueByPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, submodelElement types.ISubmodelElement, level string) (gen.ImplResponse, error) {
+func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelElementValueByPathAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, patch map[string]any) (gen.ImplResponse, error) {
 	const operation = "PatchSubmodelElementValueByPathAasRepository"
 
 	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
 	}
 
-	return s.submodelAPI.PatchSubmodelElementByPathSubmodelRepo(ctx, submodelIdentifier, idShortPath, submodelElement, level)
+	return s.submodelAPI.PatchSubmodelElementByPathSubmodelRepo(ctx, submodelIdentifier, idShortPath, patch)
 }
 
 // GetSubmodelElementByPathMetadataAasRepository - Returns the metadata attributes if a specific submodel element from the Submodel at a specified path
@@ -1407,14 +1407,14 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) GetSubmodelElementByPa
 }
 
 // PatchSubmodelElementValueByPathMetadata - Updates the metadata attributes of an existing submodel element value at a specified path within submodel elements hierarchy
-func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelElementValueByPathMetadata(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, submodelElementMetadata gen.SubmodelElementMetadata) (gen.ImplResponse, error) {
+func (s *AssetAdministrationShellRepositoryAPIAPIService) PatchSubmodelElementValueByPathMetadata(ctx context.Context, aasIdentifier string, submodelIdentifier string, idShortPath string, patch map[string]any) (gen.ImplResponse, error) {
 	const operation = "PatchSubmodelElementValueByPathMetadata"
 
 	if response, ok := s.checkNestedSubmodel(ctx, operation, aasIdentifier, submodelIdentifier); !ok {
 		return response, nil
 	}
 
-	return s.submodelAPI.PatchSubmodelElementByPathMetadataSubmodelRepo(ctx, submodelIdentifier, idShortPath, submodelElementMetadata)
+	return s.submodelAPI.PatchSubmodelElementByPathMetadataSubmodelRepo(ctx, submodelIdentifier, idShortPath, patch)
 }
 
 // GetSubmodelElementByPathValueOnlyAasRepository - Returns a specific submodel element from the Submodel at a specified path in the ValueOnly representation

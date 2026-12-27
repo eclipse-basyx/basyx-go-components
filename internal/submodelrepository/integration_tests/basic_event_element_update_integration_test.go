@@ -90,10 +90,10 @@ func TestBasicEventElementUpdateAcceptsAllDirectionAndStateLiterals(t *testing.T
 func TestBasicEventElementUpdateRejectsMissingDirectionOrState(t *testing.T) {
 	submodelID, elementEndpoint := createBasicEventElementSubmodel(t, submodelRepositoryBaseURL)
 	for _, field := range []string{"direction", "state"} {
-		for _, method := range []string{http.MethodPut, http.MethodPatch} {
-			element := basicEventElementBody(submodelID, "input", "on")
-			delete(element, field)
-			status, body, err := requestJSON(method, elementEndpoint, element)
+		element := basicEventElementBody(submodelID, "input", "on")
+		delete(element, field)
+		for method, payload := range map[string]map[string]any{http.MethodPut: element, http.MethodPatch: {field: nil}} {
+			status, body, err := requestJSON(method, elementEndpoint, payload)
 			require.NoError(t, err)
 			require.Equal(t, http.StatusBadRequest, status, "%s without %s response: %s", method, field, body)
 		}

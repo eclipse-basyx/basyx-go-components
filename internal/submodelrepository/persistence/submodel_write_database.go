@@ -326,9 +326,13 @@ func (s *SubmodelDatabase) MergePatchSubmodel(ctx context.Context, submodelID st
 }
 
 // MergePatchSubmodelInTransaction locks the Submodel before it reads the stored
-// metadata, so the merge with patch cannot miss an overlapping write. With
-// metadataOnly the stored elements stay untouched. It returns the merged Submodel.
+// metadata, so the merge with patch cannot miss an overlapping write. The stored
+// elements stay untouched unless patch sets them, which metadataOnly rejects. It
+// returns the merged Submodel.
 func (s *SubmodelDatabase) MergePatchSubmodelInTransaction(ctx context.Context, tx *sql.Tx, submodelID string, patch map[string]any, metadataOnly bool) (types.ISubmodel, error) {
+	if err := validateSubmodelPatch(submodelID, patch, metadataOnly); err != nil {
+		return nil, err
+	}
 	mergeCtx, err := auth.ContextWithoutFragmentFilters(ctx)
 	if err != nil {
 		return nil, err
@@ -342,18 +346,31 @@ func (s *SubmodelDatabase) MergePatchSubmodelInTransaction(ctx context.Context, 
 		return nil, common.NewInternalServerError("SMREPO-PATCHSM-EXISTINGTOJSON " + err.Error())
 	}
 	mergedJSON := common.MergeMetadataPatch(existingJSON, patch)
-	mergedJSON["id"] = submodelID
-	if metadataOnly {
+	_, replacesElements := patch["submodelElements"]
+	if !replacesElements {
 		delete(mergedJSON, "submodelElements")
 	}
 	merged, err := jsonization.SubmodelFromJsonable(mergedJSON)
 	if err != nil {
 		return nil, common.NewErrBadRequest("SMREPO-PATCHSM-MERGEDFROMJSON " + err.Error())
 	}
-	if metadataOnly {
+	if !replacesElements {
 		return merged, s.PatchSubmodelMetadataInTransaction(ctx, submodelID, tx, merged)
 	}
 	return merged, s.PatchSubmodelInTransaction(ctx, submodelID, tx, merged)
+}
+
+func validateSubmodelPatch(submodelID string, patch map[string]any, metadataOnly bool) error {
+	if err := requireUnchangedField(patch, "modelType", "Submodel"); err != nil {
+		return err
+	}
+	if err := requireUnchangedField(patch, "id", submodelID); err != nil {
+		return err
+	}
+	if metadataOnly {
+		return common.ValidateSubmodelMetadataPatchFields(patch)
+	}
+	return nil
 }
 
 // PatchSubmodelInTransaction reconciles an existing submodel with the patched state and appends history in an existing transaction.

@@ -45,6 +45,34 @@ var submodelElementMetadataCommonFields = map[string]struct{}{
 	"kind":                       {},
 }
 
+// submodelMetadataFields lists the fields of the Part 2 SubmodelMetadata schema.
+var submodelMetadataFields = map[string]struct{}{
+	"extensions":                 {},
+	"category":                   {},
+	"idShort":                    {},
+	"displayName":                {},
+	"description":                {},
+	"modelType":                  {},
+	"administration":             {},
+	"id":                         {},
+	"embeddedDataSpecifications": {},
+	"qualifiers":                 {},
+	"semanticId":                 {},
+	"supplementalSemanticIds":    {},
+	"kind":                       {},
+}
+
+// isMandatorySubmodelElementMetadataField reports whether a PATCH must not remove
+// field. Whether idShort can be removed depends on the parent of the element.
+func isMandatorySubmodelElementMetadataField(field string) bool {
+	switch field {
+	case "modelType", "valueType", "typeValueListElement", "direction", "state":
+		return true
+	default:
+		return false
+	}
+}
+
 // submodelElementTypeSpecificMetadataFields lists the fields that the Part 2
 // *Metadata schema of a model type adds to the common attributes.
 var submodelElementTypeSpecificMetadataFields = map[string]map[string]submodelElementMetadataFieldValidator{

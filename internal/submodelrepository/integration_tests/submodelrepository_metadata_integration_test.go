@@ -345,10 +345,12 @@ func TestPatchSubmodelElementMetadataTypeSpecificFields(t *testing.T) {
 		require.Equal(t, "20", getJSONMap(t, temperatureURL)["value"])
 	})
 
-	t.Run("rejects null for type-specific fields", func(t *testing.T) {
-		patchMetadata(t, eventURL, map[string]any{"modelType": "BasicEventElement", "messageTopic": nil}, http.StatusBadRequest)
-
+	t.Run("null removes only optional type-specific fields", func(t *testing.T) {
+		patchMetadata(t, eventURL, map[string]any{"messageTopic": nil, "state": nil}, http.StatusBadRequest)
 		require.Equal(t, "motor/alerts", getJSONMap(t, eventURL+"/$metadata")["messageTopic"])
+
+		patchMetadata(t, eventURL, map[string]any{"messageTopic": nil}, http.StatusNoContent)
+		require.NotContains(t, getJSONMap(t, eventURL+"/$metadata"), "messageTopic")
 	})
 }
 

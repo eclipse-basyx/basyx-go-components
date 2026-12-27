@@ -372,10 +372,34 @@ stored children: missing children are deleted, changed children are updated in
 place, and new children are inserted. A `PATCH` without these fields, including
 a `$metadata` `PATCH`, leaves the children untouched.
 
-A `PATCH` of a Submodel or a SubmodelElement keeps omitted fields. A `null`
-field returns `400 Bad Request`, because the AAS schemas do not allow `null`.
-Use `PUT` without the field to remove it.
-This does not apply to `$metadata` and `$value`, where `null` clears some fields.
+## PATCH as JSON Merge Patch
+
+`PATCH` of a Submodel or a SubmodelElement, without suffix or with `$metadata`,
+takes a JSON Merge Patch (RFC 7396). This follows the proposed clarification in
+[aas-specs-api#312](https://github.com/admin-shell-io/aas-specs-api/pull/312).
+
+- An omitted field stays unchanged. Mandatory fields such as `modelType` can be
+  omitted.
+- `null` removes a field.
+- An object is merged with the stored object:
+  `{"administration": {"revision": "2"}}` keeps the version.
+- An array replaces the stored array. This includes child elements: children
+  that are not in the array are deleted.
+
+The merged result must be valid, otherwise the request returns
+`400 Bad Request` and nothing is changed. AAS constraints are checked as set
+with `SERVER_STRICTVERIFICATION`. Removing a mandatory field, changing
+`modelType` and changing the `id` of a Submodel also return `400`. An Entity
+must keep its `entityType`.
+
+A new `idShort` changes the `idShortPath` of the element and of all its child
+elements. If the path is already in use, the request returns `409 Conflict`.
+
+With `$metadata`, fields that are not part of the metadata serialization return
+`400`, for example `value` or `submodelElements`.
+
+`application/merge-patch+json` and `application/json` are handled the same way.
+The `level` parameter is ignored. `PATCH` never creates its target.
 
 ## Value-Only Serialization
 

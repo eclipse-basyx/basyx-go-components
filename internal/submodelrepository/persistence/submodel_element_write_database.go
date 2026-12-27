@@ -110,7 +110,7 @@ func (s *SubmodelDatabase) addTopLevelSubmodelElementInTransaction(ctx context.C
 	return *submodelElement.IDShort(), nil
 }
 
-func (s *SubmodelDatabase) updateSubmodelElementInTransaction(ctx context.Context, tx *sql.Tx, submodelID string, idShortOrPath string, submodelElement types.ISubmodelElement, isPut bool) error {
+func (s *SubmodelDatabase) updateSubmodelElementInTransaction(ctx context.Context, tx *sql.Tx, submodelID string, idShortOrPath string, submodelElement types.ISubmodelElement, isPut bool, replaceChildren bool) error {
 	modelType, err := lockSubmodelAndGetSMEModelTypeByPathInTx(ctx, tx, submodelID, idShortOrPath)
 	if err != nil {
 		return err
@@ -125,7 +125,7 @@ func (s *SubmodelDatabase) updateSubmodelElementInTransaction(ctx context.Contex
 		return err
 	}
 
-	children, reconcileChildren := submodelElementChildrenToReconcile(*modelType, submodelElement, isPut)
+	reconcileChildren := replaceChildren && submodelelements.IsContainerModelType(*modelType)
 	submodelDatabaseID := 0
 	if reconcileChildren {
 		if submodelDatabaseID, err = lockSubmodelForChildReconciliationTx(ctx, tx, submodelID); err != nil {
@@ -139,7 +139,7 @@ func (s *SubmodelDatabase) updateSubmodelElementInTransaction(ctx context.Contex
 		return nil
 	}
 	updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, isPut)
-	return s.reconcileSubmodelElementChildrenTx(ctx, tx, submodelID, submodelDatabaseID, updatedPath, children)
+	return s.reconcileSubmodelElementChildrenTx(ctx, tx, submodelID, submodelDatabaseID, updatedPath, submodelelements.ChildElements(submodelElement))
 }
 
 // GetSubmodelElement retrieves a submodel element by path and applies optional ABAC formula filters from ctx.
@@ -665,7 +665,7 @@ func (s *SubmodelDatabase) replaceSubmodelElementForPut(
 	idShortPath string,
 	submodelElement types.ISubmodelElement,
 ) (submodelElementRootMutation, error) {
-	if err := s.updateSubmodelElementInTransaction(ctx, tx, submodelID, idShortPath, submodelElement, true); err != nil {
+	if err := s.updateSubmodelElementInTransaction(ctx, tx, submodelID, idShortPath, submodelElement, true, true); err != nil {
 		return submodelElementRootMutation{}, err
 	}
 
@@ -801,91 +801,6 @@ func (s *SubmodelDatabase) ensureSubmodelElementCanBeDeleted(ctx context.Context
 		return common.NewErrDenied("SMREPO-DELSMEBPATH-ABACDENIED Deleting this submodel element is not allowed")
 	}
 	return nil
-}
-
-// PatchSubmodelElement replaces a submodel element with the result of merge and
-// checks ABAC access on old and new state when ABAC is enabled. merge receives
-// the stored element, without child elements and Blob content, after the
-// Submodel is locked, so it cannot miss an overlapping write.
-// Before the transaction commits, the persisted element, or the enclosing list of a
-// list member, is verified according to the configured verification mode.
-func (s *SubmodelDatabase) PatchSubmodelElement(ctx context.Context, submodelID string, idShortOrPath string, merge func(types.ISubmodelElement) (types.ISubmodelElement, error)) (err error) {
-	tx, cleanup, err := common.StartTransaction(s.db)
-	if err != nil {
-		return err
-	}
-	defer cleanup(&err)
-
-	submodelElement, err := s.mergeLockedSubmodelElementTx(ctx, tx, submodelID, idShortOrPath, merge)
-	if err != nil {
-		return err
-	}
-
-	shouldEnforce, enforceErr := shouldEnforceFormula(ctx, "SMREPO-UPDSME-SHOULDENFORCE")
-	if enforceErr != nil {
-		return enforceErr
-	}
-	if shouldEnforce {
-		ctx, err = s.ensureSubmodelElementCanBeUpdated(ctx, tx, submodelID, idShortOrPath)
-		if err != nil {
-			return err
-		}
-	}
-	previousSnapshot, err := s.beginSubmodelMutationTx(ctx, tx, submodelID)
-	if err != nil {
-		return err
-	}
-
-	err = s.updateSubmodelElementInTransaction(ctx, tx, submodelID, idShortOrPath, submodelElement, false)
-	if err != nil {
-		return err
-	}
-
-	updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, false)
-	if shouldEnforce {
-		if err = s.ensureUpdatedSubmodelElementIsVisible(ctx, tx, submodelID, updatedPath); err != nil {
-			return err
-		}
-	}
-
-	if err = s.verifyUpdatedSubmodelElementTx(ctx, tx, submodelID, updatedPath, submodelElement); err != nil {
-		return err
-	}
-
-	if err = s.appendChangedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, submodelElementRootMutation{
-		previousPath: idShortOrPath,
-		currentPath:  updatedPath,
-	}); err != nil {
-		return err
-	}
-
-	return common.CommitTransaction(tx)
-}
-
-func (s *SubmodelDatabase) mergeLockedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, idShortOrPath string, merge func(types.ISubmodelElement) (types.ISubmodelElement, error)) (types.ISubmodelElement, error) {
-	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodelID); err != nil {
-		return nil, err
-	}
-	if _, err := lockSubmodelForChildReconciliationTx(ctx, tx, submodelID); err != nil {
-		return nil, err
-	}
-	mergeCtx, err := auth.ContextWithoutFragmentFilters(ctx)
-	if err != nil {
-		return nil, err
-	}
-	existing, err := submodelelements.GetSubmodelElementWithoutChildrenByPathTx(mergeCtx, tx, submodelID, idShortOrPath, false)
-	if err != nil {
-		return nil, err
-	}
-	merged, err := merge(existing)
-	if err != nil {
-		return nil, err
-	}
-	return merged, requireChildSubmodelElementIDShorts(merged, "SMREPO-UPDSME")
-}
-
-func (s *SubmodelDatabase) verifyUpdatedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, updatedPath string, submodelElement types.ISubmodelElement) error {
-	return s.verifyWrittenSubmodelElementTx(ctx, tx, submodelID, updatedPath, isSubmodelElementList(submodelElement), "SMREPO-UPDSME-VERIFY")
 }
 
 // verifyEnclosingListTx verifies a written list member against its enclosing list,

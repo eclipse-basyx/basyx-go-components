@@ -25,28 +25,16 @@
 
 package common
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
-func TestParseSubmodelMetadataPayload_AllowsNullOptionalFields(t *testing.T) {
-	_, err := ParseSubmodelMetadataPayload(map[string]any{
-		"id":          "urn:test:submodel",
-		"modelType":   "Submodel",
-		"description": nil,
-		"displayName": nil,
-		"semanticId":  nil,
-	})
-	if err != nil {
-		t.Fatalf("expected null optional fields to be accepted, got error: %v", err)
-	}
-}
-
-func TestParseSubmodelMetadataPayload_RejectsNullRequiredField(t *testing.T) {
-	_, err := ParseSubmodelMetadataPayload(map[string]any{
-		"id":        "urn:test:submodel",
-		"modelType": nil,
-	})
-	if err == nil {
-		t.Fatal("expected error for null modelType, got nil")
+func TestMergeMetadataPatchDropsNestedNullWithoutStoredObject(t *testing.T) {
+	patch := map[string]any{"administration": map[string]any{"version": "1", "revision": nil}}
+	merged := MergeMetadataPatch(map[string]any{}, patch)
+	if !reflect.DeepEqual(merged, map[string]any{"administration": map[string]any{"version": "1"}}) {
+		t.Fatalf("expected nested null to be removed, got: %v", merged)
 	}
 }
 
@@ -82,6 +70,7 @@ func TestParseSubmodelElementMetadataPayload_AcceptsTypeSpecificFields(t *testin
 			"semanticIdListElement": map[string]any{"type": "ExternalReference", "keys": []any{map[string]any{"type": "GlobalReference", "value": "urn:test"}}},
 		},
 		{"modelType": "BasicEventElement", "direction": "output", "state": "on", "messageTopic": "topic", "lastUpdate": "2026-01-01T00:00:00Z"},
+		{"modelType": "BasicEventElement", "messageTopic": nil, "messageBroker": nil, "lastUpdate": nil},
 	}
 	for _, payload := range payloads {
 		if _, err := ParseSubmodelElementMetadataPayload(payload); err != nil {
@@ -113,7 +102,7 @@ func TestParseSubmodelElementMetadataPayload_RejectsInvalidTypeSpecificValues(t 
 		{"modelType": "Property", "valueType": nil},
 		{"modelType": "SubmodelElementList", "orderRelevant": "false"},
 		{"modelType": "BasicEventElement", "direction": "sideways"},
-		{"modelType": "BasicEventElement", "messageTopic": nil},
+		{"modelType": "BasicEventElement", "direction": nil},
 	}
 	for _, payload := range payloads {
 		if _, err := ParseSubmodelElementMetadataPayload(payload); err == nil {

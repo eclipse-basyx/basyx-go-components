@@ -1,0 +1,7 @@
+kind: changed
+body: PATCH of a submodel or a submodel element, without suffix or with `$metadata`, is now a JSON Merge Patch (RFC 7396). Clients send only the fields to change and can omit mandatory fields such as `modelType`. `null` removes a field, objects are merged, and arrays including child elements are replaced. If the result is invalid, the request returns 400 and nothing is changed. A changed `idShort` now renames the element and moves the paths of its child elements; before, PATCH ignored it. `application/merge-patch+json` is accepted, and `level` is ignored. This replaces the 400 for `null` fields from #1039. `$value` requests are unchanged.
+time: 2026-12-27T19:00:00.000000+01:00
+custom:
+    Impact: High
+    PullRequest: 0
+    SecurityImpact: None.

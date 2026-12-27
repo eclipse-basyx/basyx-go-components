@@ -26,20 +26,15 @@
 package common
 
 import (
-	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
 	"github.com/FriedJannik/aas-go-sdk/stringification"
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
-)
-
-type metadataPatchContextKey string
-
-const (
-	submodelMetadataPatchContextKey        metadataPatchContextKey = "submodelMetadataPatch"
-	submodelElementMetadataPatchContextKey metadataPatchContextKey = "submodelElementMetadataPatch"
 )
 
 func parseStringField(raw any, field string) (string, error) {
@@ -118,15 +113,6 @@ func parseExtensions(raw any, field string) ([]types.IExtension, error) {
 	}
 
 	return values, nil
-}
-
-func parseAdministration(raw any, field string) (types.IAdministrativeInformation, error) {
-	item, err := parseMapField(raw, field)
-	if err != nil {
-		return nil, err
-	}
-
-	return jsonization.AdministrativeInformationFromJsonable(item)
 }
 
 func parseEmbeddedDataSpecifications(raw any, field string) ([]types.IEmbeddedDataSpecification, error) {
@@ -239,8 +225,26 @@ func cloneAnyMap(input map[string]any) map[string]any {
 	return cloned
 }
 
+// DecodeMergePatch reads a JSON Merge Patch (RFC 7396) of a Submodel or
+// SubmodelElement. Any JSON value other than an object is rejected, because it
+// would replace the whole resource.
+func DecodeMergePatch(body io.Reader) (map[string]any, error) {
+	payload, err := io.ReadAll(body)
+	if err != nil {
+		return nil, err
+	}
+	var patch map[string]any
+	if err = json.Unmarshal(payload, &patch); err != nil {
+		return nil, err
+	}
+	if patch == nil {
+		return nil, errors.New("COMMON-DECODEMERGEPATCH-NOTOBJECT request body must be a JSON object")
+	}
+	return patch, nil
+}
+
 // MergeMetadataPatch merges object fields recursively, replaces arrays, and
-// removes fields explicitly set to null without changing either input.
+// removes fields explicitly set to null without changing either input (RFC 7396).
 func MergeMetadataPatch(base, patch map[string]any) map[string]any {
 	merged := cloneAnyMap(base)
 	for key, value := range patch {
@@ -248,9 +252,8 @@ func MergeMetadataPatch(base, patch map[string]any) map[string]any {
 			delete(merged, key)
 			continue
 		}
-		previous, hasPrevious := merged[key].(map[string]any)
-		object, isObject := value.(map[string]any)
-		if hasPrevious && isObject {
+		if object, isObject := value.(map[string]any); isObject {
+			previous, _ := merged[key].(map[string]any)
 			merged[key] = MergeMetadataPatch(previous, object)
 		} else {
 			merged[key] = value
@@ -259,101 +262,15 @@ func MergeMetadataPatch(base, patch map[string]any) map[string]any {
 	return merged
 }
 
-// WithSubmodelMetadataPatch stores raw metadata PATCH payload in the context.
-func WithSubmodelMetadataPatch(ctx context.Context, payload map[string]any) context.Context {
-	return context.WithValue(ctx, submodelMetadataPatchContextKey, cloneAnyMap(payload))
-}
-
-// GetSubmodelMetadataPatch reads raw metadata PATCH payload from the context.
-func GetSubmodelMetadataPatch(ctx context.Context) (map[string]any, bool) {
-	if ctx == nil {
-		return nil, false
-	}
-	payload, ok := ctx.Value(submodelMetadataPatchContextKey).(map[string]any)
-	if !ok {
-		return nil, false
-	}
-	return cloneAnyMap(payload), true
-}
-
-// WithSubmodelElementMetadataPatch stores raw submodel-element metadata PATCH payload in the context.
-func WithSubmodelElementMetadataPatch(ctx context.Context, payload map[string]any) context.Context {
-	return context.WithValue(ctx, submodelElementMetadataPatchContextKey, cloneAnyMap(payload))
-}
-
-// GetSubmodelElementMetadataPatch reads raw submodel-element metadata PATCH payload from the context.
-func GetSubmodelElementMetadataPatch(ctx context.Context) (map[string]any, bool) {
-	if ctx == nil {
-		return nil, false
-	}
-	payload, ok := ctx.Value(submodelElementMetadataPatchContextKey).(map[string]any)
-	if !ok {
-		return nil, false
-	}
-	return cloneAnyMap(payload), true
-}
-
-// ParseSubmodelMetadataPayload parses metadata PATCH payloads into SubmodelMetadata.
-func ParseSubmodelMetadataPayload(raw any) (model.SubmodelMetadata, error) {
-	payload, err := parseMetadataPayload(raw)
-	if err != nil {
-		return model.SubmodelMetadata{}, fmt.Errorf("SMREPO-PARSESMMETA-INVALIDPAYLOAD %w", err)
-	}
-
-	metadata := model.SubmodelMetadata{}
-	for field, value := range payload {
-		if value == nil {
-			switch field {
-			case "extensions", "category", "idShort", "displayName", "description", "administration", "embeddedDataSpecifications", "qualifiers", "semanticId", "supplementalSemanticIds", "kind":
-				continue
-			case "modelType", "id":
-				return model.SubmodelMetadata{}, fmt.Errorf("SMREPO-PARSESMMETA-INVALIDFIELD invalid metadata field '%s': %s must not be null", field, field)
-			default:
-				return model.SubmodelMetadata{}, fmt.Errorf("SMREPO-PARSESMMETA-UNKNOWNFIELD unknown metadata field '%s'", field)
-			}
-		}
-
-		switch field {
-		case "extensions":
-			metadata.Extensions, err = parseExtensions(value, field)
-		case "category":
-			metadata.Category, err = parseStringField(value, field)
-		case "idShort":
-			metadata.IdShort, err = parseStringField(value, field)
-		case "displayName":
-			metadata.DisplayName, err = parseLangStringNameTypes(value, field)
-		case "description":
-			metadata.Description, err = parseLangStringTextTypes(value, field)
-		case "modelType":
-			metadata.ModelType, err = parseModelType(value, field)
-		case "administration":
-			metadata.Administration, err = parseAdministration(value, field)
-		case "id":
-			metadata.ID, err = parseStringField(value, field)
-		case "embeddedDataSpecifications":
-			metadata.EmbeddedDataSpecifications, err = parseEmbeddedDataSpecifications(value, field)
-		case "qualifiers":
-			metadata.Qualifiers, err = parseQualifiers(value, field)
-		case "semanticId":
-			metadata.SemanticID, err = parseReference(value, field)
-		case "supplementalSemanticIds":
-			metadata.SupplementalSemanticIds, err = parseReferences(value, field)
-		case "kind":
-			metadata.Kind, err = parseModellingKind(value, field)
-		default:
-			return model.SubmodelMetadata{}, fmt.Errorf("SMREPO-PARSESMMETA-UNKNOWNFIELD unknown metadata field '%s'", field)
-		}
-
-		if err != nil {
-			return model.SubmodelMetadata{}, fmt.Errorf("SMREPO-PARSESMMETA-INVALIDFIELD invalid metadata field '%s': %w", field, err)
+// ValidateSubmodelMetadataPatchFields rejects fields outside the metadata
+// representation of a Submodel.
+func ValidateSubmodelMetadataPatchFields(patch map[string]any) error {
+	for field := range patch {
+		if _, isMetadata := submodelMetadataFields[field]; !isMetadata {
+			return NewErrBadRequest("SMREPO-PATCHSMMETA-UNKNOWNFIELD unknown metadata field '" + field + "'")
 		}
 	}
-
-	if metadata.ModelType == 0 {
-		return model.SubmodelMetadata{}, fmt.Errorf("SMREPO-PARSESMMETA-MISSINGMODELTYPE metadata payload requires modelType")
-	}
-
-	return metadata, nil
+	return nil
 }
 
 // ParseSubmodelElementMetadataPayload parses metadata PATCH payloads into SubmodelElementMetadata.
@@ -386,7 +303,7 @@ func parseSubmodelElementMetadataField(metadata *model.SubmodelElementMetadata, 
 	switch {
 	case !isTypeSpecific && !isCommon:
 		return fmt.Errorf("SMREPO-PARSESMEMETA-UNKNOWNFIELD unknown metadata field '%s'", field)
-	case value == nil && (isTypeSpecific || field == "modelType"):
+	case value == nil && isMandatorySubmodelElementMetadataField(field):
 		return fmt.Errorf("SMREPO-PARSESMEMETA-INVALIDFIELD invalid metadata field '%s': %s must not be null", field, field)
 	case value == nil:
 		return nil
