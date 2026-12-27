@@ -33,7 +33,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -476,7 +475,7 @@ func (s *DPPRepositoryService) lockDPPForUpdateInTransaction(
 	if err := s.aasRepo.LockAssetAdministrationShellForUpdateInTransaction(ctx, tx, dppID); err != nil {
 		return fmt.Errorf("DPP-UPDDPP-LOCKAAS lock AAS %s: %w", dppID, err)
 	}
-	if err := lockDPPSubmodelsInTransaction(ctx, tx, append(slices.Clone(before), after...)); err != nil {
+	if err := lockDPPSubmodelsInTransaction(ctx, tx, after); err != nil {
 		return err
 	}
 	conditional.TouchComposite(ctx, tx, dppRef(dppID), before, after, conditional.OpUpdate)

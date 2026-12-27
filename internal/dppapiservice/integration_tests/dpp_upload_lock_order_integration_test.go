@@ -55,6 +55,15 @@ func testDPPWritesLockSubmodelsInUploadOrder(t *testing.T, baseURL string, datab
 	updated := writeDPPWhileLockingSubmodels(t, databasePort, submodelIDs, http.MethodPatch, baseURL+"/v1/dpps/"+encodedPathParam(dppID), patch)
 	require.Equal(t, http.StatusOK, updated.Status, string(updated.Body))
 
+	addedSection := map[string]any{
+		"contentSpecificationIds": []string{lifecycleCarbonFootprintSpec, "battery"},
+		"battery":                 map[string]any{"capacity": 5},
+	}
+	submodelIDs[0] = dppID + "/submodels/Battery"
+	extended := writeDPPWhileLockingSubmodels(t, databasePort, submodelIDs, http.MethodPatch, baseURL+"/v1/dpps/"+encodedPathParam(dppID), addedSection)
+	require.Equal(t, http.StatusOK, extended.Status, string(extended.Body))
+	assertSubmodelIdentifierExists(t, databasePort, submodelIDs[0], true)
+
 	elementDPPID := dppID + "/element"
 	elementDPP := testenv.DoHTTP(t, http.MethodPost, baseURL+"/v1/dpps", mustMarshal(t, lifecycleDPPDocument(elementDPPID, elementDPPID+"/product", now)), nil)
 	require.Equal(t, http.StatusCreated, elementDPP.Status, string(elementDPP.Body))
@@ -77,7 +86,10 @@ func writeDPPWhileLockingSubmodels(t *testing.T, databasePort int, submodelIDs [
 
 	require.NoError(t, history.AcquireMutationLocksTx(t.Context(), uploadOrder, history.TableSubmodel, submodelIDs[:1]))
 	written := make(chan testenv.HTTPResult, 1)
-	go func() { written <- testenv.DoHTTP(t, method, dppURL, mustMarshal(t, body), nil) }()
+	go func() {
+		defer close(written)
+		written <- testenv.DoHTTP(t, method, dppURL, mustMarshal(t, body), nil)
+	}()
 	testenv.WaitForLockWaiters(t, db, 1)
 	require.NoError(t, history.AcquireMutationLocksTx(t.Context(), uploadOrder, history.TableSubmodel, submodelIDs[1:]))
 	require.NoError(t, uploadOrder.Commit())
