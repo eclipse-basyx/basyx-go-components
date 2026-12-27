@@ -586,6 +586,38 @@ func TestRegistrySyncNestedWriteUpdatesAllShellsThatShareTheSubmodel(t *testing.
 	}
 }
 
+func TestRegistrySyncWritesNoDescriptorHistoryWithoutDescriptorChange(t *testing.T) {
+	resetDatabase(t)
+	db, err := sql.Open("pgx", integrationTestDSN)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	overlap := newRegistrySyncOverlap(t, fmt.Sprintf("unchanged-%d", time.Now().UnixNano()), "x", false)
+	otherShell := registrySyncOverlap{shell: overlap.shell + "-other"}
+	createRegistrySyncRaceShell(t, otherShell.shell, "OtherShell")
+	sendRegistrySyncRequest(t, otherShell.postReference(overlap.submodelX))
+	before := descriptorHistoryCount(t, db, overlap.shell, otherShell.shell)
+
+	patch := overlap.nested(http.MethodPatch, overlap.submodelX, http.StatusNoContent)
+	patch.payload = map[string]any{"modelType": "Submodel", "id": overlap.submodelX, "idShort": "old", "submodelElements": []any{
+		map[string]any{"modelType": "Property", "idShort": "Added", "valueType": "xs:string", "value": "1"},
+	}}
+	sendRegistrySyncRequest(t, patch)
+	require.Equal(t, before, descriptorHistoryCount(t, db, overlap.shell, otherShell.shell))
+
+	sendRegistrySyncRequest(t, overlap.nested(http.MethodPatch, overlap.submodelX, http.StatusNoContent))
+	require.Equal(t, before+2, descriptorHistoryCount(t, db, overlap.shell, otherShell.shell))
+}
+
+func descriptorHistoryCount(t *testing.T, db *sql.DB, shells ...string) int {
+	t.Helper()
+	query, args, err := goqu.Dialect("postgres").From("descriptor_history").Select(goqu.COUNT("*")).
+		Where(goqu.C("identifier").In(shells)).Prepared(true).ToSQL()
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, db.QueryRowContext(t.Context(), query, args...).Scan(&count))
+	return count
+}
+
 func newRegistrySyncOverlap(t *testing.T, suffix string, references string, missingX bool) registrySyncOverlap {
 	t.Helper()
 	overlap := registrySyncOverlap{

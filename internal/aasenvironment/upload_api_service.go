@@ -364,10 +364,10 @@ func (s *UploadAPIService) storeEnvironmentResources(ctx context.Context, tx *sq
 // lockEnvironmentImport takes the upload's locks before its first write in
 // one global order: the Shell creation locks; the resource locks of the Concept
 // Descriptions, Shells and Submodels, each sorted; then the existing Shell and
-// Submodel rows, each sorted; then the locks of every AAS descriptor that
-// registry synchronization may update, sorted; then the advisory content locks
-// of the incoming binaries, sorted by digest; then the canonical content rows
-// the upload may reference or release, sorted by id.
+// Submodel rows, each sorted; then the advisory content locks of the incoming
+// binaries, sorted by digest; then the canonical content rows the upload may
+// reference or release, sorted by id; then the locks of every AAS descriptor
+// that registry synchronization may update, sorted.
 // Concurrent uploads and single writes of existing resources therefore wait for
 // each other instead of acquiring locks in opposite orders and deadlocking.
 func (s *UploadAPIService) lockEnvironmentImport(ctx context.Context, tx *sql.Tx, upload environmentImport) (context.Context, error) {
@@ -391,14 +391,14 @@ func (s *UploadAPIService) lockEnvironmentImport(ctx context.Context, tx *sql.Tx
 	if err := binarycontent.LockContentOwnerRowsTx(ctx, tx, owners); err != nil {
 		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKROWS failed to lock the stored Asset Administration Shells and Submodels: %w", err)
 	}
-	if err := s.lockDescriptorSync(ctx, tx, submodelIDs, shellIDs); err != nil {
-		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKDESC failed to lock the synchronized Asset Administration Shell descriptors: %w", err)
-	}
 	if err := binarycontent.LockContentDigestsTx(ctx, tx, upload.binaryContent); err != nil {
 		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKBINARY failed to lock the uploaded binary content: %w", err)
 	}
 	if err := binarycontent.LockAffectedContentRowsTx(ctx, tx, owners, upload.binaryContent); err != nil {
 		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKCONTENT failed to lock the binary content referenced by the upload: %w", err)
+	}
+	if err := s.lockDescriptorSync(ctx, tx, submodelIDs, shellIDs); err != nil {
+		return nil, fmt.Errorf("AASENV-PROCESSENV-LOCKDESC failed to lock the synchronized Asset Administration Shell descriptors: %w", err)
 	}
 	return ctx, nil
 }

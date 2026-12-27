@@ -107,9 +107,14 @@ func (e embeddedDescriptorSync) referencingAASIDs(ctx context.Context, tx *sql.T
 }
 
 func (e embeddedDescriptorSync) syncDescriptor(ctx context.Context, tx *sql.Tx, aasID string) error {
-	descriptor, found, err := e.persistence.loadAASDescriptorForSync(ctx, tx, e.syncConfig, aasID)
+	descriptor, found, err := e.persistence.loadAASDescriptorForSync(ctx, tx, aasID)
 	if err != nil || (!found && aasID != e.addressedAASID) {
 		return err
+	}
+	if len(descriptor.Endpoints) > 0 {
+		if inSync, compareErr := e.isInSync(descriptor.SubmodelDescriptors); compareErr != nil || inSync {
+			return compareErr
+		}
 	}
 
 	operation := aasRegistrySyncUpsertEmbeddedOperation
@@ -119,16 +124,26 @@ func (e embeddedDescriptorSync) syncDescriptor(ctx context.Context, tx *sql.Tx, 
 	} else {
 		descriptor.SubmodelDescriptors = addOrUpdateEmbeddedSubmodelDescriptor(descriptor.SubmodelDescriptors, e.submodel)
 	}
-	return e.persistence.AASRegistry.UpsertAdministrationShellDescriptorInTransaction(
-		aasRegistrySyncContext(ctx, operation), tx, descriptor,
-	)
+	return e.persistence.upsertSyncedAASDescriptor(ctx, tx, e.syncConfig, operation, descriptor)
+}
+
+// isInSync avoids a history entry for every Shell that shares the Submodel when
+// a write does not change its descriptor.
+func (e embeddedDescriptorSync) isInSync(embedded []commonmodel.SubmodelDescriptor) (bool, error) {
+	index := slices.IndexFunc(embedded, func(descriptor commonmodel.SubmodelDescriptor) bool {
+		return descriptor.Id == e.submodel.Id
+	})
+	if e.remove || index < 0 {
+		return e.remove && index < 0, nil
+	}
+	return registrySyncDescriptorsEqual(embedded[index], e.submodel)
 }
 
 // loadAASDescriptorForSync reads an AAS descriptor that the caller changes and
 // writes back as a whole. The caller must hold the descriptor lock already, else
 // it overwrites concurrent changes. For a missing descriptor it returns false and
-// a descriptor with only the identifier and the endpoints.
-func (p *Persistence) loadAASDescriptorForSync(ctx context.Context, tx *sql.Tx, syncConfig RegistrySyncConfig, aasID string) (commonmodel.AssetAdministrationShellDescriptor, bool, error) {
+// a descriptor with only the identifier.
+func (p *Persistence) loadAASDescriptorForSync(ctx context.Context, tx *sql.Tx, aasID string) (commonmodel.AssetAdministrationShellDescriptor, bool, error) {
 	descriptor, err := p.AASRegistry.GetAssetAdministrationShellDescriptorByIDInTransaction(registrySyncReadContext(ctx), tx, aasID)
 	found := !common.IsErrNotFound(err)
 	if err != nil && found {
@@ -137,10 +152,14 @@ func (p *Persistence) loadAASDescriptorForSync(ctx context.Context, tx *sql.Tx, 
 	if !found {
 		descriptor = commonmodel.AssetAdministrationShellDescriptor{Id: aasID}
 	}
-	if len(descriptor.Endpoints) == 0 {
-		descriptor.Endpoints = syncConfig.AASDescriptorEndpoints(aasID)
-	}
 	return descriptor, found, nil
+}
+
+func (p *Persistence) upsertSyncedAASDescriptor(ctx context.Context, tx *sql.Tx, syncConfig RegistrySyncConfig, operation string, descriptor commonmodel.AssetAdministrationShellDescriptor) error {
+	if len(descriptor.Endpoints) == 0 {
+		descriptor.Endpoints = syncConfig.AASDescriptorEndpoints(descriptor.Id)
+	}
+	return p.AASRegistry.UpsertAdministrationShellDescriptorInTransaction(aasRegistrySyncContext(ctx, operation), tx, descriptor)
 }
 
 // lockSubmodelForDescriptorSync serializes writes of a Submodel and of references

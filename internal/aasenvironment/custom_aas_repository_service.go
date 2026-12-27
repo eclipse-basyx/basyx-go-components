@@ -311,7 +311,7 @@ func (s *CustomAASRepositoryService) PutAssetInformationAasRepository(ctx contex
 		if lockErr := s.persistence.AASRegistry.LockAdministrationShellDescriptorUpsertsInTransaction(ctx, tx, []string{decodedIdentifier}); lockErr != nil {
 			return lockErr
 		}
-		descriptor, found, descriptorErr := s.persistence.loadAASDescriptorForSync(ctx, tx, s.syncConfig, decodedIdentifier)
+		descriptor, found, descriptorErr := s.persistence.loadAASDescriptorForSync(ctx, tx, decodedIdentifier)
 		if descriptorErr != nil {
 			return descriptorErr
 		}
@@ -323,9 +323,7 @@ func (s *CustomAASRepositoryService) PutAssetInformationAasRepository(ctx contex
 		descriptor.GlobalAssetId = readOptionalString(assetInformation.GlobalAssetID())
 		descriptor.SpecificAssetIds = assetInformation.SpecificAssetIDs()
 
-		return s.persistence.AASRegistry.UpsertAdministrationShellDescriptorInTransaction(
-			aasRegistrySyncContext(ctx, aasRegistrySyncUpsertOperation), tx, descriptor,
-		)
+		return s.persistence.upsertSyncedAASDescriptor(ctx, tx, s.syncConfig, aasRegistrySyncUpsertOperation, descriptor)
 	})
 	if err != nil {
 		if common.IsErrDenied(err) {
