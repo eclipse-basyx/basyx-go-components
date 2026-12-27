@@ -71,6 +71,15 @@ services:
       basyx_configuration:
         condition: service_completed_successfully
 
+  # Records no mutation, so only row locks order concurrent writes.
+  aas_environment_it_history_off:
+    extends:
+      service: aas_environment_it
+    environment:
+      - BASYX_HISTORY_MODE=off
+    ports: !override
+      - "127.0.0.1:${BASYX_IT_HISTORY_OFF_API_PORT:-6010}:5004"
+
   aas_environment_it_sync_off:
     build:
       context: ../../../..

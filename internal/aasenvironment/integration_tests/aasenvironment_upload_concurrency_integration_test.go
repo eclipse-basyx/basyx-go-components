@@ -177,17 +177,32 @@ func TestConcurrentUploadsReleasingSharedAttachmentContentInOppositeOrderSucceed
 	require.Zero(t, readAtomicUploadPersistedState(t).BinaryContents)
 }
 
-// The service records history. Single writes must take the history lock of
-// their Submodel or Shell before its row, like the upload does.
+// With history, single writes must take the history lock of their Submodel or
+// Shell before its row, like the upload does. Without it, the upload must lock
+// those rows before the binary content, like the single writes do.
 func TestConcurrentUploadAndSingleWritesOfTheSameResourcesSucceed(t *testing.T) {
+	t.Run("HistoryAPI", requireUploadAndSingleWritesOfTheSameResourcesSucceed)
+	t.Run("HistoryOff", func(t *testing.T) {
+		waitForIntegrationHealth(t, aasEnvHistoryOffBaseURL+"/health", 2*time.Minute)
+		historyBaseURL := aasEnvBaseURL
+		aasEnvBaseURL = aasEnvHistoryOffBaseURL
+		t.Cleanup(func() { aasEnvBaseURL = historyBaseURL })
+		requireUploadAndSingleWritesOfTheSameResourcesSucceed(t)
+	})
+}
+
+func requireUploadAndSingleWritesOfTheSameResourcesSucceed(t *testing.T) {
+	t.Helper()
 	submodelIDs := concurrentIdentifiers("urn:basyx:integration:concurrent-single:submodel", 8)
 	shellIDs := concurrentIdentifiers("urn:basyx:integration:concurrent-single:shell", 8)
 	shells := make([]any, 0, len(shellIDs))
-	for _, shellID := range shellIDs {
-		shells = append(shells, concurrentShell(shellID))
+	for index, shellID := range shellIDs {
+		shells = append(shells, concurrentShell(shellID, submodelIDs[index]))
 	}
+	attachment := fixtureEmbeddedFile{FileName: "shared.txt", ContentType: "text/plain", Content: []byte("shared by all uploaded submodels")}
+	attachments := slices.Repeat([]string{attachment.FileName}, len(submodelIDs))
 	environment := func(idShort string) []byte {
-		return concurrentEnvironment(t, shells, concurrentSubmodels(submodelIDs, idShort, nil))
+		return buildUploadAASXFixture(t, concurrentEnvironment(t, shells, concurrentSubmodels(submodelIDs, idShort, attachments)), attachment)
 	}
 	writes := []struct {
 		name        string
@@ -200,6 +215,11 @@ func TestConcurrentUploadAndSingleWritesOfTheSameResourcesSucceed(t *testing.T) 
 		}},
 		{"PatchPropertyValue", submodelIDs, func(identifier string) (int, []byte, error) {
 			return doAASEnvRawJSONRequest(http.MethodPatch, aasEnvBaseURL+"/submodels/"+encodeAtomicUploadID(identifier)+"/submodel-elements/Property0/$value", "single")
+		}},
+		{"PutAttachment", submodelIDs, func(identifier string) (int, []byte, error) {
+			result := sendConcurrentUpload(http.MethodPut, "/submodels/"+encodeAtomicUploadID(identifier)+"/submodel-elements/Attachment/attachment",
+				concurrentUpload{content: []byte("attachment of " + identifier), fileName: "attachment.txt"})
+			return result.status, []byte(result.body), result.err
 		}},
 		{"PutAssetInformation", shellIDs, func(identifier string) (int, []byte, error) {
 			return doAASEnvRawJSONRequest(http.MethodPut, aasEnvBaseURL+"/shells/"+encodeAtomicUploadID(identifier)+"/asset-information",
@@ -214,10 +234,10 @@ func TestConcurrentUploadAndSingleWritesOfTheSameResourcesSucceed(t *testing.T) 
 	for _, testCase := range writes {
 		t.Run(testCase.name, func(t *testing.T) {
 			resetDatabaseForUploadIT(t, uploadIntegrationDSN)
-			status, body := uploadAASXPayload(t, environment("Initial"), "concurrent-single-initial.json")
+			status, body := uploadAASXPayload(t, environment("Initial"), "concurrent-single-initial.aasx")
 			require.Equal(t, http.StatusOK, status, string(body))
 			for round := range concurrentUploadRounds {
-				upload := concurrentUpload{content: environment(fmt.Sprintf("Round%d", round)), fileName: "concurrent-single.json"}
+				upload := concurrentUpload{content: environment(fmt.Sprintf("Round%d", round)), fileName: "concurrent-single.aasx"}
 				requireUploadDuringWritesSucceeds(t, upload, testCase.identifiers, testCase.write)
 			}
 		})

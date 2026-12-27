@@ -1,0 +1,7 @@
+kind: fixed
+body: An environment upload and a single write no longer fail with 500 when they change the same Submodel or Asset Administration Shell at the same time and history is off. PostgreSQL reported a deadlock, because the upload locked binary content and registry descriptors before the Submodel or Asset Administration Shell, and writes of attachments, thumbnails and asset information locked them in the opposite order.
+time: 2026-12-27T12:20:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: 1033
+    SecurityImpact: None.
