@@ -1146,49 +1146,7 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelByID(ctx context.Context,
 
 	_, patchIncludesSubmodelElements := patchJSON["submodelElements"]
 
-	mergeCtx, filterErr := auth.ContextWithoutFragmentFilters(ctx)
-	if filterErr != nil {
-		return newAPIErrorResponse(filterErr, http.StatusInternalServerError, operation, "CloneMergeContext"), nil
-	}
-	existingSubmodels, _, getErr := s.submodelBackend.GetSubmodels(mergeCtx, 1, "", decodedIdentifier, "", time.Time{}, time.Time{})
-	if getErr != nil {
-		if common.IsErrNotFound(getErr) || errors.Is(getErr, sql.ErrNoRows) {
-			return newAPIErrorResponse(getErr, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-		}
-
-		return newAPIErrorResponse(getErr, http.StatusInternalServerError, operation, "GetSubmodelByID"), nil
-	}
-
-	if len(existingSubmodels) == 0 {
-		return newAPIErrorResponse(common.NewErrNotFound(decodedIdentifier), http.StatusNotFound, operation, "SubmodelNotFound"), nil
-	}
-
-	existingSubmodel := existingSubmodels[0]
-	if existingSubmodel == nil {
-		nilErr := common.NewInternalServerError("SMREPO-PATCHSM-EXISTINGNIL Existing submodel is nil")
-		return newAPIErrorResponse(nilErr, http.StatusInternalServerError, operation, "GetSubmodelByID"), nil
-	}
-
-	existingJSON, existingJSONErr := jsonization.ToJsonable(existingSubmodel)
-	if existingJSONErr != nil {
-		return newAPIErrorResponse(existingJSONErr, http.StatusInternalServerError, operation, "ToJsonableCurrentSubmodel"), nil
-	}
-
-	patchJSON["id"] = decodedIdentifier
-
-	mergedJSON := common.MergeMetadataPatch(existingJSON, patchJSON)
-
-	mergedSubmodel, mergedErr := jsonization.SubmodelFromJsonable(mergedJSON)
-	if mergedErr != nil {
-		return newAPIErrorResponse(mergedErr, http.StatusBadRequest, operation, "InvalidPatchedSubmodel"), nil
-	}
-
-	err := error(nil)
-	if patchIncludesSubmodelElements {
-		err = s.submodelBackend.PatchSubmodel(ctx, decodedIdentifier, mergedSubmodel)
-	} else {
-		err = s.submodelBackend.PatchSubmodelMetadata(ctx, decodedIdentifier, mergedSubmodel)
-	}
+	err := s.submodelBackend.MergePatchSubmodel(ctx, decodedIdentifier, patchJSON, !patchIncludesSubmodelElements)
 	if err != nil {
 		if common.IsErrBadRequest(err) {
 			return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
@@ -1259,33 +1217,8 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelByIDMetadata(ctx context.
 	if patchJSON["modelType"] != "Submodel" {
 		return newAPIErrorResponse(errors.New("modelType for Submodel metadata must be 'Submodel'"), http.StatusBadRequest, operation, "InvalidSubmodelMetadata"), nil
 	}
-	patchJSON["id"] = decodedIdentifier
 
-	metadataCtx, filterErr := auth.ContextWithoutFragmentFilters(ctx)
-	if filterErr != nil {
-		return newAPIErrorResponse(filterErr, http.StatusInternalServerError, operation, "CloneMetadataContext"), nil
-	}
-	existingSubmodel, getErr := s.submodelBackend.GetSubmodelByID(metadataCtx, decodedIdentifier, "core", true, true)
-	if getErr != nil {
-		if common.IsErrNotFound(getErr) || errors.Is(getErr, sql.ErrNoRows) {
-			return newAPIErrorResponse(getErr, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-		}
-		return newAPIErrorResponse(getErr, http.StatusInternalServerError, operation, "GetSubmodelByID"), nil
-	}
-
-	existingJSON, existingJSONErr := jsonization.ToJsonable(existingSubmodel)
-	if existingJSONErr != nil {
-		return newAPIErrorResponse(existingJSONErr, http.StatusInternalServerError, operation, "ToJsonableCurrentSubmodel"), nil
-	}
-
-	mergedJSON := common.MergeMetadataPatch(existingJSON, patchJSON)
-	delete(mergedJSON, "submodelElements")
-	mergedSubmodel, mergedErr := jsonization.SubmodelFromJsonable(mergedJSON)
-	if mergedErr != nil {
-		return newAPIErrorResponse(mergedErr, http.StatusBadRequest, operation, "InvalidPatchedSubmodel"), nil
-	}
-
-	if err := s.submodelBackend.PatchSubmodelMetadata(ctx, decodedIdentifier, mergedSubmodel); err != nil {
+	if err := s.submodelBackend.MergePatchSubmodel(ctx, decodedIdentifier, patchJSON, true); err != nil {
 		if common.IsErrBadRequest(err) {
 			return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
 		}
@@ -1881,26 +1814,12 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathSubmodelRepo
 		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
 	}
 
+	if validateErr := validateLevel(level); validateErr != nil {
+		return newAPIErrorResponse(validateErr, http.StatusBadRequest, operation, "InvalidLevelParameter"), nil
+	}
+
 	if submodelElement == nil {
 		return newAPIErrorResponse(errors.New("submodel element payload is required"), http.StatusBadRequest, operation, "MissingSubmodelElementPayload"), nil
-	}
-
-	mergeCtx, filterErr := auth.ContextWithoutFragmentFilters(ctx)
-	if filterErr != nil {
-		return newAPIErrorResponse(filterErr, http.StatusInternalServerError, operation, "CloneMergeContext"), nil
-	}
-	existingElement, getErr := s.submodelBackend.GetSubmodelElement(mergeCtx, decodedSubmodelIdentifier, idShortPath, true, level)
-	if getErr != nil {
-		if common.IsErrNotFound(getErr) || errors.Is(getErr, sql.ErrNoRows) {
-			return newAPIErrorResponse(getErr, http.StatusNotFound, operation, "SubmodelElementNotFound"), nil
-		}
-
-		return newAPIErrorResponse(getErr, http.StatusInternalServerError, operation, "GetSubmodelElement"), nil
-	}
-
-	existingJSON, existingJSONErr := jsonization.ToJsonable(existingElement)
-	if existingJSONErr != nil {
-		return newAPIErrorResponse(existingJSONErr, http.StatusInternalServerError, operation, "ToJsonableCurrentSubmodelElement"), nil
 	}
 
 	patchJSON, patchJSONErr := jsonization.ToJsonable(submodelElement)
@@ -1908,14 +1827,17 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathSubmodelRepo
 		return newAPIErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelElementData"), nil
 	}
 
-	mergedJSON := mergeSubmodelElementPatch(existingJSON, patchJSON)
-
-	mergedElement, mergedErr := jsonization.SubmodelElementFromJsonable(mergedJSON)
-	if mergedErr != nil {
-		return newAPIErrorResponse(mergedErr, http.StatusBadRequest, operation, "InvalidPatchedSubmodelElement"), nil
-	}
-
-	err := s.submodelBackend.UpdateSubmodelElement(ctx, decodedSubmodelIdentifier, idShortPath, mergedElement, false)
+	err := s.submodelBackend.PatchSubmodelElement(ctx, decodedSubmodelIdentifier, idShortPath, func(existing types.ISubmodelElement) (types.ISubmodelElement, error) {
+		existingJSON, existingJSONErr := jsonization.ToJsonable(existing)
+		if existingJSONErr != nil {
+			return nil, common.NewInternalServerError("SMREPO-PATCHSME-EXISTINGTOJSON " + existingJSONErr.Error())
+		}
+		merged, mergedErr := jsonization.SubmodelElementFromJsonable(mergeSubmodelElementPatch(existingJSON, patchJSON))
+		if mergedErr != nil {
+			return nil, common.NewErrBadRequest("SMREPO-PATCHSME-MERGEDFROMJSON " + mergedErr.Error())
+		}
+		return merged, nil
+	})
 	if err != nil {
 		if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
 			return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelElementNotFound"), nil

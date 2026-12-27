@@ -1016,7 +1016,7 @@ func TestDeleteSubmodelElementByPathFailureRollsBack(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestUpdateSubmodelElementModelTypeLookupFails(t *testing.T) {
+func TestPatchSubmodelElementLockFails(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
@@ -1032,7 +1032,7 @@ func TestUpdateSubmodelElementModelTypeLookupFails(t *testing.T) {
 	mock.ExpectQuery(`SELECT .*`).WillReturnError(errors.New("lookup failed"))
 	mock.ExpectRollback()
 
-	err = sut.UpdateSubmodelElement(contextWithABACDisabled(t), "sm", "path", nil, true)
+	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm", "path", nil)
 	require.Error(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

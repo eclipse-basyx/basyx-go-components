@@ -42,6 +42,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func patchSubmodelInOwnTransaction(ctx context.Context, sut *SubmodelDatabase, submodelID string, submodel types.ISubmodel) error {
+	return common.ExecuteInTransaction(sut.db, "", "", func(tx *sql.Tx) error {
+		return sut.PatchSubmodelInTransaction(ctx, submodelID, tx, submodel)
+	})
+}
+
 func TestPatchSubmodelIDMismatchReturnsBadRequest(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -52,7 +58,9 @@ func TestPatchSubmodelIDMismatchReturnsBadRequest(t *testing.T) {
 	sut := &SubmodelDatabase{db: db}
 	submodel := types.NewSubmodel("sm-body")
 
-	err = sut.PatchSubmodel(contextWithABACDisabled(t), "sm-path", submodel)
+	mock.ExpectBegin()
+	mock.ExpectRollback()
+	err = patchSubmodelInOwnTransaction(contextWithABACDisabled(t), sut, "sm-path", submodel)
 	require.Error(t, err)
 	require.True(t, common.IsErrBadRequest(err))
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -102,7 +110,7 @@ func TestPatchSubmodelNotFoundRollsBack(t *testing.T) {
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectRollback()
 
-	err = sut.PatchSubmodel(contextWithABACDisabled(t), "sm-missing", submodel)
+	err = patchSubmodelInOwnTransaction(contextWithABACDisabled(t), sut, "sm-missing", submodel)
 	require.Error(t, err)
 	require.True(t, common.IsErrNotFound(err))
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -130,7 +138,7 @@ func TestPatchSubmodelWithoutChangesKeepsSubmodelRows(t *testing.T) {
 	expectSubmodelRevisionUpsert(mock, "sm-1")
 	mock.ExpectCommit()
 
-	err = sut.PatchSubmodel(contextWithABACDisabled(t), "sm-1", submodel)
+	err = patchSubmodelInOwnTransaction(contextWithABACDisabled(t), sut, "sm-1", submodel)
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -159,7 +167,7 @@ func TestPatchSubmodelChangedSubmodelExecutesReconciliation(t *testing.T) {
 	expectSubmodelRevisionUpsert(mock, "sm-1")
 	mock.ExpectCommit()
 
-	err = sut.PatchSubmodel(contextWithABACDisabled(t), "sm-1", submodel)
+	err = patchSubmodelInOwnTransaction(contextWithABACDisabled(t), sut, "sm-1", submodel)
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -643,17 +651,16 @@ func TestPatchSubmodelElementByPathNotFoundReturnsNotFound(t *testing.T) {
 	}()
 
 	sut := &SubmodelDatabase{db: db}
-	patchElement := types.NewCapability()
 
 	mock.ExpectBegin()
 	expectSubmodelMutationLock(mock)
-	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
-		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(100))
-	mock.ExpectQuery(`SELECT .*model_type.*FROM .*submodel_element`).
-		WillReturnError(sql.ErrNoRows)
+	expectSubmodelDatabaseIDLoad(mock)
+	expectSubmodelDatabaseIDLoad(mock)
+	mock.ExpectQuery(`SELECT .*FROM .*"submodel_element"`).
+		WillReturnRows(sqlmock.NewRows([]string{"c_id"}))
 	mock.ExpectRollback()
 
-	err = sut.UpdateSubmodelElement(contextWithABACDisabled(t), "sm-1", "does.not.exist", patchElement, false)
+	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm-1", "does.not.exist", nil)
 	require.Error(t, err)
 	require.True(t, common.IsErrNotFound(err))
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -672,6 +679,10 @@ func TestPatchSubmodelElementByPathSuccess(t *testing.T) {
 	patchElement.SetIDShort(&patchedIDShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
+	expectSubmodelDatabaseIDLoad(mock)
+	expectSubmodelDatabaseIDLoad(mock)
+	expectPersistedSubmodelElementLoad(mock, 200, "oldIdShort", types.ModelTypeCapability)
 	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(100))
@@ -692,7 +703,10 @@ func TestPatchSubmodelElementByPathSuccess(t *testing.T) {
 	expectSubmodelRevisionUpsert(mock, "sm-1")
 	mock.ExpectCommit()
 
-	err = sut.UpdateSubmodelElement(contextWithABACDisabled(t), "sm-1", "oldIdShort", patchElement, false)
+	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm-1", "oldIdShort", func(existing types.ISubmodelElement) (types.ISubmodelElement, error) {
+		require.Equal(t, "oldIdShort", *existing.IDShort())
+		return patchElement, nil
+	})
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

@@ -139,6 +139,71 @@ func testConcurrentPutAndDeleteSubmodelThroughAAS(t *testing.T, baseURL string, 
 	require.Equal(t, http.StatusNotFound, status, "response=%s", string(body))
 }
 
+func TestConcurrentSubmodelPatchesWithRegistrySyncKeepBothChanges(t *testing.T) {
+	resetDatabase(t)
+	suffix := fmt.Sprintf("patch-%d", time.Now().UnixNano())
+	aasID := "https://example.org/aas/" + suffix
+	shellEndpoint := aasEnvBaseURL + "/shells/" + base64.RawURLEncoding.EncodeToString([]byte(aasID))
+	createRegistrySyncRaceShell(t, aasID, "ConcurrentPatchShell")
+	db, err := sql.Open("pgx", integrationTestDSN)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	for index, target := range []struct{ parent, suffix string }{
+		{aasEnvBaseURL, ""},
+		{aasEnvBaseURL, "/$metadata"},
+		{shellEndpoint, ""},
+		{shellEndpoint, "/$metadata"},
+	} {
+		t.Run(target.parent+target.suffix, func(t *testing.T) {
+			submodelID := registrySyncRaceSubmodelID(suffix, index)
+			encodedSubmodelID := base64.RawURLEncoding.EncodeToString([]byte(submodelID))
+			status, body, _ := doAASEnvRequest(t, aasEnvNoRedirectClient, http.MethodPut,
+				shellEndpoint+"/submodels/"+encodedSubmodelID, concurrentPutDeleteSubmodelPayload(submodelID, "before"))
+			require.Equal(t, http.StatusCreated, status, "response=%s", string(body))
+
+			blockerTx, err := db.BeginTx(t.Context(), nil)
+			require.NoError(t, err)
+			defer func() { _ = blockerTx.Rollback() }()
+			lockSubmodelForPatchRace(t, blockerTx, submodelID)
+
+			endpoint := target.parent + "/submodels/" + encodedSubmodelID + target.suffix
+			results := make(chan registrySyncRacePostResult, 2)
+			for patchIndex, patch := range []map[string]any{
+				{"modelType": "Submodel", "id": submodelID, "category": "PARAMETER"},
+				{"modelType": "Submodel", "id": submodelID, "description": []any{map[string]any{"language": "en", "text": "patched"}}},
+			} {
+				go func() {
+					patchStatus, patchBody, patchErr := doAASEnvRawJSONRequest(http.MethodPatch, endpoint, patch)
+					results <- registrySyncRacePostResult{index: patchIndex, status: patchStatus, body: patchBody, err: patchErr}
+				}()
+				waitForDatabaseLockWaiters(t, db, patchIndex+1)
+			}
+			require.NoError(t, blockerTx.Commit())
+			for range 2 {
+				result := <-results
+				require.NoError(t, result.err)
+				require.Equal(t, http.StatusNoContent, result.status, "patch=%d response=%s", result.index, string(result.body))
+			}
+
+			status, body, _ = doAASEnvRequest(t, aasEnvNoRedirectClient, http.MethodGet, aasEnvBaseURL+"/submodels/"+encodedSubmodelID, nil)
+			require.Equal(t, http.StatusOK, status, "response=%s", string(body))
+			require.Contains(t, string(body), `"category":"PARAMETER"`)
+			require.Contains(t, string(body), `"text":"patched"`)
+			require.Contains(t, string(body), `"value":"before"`)
+		})
+	}
+}
+
+func lockSubmodelForPatchRace(t *testing.T, tx *sql.Tx, submodelID string) {
+	t.Helper()
+	query, args, err := goqu.Dialect("postgres").From("submodel").Select("id").
+		Where(goqu.C("submodel_identifier").Eq(submodelID)).ForUpdate(goqu.Wait).Prepared(true).ToSQL()
+	require.NoError(t, err)
+	var databaseID int64
+	require.NoError(t, tx.QueryRowContext(t.Context(), query, args...).Scan(&databaseID))
+}
+
 func concurrentPutDeleteSubmodelPayload(submodelID string, value string) map[string]any {
 	return map[string]any{
 		"id":        submodelID,

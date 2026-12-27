@@ -28,46 +28,10 @@ package persistence
 import (
 	"testing"
 
-	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/FriedJannik/aas-go-sdk/types"
 	gen "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/stretchr/testify/require"
 )
-
-func TestLockSubmodelForListVerificationLocksSubmodelOnlyForListWrites(t *testing.T) {
-	testCases := []struct {
-		name             string
-		verificationMode gen.VerificationMode
-		path             string
-		element          types.ISubmodelElement
-		expectLock       bool
-	}{
-		{name: "list member", verificationMode: gen.VerificationModeStrict, path: "Readings[0]", element: types.NewProperty(types.DataTypeDefXSDInt), expectLock: true},
-		{name: "list", verificationMode: gen.VerificationModePermissive, path: "Readings", element: types.NewSubmodelElementList(types.AASSubmodelElementsProperty), expectLock: true},
-		{name: "other element", verificationMode: gen.VerificationModeStrict, path: "Temperature", element: types.NewProperty(types.DataTypeDefXSDInt)},
-		{name: "verification off", verificationMode: gen.VerificationModeOff, path: "Readings[0]", element: types.NewProperty(types.DataTypeDefXSDInt)},
-	}
-
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			require.NoError(t, err)
-			defer func() { _ = db.Close() }()
-
-			mock.ExpectBegin()
-			if testCase.expectLock {
-				mock.ExpectQuery(`SELECT "id" FROM "submodel" .*FOR UPDATE`).
-					WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(100))
-			}
-			tx, err := db.Begin()
-			require.NoError(t, err)
-
-			sut := &SubmodelDatabase{db: db, verificationMode: testCase.verificationMode}
-			require.NoError(t, sut.lockSubmodelForListVerificationTx(contextWithABACDisabled(t), tx, "sm-1", testCase.path, testCase.element))
-			require.NoError(t, mock.ExpectationsWereMet())
-		})
-	}
-}
 
 func TestVerifySubmodelElementHidesDetailsFromRestrictedCallers(t *testing.T) {
 	t.Parallel()
