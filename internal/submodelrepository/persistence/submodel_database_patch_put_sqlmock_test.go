@@ -660,7 +660,7 @@ func TestPatchSubmodelElementByPathNotFoundReturnsNotFound(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"c_id"}))
 	mock.ExpectRollback()
 
-	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm-1", "does.not.exist", "", nil)
+	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm-1", "does.not.exist", nil)
 	require.Error(t, err)
 	require.True(t, common.IsErrNotFound(err))
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -703,7 +703,7 @@ func TestPatchSubmodelElementByPathSuccess(t *testing.T) {
 	expectSubmodelRevisionUpsert(mock, "sm-1")
 	mock.ExpectCommit()
 
-	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm-1", "oldIdShort", "", func(existing types.ISubmodelElement) (types.ISubmodelElement, error) {
+	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm-1", "oldIdShort", func(existing types.ISubmodelElement) (types.ISubmodelElement, error) {
 		require.Equal(t, "oldIdShort", *existing.IDShort())
 		return patchElement, nil
 	})

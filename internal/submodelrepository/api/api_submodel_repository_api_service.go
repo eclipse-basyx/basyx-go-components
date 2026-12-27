@@ -1814,6 +1814,10 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathSubmodelRepo
 		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
 	}
 
+	if validateErr := validateLevel(level); validateErr != nil {
+		return newAPIErrorResponse(validateErr, http.StatusBadRequest, operation, "InvalidLevelParameter"), nil
+	}
+
 	if submodelElement == nil {
 		return newAPIErrorResponse(errors.New("submodel element payload is required"), http.StatusBadRequest, operation, "MissingSubmodelElementPayload"), nil
 	}
@@ -1823,7 +1827,7 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathSubmodelRepo
 		return newAPIErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelElementData"), nil
 	}
 
-	err := s.submodelBackend.PatchSubmodelElement(ctx, decodedSubmodelIdentifier, idShortPath, level, func(existing types.ISubmodelElement) (types.ISubmodelElement, error) {
+	err := s.submodelBackend.PatchSubmodelElement(ctx, decodedSubmodelIdentifier, idShortPath, func(existing types.ISubmodelElement) (types.ISubmodelElement, error) {
 		existingJSON, existingJSONErr := jsonization.ToJsonable(existing)
 		if existingJSONErr != nil {
 			return nil, common.NewInternalServerError("SMREPO-PATCHSME-EXISTINGTOJSON " + existingJSONErr.Error())
