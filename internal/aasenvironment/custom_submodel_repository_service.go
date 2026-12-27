@@ -385,6 +385,9 @@ func (s *CustomSubmodelRepositoryService) PatchSubmodelByID(ctx context.Context,
 		if common.IsErrNotFound(err) {
 			return newSubmodelRepoErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
 		}
+		if common.IsErrDenied(err) {
+			return newSubmodelRepoErrorResponse(err, http.StatusForbidden, operation, "Denied"), nil
+		}
 		return newSubmodelRepoErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError"), nil
 	}
 
