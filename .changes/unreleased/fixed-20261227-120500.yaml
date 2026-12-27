@@ -1,7 +1,7 @@
 kind: fixed
-body: PATCH of a submodel, its metadata or a submodel element no longer reverts fields such as category or description that another client changes at the same time. It now merges the request into the latest stored state. This also applies to the AAS Environment and to submodels addressed through their shell.
+body: PATCH of a submodel, its metadata or a submodel element no longer reverts fields such as category or description that another client changes at the same time. It now merges the request into the latest stored state. This also applies to the AAS Environment and to submodels addressed through their shell. In the AAS Environment with registry synchronization, PATCH of a submodel or its metadata no longer erases fields that an access rule FILTER hides from the caller.
 time: 2026-12-27T12:05:00.000000+01:00
 custom:
     Impact: Low
     PullRequest: 1035
-    SecurityImpact: None.
+    SecurityImpact: With ABAC enabled, such a PATCH previously removed hidden idShort and semantic references from the stored submodel. It did not disclose them. Operators who use a FILTER on rules that grant UPDATE may want to check affected submodels.
