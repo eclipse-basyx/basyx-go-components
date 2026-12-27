@@ -1,5 +1,5 @@
 kind: fixed
-body: With registry integration enabled, a PUT of a shell or submodel, an environment upload or a DPP update now updates the registry descriptor when only `specificAssetIds`, `externalSubjectId`, `semanticId`, `supplementalSemanticIds`, `description`, `displayName`, `administration` or `extensions` change. Before, the request succeeded but the registry kept the old values. Descriptors that are already outdated are not repaired by the upgrade or by repeating the same PUT. Send a PUT to `/shells/{aasIdentifier}/asset-information` for the asset data of a shell, a PATCH for a submodel, or a PUT that changes a descriptor field.
+body: With registry integration enabled, a PUT of a shell or submodel, an environment upload or a DPP update now updates the registry descriptor when only `specificAssetIds`, `externalSubjectId`, `semanticId`, `supplementalSemanticIds`, `description`, `displayName`, `administration` or `extensions` change. Before, the request succeeded but the registry kept the old values. Descriptors that are already outdated are not repaired by the upgrade or by repeating the same PUT. Send a PUT to `/shells/{aasIdentifier}/asset-information` for the asset data of a shell, a PUT of the shell that changes a descriptor field for its other data, or a PATCH for a submodel.
 time: 2026-12-27T22:30:00+01:00
 custom:
     Impact: Medium
