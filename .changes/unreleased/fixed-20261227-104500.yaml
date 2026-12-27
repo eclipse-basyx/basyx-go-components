@@ -3,5 +3,5 @@ body: PUT and POST of a submodel descriptor inside an AAS descriptor in the AAS 
 time: 2026-12-27T10:45:00+01:00
 custom:
     Impact: Low
-    PullRequest: 1032
+    PullRequest: 1036
     SecurityImpact: PUT now selects the CREATE or UPDATE access rule from an existence check inside the write transaction.
