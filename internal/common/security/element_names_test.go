@@ -28,19 +28,41 @@ package auth
 import (
 	"testing"
 
+	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	"github.com/stretchr/testify/require"
 )
 
 func TestRouteNamesElement(t *testing.T) {
-	for route, expected := range map[string]bool{
-		"*": false, "/submodels": false, "/submodels/*": false, "/submodels/**": false, "/submodels/c20": false,
-		"/submodels/*/submodel-elements": false, "/submodels/*/submodel-elements/*": false, "/submodels/*/submodel-elements/**": false,
-		"/submodels/*/submodel-elements/$value": false, "/submodels/*/submodel-elements/*/attachment": false,
-		"/shells/*/submodels/*/submodel-elements/*": false, "/submodels/*/$metadata": false,
-		"/submodels/*/submodel-elements/Secret": true, "/submodels/*/submodel-elements/Secret/attachment": true,
-		"/shells/*/submodels/*/submodel-elements/Secret.Child": true, "/submodels/*/*/Secret": true,
-		"/*/*/submodel-elements/Secret": true, "/submodels/**/Secret": true,
+	for _, route := range []string{
+		"*", "**", "/*", "/submodels", "/submodels/", "/submodels*", "/submodels/*", "/submodels/**", "/submodels/c20", "/submodels/c20/*",
+		"/submodels/*/submodel-elements/*", "/submodels/*/submodel-elements/**", "/submodels/c20/submodel-elements", "/submodels/c20/submodel-elements/*",
+		"/submodels/c20/submodel-elements/$value", "/submodels/*/submodel-elements/$value", "/submodels/*/submodel-elements/*/attachment",
+		"/submodels/*/$metadata", "/shells/*", "/shells/*/submodels/*", "/shells/*/submodels/c20", "/shells/*/submodels/*/submodel-elements/*",
+		"/shell-descriptors/*/submodel-descriptors/*", "/concept-descriptions/*",
 	} {
-		require.Equal(t, expected, routeNamesElement(route), route)
+		require.False(t, routeNamesElement(route), route)
+	}
+	for _, route := range []string{
+		"/submodels/c20/submodel-elements/Secret", "/submodels/*/submodel-elements/Secret", "/submodels/*/submodel-elements/Secret/attachment",
+		"/shells/*/submodels/*/submodel-elements/Secret.Child", "/submodels/c20/submodel-elements/Sec*", "/submodels/c20/submodel-elements/*Public",
+		"/submodels/c20/submodel-elements/*Public*", "/submodels/*Public", "/submodels/c20/*Public", "/submodels/*/Public", "*/Public", "*Public",
+		"/submodels/*/*/Secret", "/*/*/submodel-elements/Secret", "/submodels/**/Secret", "/submodels/*/attachment", "/shells/*/submodel-refs",
+		"/shells/*/submodels", "/sub*/attachment", "/submodels/c20/submodel-elements/*/*Public",
+	} {
+		require.True(t, routeNamesElement(route), route)
+	}
+}
+
+func TestGrantsAllElements(t *testing.T) {
+	submodelRoute := "/submodels/" + common.EncodeString("urn:sm")
+	for route, expected := range map[string]bool{
+		"*": true, "**": true, "/*": true, "/submodels/*": true, "/submodels*": true,
+		submodelRoute + "/*": true, submodelRoute + "*": true, submodelRoute + "/submodel-elements/*": true,
+		"/submodels": false, submodelRoute: false, submodelRoute + "/submodel-elements": false, "/submodels/*/attachment": false,
+		"/submodels/other/*": false, "/shells/*": false, submodelRoute + "/submodel-elements/Public*": false, submodelRoute + "/$value": false,
+	} {
+		rule := materializedRule{objs: []grammar.ObjectItem{{Kind: grammar.Route, Route: &grammar.RouteValue{Route: route}}}}
+		require.Equal(t, expected, grantsAllElements(rule, "urn:sm"), route)
 	}
 }

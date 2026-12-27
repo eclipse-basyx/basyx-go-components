@@ -343,6 +343,10 @@ func TestMergePatchRenameKeepsAccessRules(t *testing.T) {
 	readPublic := environmentObjectRule("sm", id, "READ")
 	readPublic["OBJECTS"] = []any{map[string]string{"REFERABLE": fmt.Sprintf("$sme(%q).Public", id)}}
 
+	readRoute := func(suffix string) map[string]any {
+		return superpathRouteRule("/submodels/"+common.EncodeString(id)+suffix, map[string]any{"$boolean": true})
+	}
+
 	for name, test := range map[string]struct {
 		rules  []map[string]any
 		status int
@@ -351,6 +355,9 @@ func TestMergePatchRenameKeepsAccessRules(t *testing.T) {
 		"element hidden by name":    {[]map[string]any{shell, filtered("$sme.Secret")}, http.StatusForbidden},
 		"read granted by name":      {[]map[string]any{shell, superpathIDRule("sm", id, "UPDATE"), readPublic}, http.StatusForbidden},
 		"values hidden for all":     {[]map[string]any{shell, filtered("$sme#value")}, http.StatusNoContent},
+		"read granted by name end":  {[]map[string]any{shell, superpathIDRule("sm", id, "UPDATE"), readRoute("/submodel-elements/*Public")}, http.StatusForbidden},
+		"attachment read by name":   {[]map[string]any{shell, superpathIDRule("sm", id, "UPDATE"), readRoute(""), readRoute("/submodel-elements/Free/attachment")}, http.StatusForbidden},
+		"read of all elements":      {[]map[string]any{shell, superpathIDRule("sm", id, "UPDATE"), readRoute("/*"), readRoute("/submodel-elements/Free")}, http.StatusNoContent},
 		"unrestricted second grant": {[]map[string]any{shell, filtered("$sme.Secret#value"), environmentObjectRule("sm", "*", "READ")}, http.StatusNoContent},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -27,8 +27,10 @@ package auth
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
+	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 )
 
@@ -60,7 +62,7 @@ func (s *AuthorizationSession) accessDependsOnElementNames(submodelID string, ri
 		if !applicable {
 			continue
 		}
-		if len(conditions) == 0 && len(fragments) == 0 && coversAllElements(rule, submodelID, s.model.basePath) {
+		if len(conditions) == 0 && len(fragments) == 0 && grantsAllElements(rule, submodelID) {
 			return false
 		}
 		dependsOnNames = dependsOnNames || ruleNamesElement(rule, submodelID, conditions, fragments)
@@ -98,10 +100,20 @@ func (s *AuthorizationSession) remainingRuleConditions(rule materializedRule) ([
 	return conditions, fragments, true
 }
 
-func coversAllElements(rule materializedRule, submodelID string, basePath string) bool {
-	for _, coverage := range semanticCoveragesForRule(rule, SemanticResourceSME, basePath) {
-		if coverage.allSubmodelElements && !coverage.enclosingAAS && (coverage.allSubmodelIDs || coverage.submodelID == submodelID) {
+// grantsAllElements reports whether an object of rule covers every operation on
+// every element of the Submodel, whatever its name is.
+func grantsAllElements(rule materializedRule, submodelID string) bool {
+	elementsPath := "/submodels/" + common.EncodeString(submodelID) + "/submodel-elements/"
+	for _, object := range rule.objs {
+		if object.Kind == grammar.Identifiable && object.Identifiable != nil && object.Identifiable.Scope == "$sm" &&
+			(object.Identifiable.ID.IsAll || object.Identifiable.ID.ID == submodelID) {
 			return true
+		}
+		if object.Kind == grammar.Route && object.Route != nil {
+			prefix, rest, hasWildcard := strings.Cut("/"+strings.TrimPrefix(object.Route.Route, "/"), "*")
+			if hasWildcard && strings.Trim(rest, "*") == "" && strings.HasPrefix(elementsPath, prefix) {
+				return true
+			}
 		}
 	}
 	return false
@@ -141,23 +153,28 @@ func objectNamesElement(object grammar.ObjectItem, submodelID string) bool {
 	}
 }
 
-// routeNamesElement also covers wildcards in front of the element name. A segment
-// after "**" can match at any depth and counts as a name.
+// nameIndependentRoute lists the routes with wildcards that match an element
+// under any name. "*" also matches parts of a segment and separators.
+var nameIndependentRoute = regexp.MustCompile(`^(` +
+	`/[^*]*\*+` + // checked for an element name by routeNamesElement
+	`|(/shells/(\*+|[^/*]+))?/submodels/(\*+|[^/*]+)/submodel-elements/\*+(/[^*]+)?` +
+	`|(/shells/(\*+|[^/*]+))?/submodels/(\*+|[^/*]+)(/submodel-elements)?/(\*+|\$[a-z]+)` +
+	`|/shells/(\*+|[^/*]+)/submodels/(\*+|[^/*]+)` +
+	`)$`)
+
+// routeNamesElement reports whether a ROUTE can match an element because of its
+// name. A route with a wildcard counts as such unless its form is known.
 func routeNamesElement(route string) bool {
-	segments := strings.Split(strings.Trim(route, "/"), "/")
-	for index, segment := range segments {
-		elementIndex := len(segments)
-		switch segment {
-		case "submodels":
-			elementIndex = index + 3
-		case "submodel-elements", "**":
-			elementIndex = index + 1
-		}
-		if elementIndex < len(segments) && !strings.HasPrefix(segments[elementIndex], "*") && !strings.HasPrefix(segments[elementIndex], "$") {
-			return true
-		}
+	route = "/" + strings.Trim(route, "/")
+	prefix, _, hasWildcard := strings.Cut(route, "*")
+	if _, element, found := strings.Cut(prefix, "/submodel-elements/"); found && element != "" && !strings.HasPrefix(element, "$") {
+		return true
 	}
-	return false
+	if !hasWildcard || nameIndependentRoute.MatchString(route) {
+		return false
+	}
+	resource, _, isComplete := strings.Cut(strings.TrimPrefix(prefix, "/"), "/")
+	return !isComplete || resource == "submodels" || resource == "shells"
 }
 
 func hasElementPath(field string) bool {
