@@ -241,11 +241,11 @@ func (s *AssetAdministrationShellDatabase) appendCurrentAASHistoryTx(ctx context
 }
 
 func (s *AssetAdministrationShellDatabase) loadAASHistorySnapshotBeforeMutationTx(ctx context.Context, tx *sql.Tx, aasIdentifier string) (map[string]any, error) {
-	if !history.LiveSnapshotRequired() {
-		return nil, nil
-	}
 	if err := history.LockMutationTx(ctx, tx, history.TableAAS, aasIdentifier); err != nil {
 		return nil, err
+	}
+	if !history.LiveSnapshotRequired() {
+		return nil, nil
 	}
 	aasDBID, err := persistenceutils.GetAssetAdministrationShellDatabaseID(tx, aasIdentifier)
 	if err != nil {

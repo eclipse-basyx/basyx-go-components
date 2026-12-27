@@ -503,6 +503,8 @@ func TestAssetInformationNoOpStillAppendsHistory(t *testing.T) {
 	tx := beginMockTransaction(t, db, mock)
 	aasID := "urn:basyx:test:asset-information-no-op-history"
 	globalAssetID := "urn:basyx:test:asset"
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(history.TableAAS+":"+aasID, int64(0)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`SELECT "id" FROM "aas".*FOR UPDATE`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(42)))
 	expectFocusedAssetInformationRead(mock, globalAssetID)

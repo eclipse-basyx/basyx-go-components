@@ -97,6 +97,7 @@ func TestPatchSubmodelNotFoundRollsBack(t *testing.T) {
 	submodel := types.NewSubmodel("sm-missing")
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectRollback()
@@ -120,6 +121,7 @@ func TestPatchSubmodelWithoutChangesKeepsSubmodelRows(t *testing.T) {
 	submodel.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(100))
 	expectBareSubmodelStateLoad(mock, "sm-1", "sm1")
@@ -146,6 +148,7 @@ func TestPatchSubmodelChangedSubmodelExecutesReconciliation(t *testing.T) {
 	submodel.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(100))
 	expectBareSubmodelStateLoad(mock, "sm-1", "old")
@@ -174,6 +177,7 @@ func TestPatchSubmodelInTransactionAppendsHistory(t *testing.T) {
 	submodel.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	tx, err := db.Begin()
 	require.NoError(t, err)
 
@@ -203,6 +207,7 @@ func TestPatchSubmodelMetadataInTransactionAppendsHistory(t *testing.T) {
 	submodel.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	tx, err := db.Begin()
 	require.NoError(t, err)
 
@@ -261,6 +266,7 @@ func TestPutSubmodelCreatePathReturnsFalse(t *testing.T) {
 	submodel.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectQuery(`INSERT INTO .*submodel.*RETURNING`).
@@ -290,6 +296,7 @@ func TestPutSubmodelNoOpUpdateAppendsHistoryWithoutLiveMutation(t *testing.T) {
 	submodel.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
@@ -321,6 +328,7 @@ func TestPutSubmodelChangedUpdateExecutesReconciliationAndHistory(t *testing.T) 
 	submodel.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(400))
 	expectBareSubmodelStateLoad(mock, "sm-existing", "old")
@@ -346,6 +354,7 @@ func TestPutSubmodelUpdateFormulaDenialRollsBackBeforeDiff(t *testing.T) {
 	submodel := types.NewSubmodel("sm-existing")
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(400))
 	mock.ExpectQuery(`SELECT .*FROM "submodel".*submodel_payload.*`).
@@ -368,6 +377,7 @@ func TestPutSubmodelPostUpdateFormulaDenialRollsBack(t *testing.T) {
 	submodel.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(400))
 	expectBareSubmodelStateLoad(mock, "sm-existing", idShort)
@@ -403,6 +413,11 @@ func expectForceGenericSubmodelPutPlan(mock sqlmock.Sqlmock) {
 func expectRestoreSubmodelPutPlan(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery(`SELECT set_config\('plan_cache_mode'::text, 'auto'::text, TRUE\)`).
 		WillReturnRows(sqlmock.NewRows([]string{"set_config"}).AddRow("auto"))
+}
+
+func expectSubmodelMutationLock(mock sqlmock.Sqlmock) {
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 }
 
 func expectSubmodelHistoryAppend(mock sqlmock.Sqlmock) {
@@ -631,6 +646,7 @@ func TestPatchSubmodelElementByPathNotFoundReturnsNotFound(t *testing.T) {
 	patchElement := types.NewCapability()
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(100))
 	mock.ExpectQuery(`SELECT .*model_type.*FROM .*submodel_element`).
@@ -656,6 +672,7 @@ func TestPatchSubmodelElementByPathSuccess(t *testing.T) {
 	patchElement.SetIDShort(&patchedIDShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM .*submodel`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(100))
 	mock.ExpectQuery(`SELECT .*model_type.*FROM .*submodel_element`).
@@ -729,6 +746,7 @@ func expectCapabilityRenameWrite(mock sqlmock.Sqlmock, oldPath string, newPath s
 	expectSubmodelDatabaseIDLoad(mock)
 	expectElementVisibilityCheck(mock, oldPath, true)
 	expectElementVisibilityCheck(mock, oldPath, true)
+	expectSubmodelMutationLock(mock)
 	expectSubmodelDatabaseIDLoad(mock)
 	mock.ExpectQuery(`SELECT .*model_type.*FROM .*submodel_element`).
 		WillReturnRows(sqlmock.NewRows([]string{"model_type"}).AddRow(types.ModelTypeCapability))

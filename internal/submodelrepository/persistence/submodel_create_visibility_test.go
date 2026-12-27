@@ -50,6 +50,7 @@ func TestSubmodelRepositoryCreateExistingUnauthorizedSubmodelDoesNotReturnConfli
 	submodel := types.NewSubmodel("urn:example:sm:hidden-existing")
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT "id" FROM "submodel"`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
 	mock.ExpectQuery(`SELECT "id" FROM "submodel"`).
@@ -81,6 +82,7 @@ func TestSubmodelRepositoryCreateExistingUnauthorizedSubmodelElementDoesNotRetur
 	element.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT "id" FROM "submodel".*FOR NO KEY UPDATE`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
 	mock.ExpectQuery(`SELECT MAX\("position"\) FROM "submodel_element"`).
@@ -117,6 +119,7 @@ func TestAddSubmodelElementWithPathExistingUnauthorizedElementDoesNotReturnConfl
 	element.SetIDShort(&idShort)
 
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	mock.ExpectQuery(`SELECT .*FROM \(SELECT .*FROM "submodel" AS "sm_lock".*FOR KEY SHARE.*\) AS "sm".*JOIN "submodel_element" AS "parent".*FOR UPDATE OF "parent"`).
 		WithArgs("sm", "container").
 		WillReturnRows(sqlmock.NewRows([]string{
