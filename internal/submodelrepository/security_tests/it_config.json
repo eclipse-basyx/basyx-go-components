@@ -467,6 +467,14 @@
     "expectedStatus": 403
   },
   {
+    "context": "PATCH SME value - userx denied if patched value would violate formula",
+    "token": { "user": "userx", "password": "pwd" },
+    "method": "PATCH",
+    "endpoint": "{{BASYX_IT_API_URL}}/submodels/aHR0cDovL2llc2UuZnJhdW5ob2Zlci5kZS9pZC9zbS9EZW1vU3VibW9kZWw/submodel-elements/SecurityAllowedProperty/$value",
+    "data": "bodies/patch/patchPropertyValueDenied.json",
+    "expectedStatus": 403
+  },
+  {
     "context": "GET SME after denied PATCH - unchanged",
     "token": { "user": "admin", "password": "pwd" },
     "method": "GET",
