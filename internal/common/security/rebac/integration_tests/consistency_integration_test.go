@@ -254,6 +254,53 @@ func TestAcceptingAndRevokingAnInvitationConcurrentlyNeverFails(t *testing.T) {
 	}
 }
 
+// awaitLockWaiters waits until count sessions wait for a lock of any kind.
+func awaitLockWaiters(t *testing.T, db *sql.DB, count int) {
+	t.Helper()
+	query, args, err := goqu.Dialect("postgres").From("pg_stat_activity").Select(goqu.COUNT("*")).
+		Where(goqu.C("wait_event_type").Eq("Lock")).ToSQL()
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		var waiting int
+		return db.QueryRowContext(t.Context(), query, args...).Scan(&waiting) == nil && waiting == count
+	}, 10*time.Second, 50*time.Millisecond, "%d sessions wait for a lock", count)
+}
+
+// TestDeletingASubmodelThroughItsShellAndDirectlyNeverDeadlocks queues both
+// deletions of a linked Submodel behind its access revision, the one through
+// the shell first.
+func TestDeletingASubmodelThroughItsShellAndDirectlyNeverDeadlocks(t *testing.T) {
+	bootstrapCreators(t)
+	db := openDB(t)
+	for name, service := range map[string]struct{ shells, submodels string }{
+		"without registry integration": {shells: aasURL, submodels: submodelURL},
+		"with registry integration":    {shells: environmentURL, submodels: environmentURL},
+	} {
+		t.Run(name, func(t *testing.T) {
+			submodelID := createSubmodel(t, service.submodels, "alice", "delete-race")
+			shellID := unique("aas")
+			created := call(t, "alice", http.MethodPost, service.shells+"/shells", shell(shellID, submodelID), nil)
+			expectStatus(t, http.StatusCreated, created, "create shell")
+			accessURL := submodelAccess(service.submodels, submodelID)
+			_, etag := readAccess(t, "alice", accessURL)
+			approved := call(t, "alice", http.MethodPut, accessURL+"/inheritance", map[string]any{"aasIds": []string{shellID}}, map[string]string{"If-Match": etag})
+			expectStatus(t, http.StatusOK, approved, "approve link")
+
+			bearer := token(t, "alice")
+			blocker := revokeWhileLocked(t, db, submodelID, "bob")
+			defer func() { _ = blocker.Rollback() }()
+			nested := asyncCall(bearer, http.MethodDelete, service.shells+"/shells/"+enc(shellID)+"/submodels/"+enc(submodelID), nil, "", nil)
+			awaitLockWaiters(t, db, 1)
+			direct := asyncCall(bearer, http.MethodDelete, service.submodels+"/submodels/"+enc(submodelID), nil, "", nil)
+			awaitLockWaiters(t, db, 2)
+			require.NoError(t, blocker.Commit())
+
+			expectStatus(t, http.StatusNoContent, <-nested, "delete through the shell")
+			expectStatus(t, http.StatusNotFound, <-direct, "delete the already deleted Submodel")
+		})
+	}
+}
+
 func TestChangingLinksWhileRemovingTheReferenceNeverFails(t *testing.T) {
 	bootstrapCreators(t)
 	aliceBearer := token(t, "alice")

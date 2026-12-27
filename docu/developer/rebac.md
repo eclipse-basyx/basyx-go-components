@@ -165,7 +165,9 @@ a revocation that commits while the change waits for the lock always wins.
 Shell links also lock the linked shells, in the order of their
 authorization UUIDs.
 
-**Lock order.** Every writer locks access revisions (`rebac_object_revision`)
+**Lock order.** A request that writes a shell and a Submodel, such as
+`DELETE /shells/{id}/submodels/{id}`, locks the shell, then the Submodel and
+only then access revisions. Every writer locks access revisions (`rebac_object_revision`)
 before it touches invitation, grant or link rows. When it locks several
 revisions, it locks Submodel revisions before shell revisions and each kind
 in key order. Accepting an invitation therefore reads the invitation's

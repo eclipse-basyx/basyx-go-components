@@ -1,0 +1,7 @@
+kind: fixed
+body: With ReBAC enabled, `DELETE /shells/{aasIdentifier}/submodels/{submodelIdentifier}` and `DELETE /submodels/{submodelIdentifier}` for the same submodel no longer fail with a database deadlock when they run at the same time and AAS Registry integration is off. Before, one of the two requests could return 500 and had to be repeated.
+time: 2026-12-27T22:30:00+01:00
+custom:
+    Impact: Low
+    PullRequest: 1041
+    SecurityImpact: None.
