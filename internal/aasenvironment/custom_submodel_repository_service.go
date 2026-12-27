@@ -251,6 +251,27 @@ func (s *CustomSubmodelRepositoryService) DescriptorSyncAASIdentifiersInTransact
 	return s.persistence.AASRepository.ListAASIdentifiersBySubmodelIDsInTransaction(ctx, tx, submodelIdentifiers)
 }
 
+// LockDescriptorSyncInTransaction takes the write locks of the Submodel
+// descriptors that an upsert of the given Submodels may update. It does
+// nothing when that synchronization is disabled.
+//
+// Parameters:
+//   - ctx: Request context.
+//   - tx: Transaction that holds the locks until it ends.
+//   - submodelIdentifiers: Identifiers of the Submodels to upsert.
+//
+// Returns:
+//   - error: Dependency or lock error.
+func (s *CustomSubmodelRepositoryService) LockDescriptorSyncInTransaction(ctx context.Context, tx *sql.Tx, submodelIdentifiers []string) error {
+	if s == nil || !s.syncConfig.SubmodelRegistryIntegration {
+		return nil
+	}
+	if dependencyErr := s.validateSyncDependencies(false, false); dependencyErr != nil {
+		return dependencyErr
+	}
+	return s.persistence.SubmodelRegistry.LockSubmodelDescriptorsInTransaction(ctx, tx, submodelIdentifiers)
+}
+
 func (s *CustomSubmodelRepositoryService) validateUpsertDependencies() error {
 	if s != nil && s.syncConfig.SubmodelRegistryIntegration {
 		return s.validateSyncDependencies(s.enableReferencingAASDescriptorEmbeddingSync, s.enableReferencingAASDescriptorEmbeddingSync)

@@ -50,6 +50,10 @@ func (deniedEnvironmentWriter) DescriptorSyncAASIdentifiersInTransaction(context
 	return nil, nil
 }
 
+func (deniedEnvironmentWriter) LockDescriptorSyncInTransaction(context.Context, *sql.Tx, []string) error {
+	return nil
+}
+
 func (deniedEnvironmentWriter) DescriptorSyncAASIdentifiers([]string) []string {
 	return nil
 }

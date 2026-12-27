@@ -80,6 +80,7 @@ type submodelRegistryPersistence interface {
 	UpsertSubmodelDescriptorInTransaction(context.Context, *sql.Tx, commonmodel.SubmodelDescriptor) error
 	GetSubmodelDescriptorByIDInTransaction(context.Context, *sql.Tx, string) (commonmodel.SubmodelDescriptor, error)
 	DeleteSubmodelDescriptorByIDInTransaction(context.Context, *sql.Tx, string) error
+	LockSubmodelDescriptorsInTransaction(context.Context, *sql.Tx, []string) error
 }
 
 // NewDPPRepositoryService creates a DPP repository service backed by AAS and submodel repositories.
@@ -228,6 +229,13 @@ func (s *DPPRepositoryService) syncUpdatedDescriptors(
 }
 
 func (s *DPPRepositoryService) upsertSubmodelDescriptors(ctx context.Context, tx *sql.Tx, submodels []submodelDescriptorUpdate) error {
+	identifiers := make([]string, 0, len(submodels))
+	for _, submodel := range submodels {
+		identifiers = append(identifiers, submodel.submitted.ID())
+	}
+	if err := s.submodelRegistry.LockSubmodelDescriptorsInTransaction(ctx, tx, identifiers); err != nil {
+		return fmt.Errorf("DPP-REGSYNC-UPDATE-LOCKSMDESC lock submodel descriptors: %w", err)
+	}
 	for _, submodel := range submodels {
 		descriptor, changed, err := s.registrySyncConfig.ChangedSubmodelDescriptor(submodel.previous, submodel.submitted)
 		if err != nil {
