@@ -1,7 +1,0 @@
-kind: fixed
-body: An environment upload no longer fails with 500 when another client replaces or deletes one of its Submodels through `/shells/{aasIdentifier}/submodels/{submodelIdentifier}` at the same time. PostgreSQL reported a deadlock, because the upload locked Submodels before Asset Administration Shells and those requests locked them in the opposite order.
-time: 2026-12-27T12:45:00.000000+01:00
-custom:
-    Impact: Medium
-    PullRequest: 1034
-    SecurityImpact: None.
