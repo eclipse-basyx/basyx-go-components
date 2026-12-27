@@ -42,6 +42,7 @@ const actionAssertRecentChangeIDs = "ASSERT_RECENT_CHANGE_IDS"
 
 var (
 	securityBaseURL          = testenv.LocalhostURLFromEnv("BASYX_IT_API_PORT", 6005)
+	securityDatabaseURL      = testenv.PostgresURLFromEnv("BASYX_IT_DB_PORT", 6435, "basyxTestDB")
 	securityKeycloakTokenURL = testenv.LocalhostURLFromEnv("BASYX_IT_KEYCLOAK_PORT", 8080) + "/realms/basyx/protocol/openid-connect/token"
 )
 
@@ -108,6 +109,7 @@ func TestMain(m *testing.M) {
 		{Name: "keycloak", EnvVar: "BASYX_IT_KEYCLOAK_PORT"},
 	})
 	securityBaseURL = runtime.LocalhostURL("api")
+	securityDatabaseURL = runtime.PostgresURL("db", "basyxTestDB")
 	securityKeycloakTokenURL = runtime.LocalhostURL("keycloak") + "/realms/basyx/protocol/openid-connect/token"
 	securityEnv := testenv.PrepareSecurityEnvOrExit("security_env", map[string]string{
 		"http://localhost:8080": runtime.LocalhostURL("keycloak"),

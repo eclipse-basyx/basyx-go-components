@@ -133,9 +133,6 @@ func loadSubmodelDescriptorHistorySnapshotBeforeMutationTx(ctx context.Context, 
 	if !history.ActiveConfig().EvidenceEnabled {
 		return nil, nil
 	}
-	if err := history.LockMutationTx(ctx, tx, history.TableSubmodelDescriptor, submodelID); err != nil {
-		return nil, err
-	}
 	return loadSubmodelDescriptorHistorySnapshotAfterMutationLockTx(ctx, tx, submodelID)
 }
 
@@ -151,6 +148,25 @@ func loadSubmodelDescriptorHistorySnapshotAfterMutationLockTx(ctx context.Contex
 	return snapshot, nil
 }
 
+// LockSubmodelDescriptorsInTransaction takes the write locks of global submodel
+// descriptors in sorted order. A transaction that writes several descriptors
+// takes them before its first write, so overlapping transactions wait for each
+// other instead of deadlocking.
+//
+// Parameters:
+//   - ctx: Context used for the lock statement.
+//   - tx: Transaction that holds the locks until it ends.
+//   - submodelIDs: Identifiers to lock; duplicates are locked once.
+//
+// Returns:
+//   - error: Missing transaction or lock execution error.
+func (p *PostgreSQLSMDatabase) LockSubmodelDescriptorsInTransaction(ctx context.Context, tx *sql.Tx, submodelIDs []string) error {
+	if tx == nil {
+		return common.NewInternalServerError("SMREG-LOCKSMDESCS-NILTX transaction must not be nil")
+	}
+	return descriptors.LockSubmodelDescriptorsTx(ctx, tx, submodelIDs...)
+}
+
 // InsertSubmodelDescriptor inserts a global Submodel Descriptor (no AAS association).
 func (p *PostgreSQLSMDatabase) InsertSubmodelDescriptor(
 	ctx context.Context,
@@ -158,23 +174,11 @@ func (p *PostgreSQLSMDatabase) InsertSubmodelDescriptor(
 ) (model.SubmodelDescriptor, error) {
 	var result model.SubmodelDescriptor
 	err := common.ExecuteInTransaction(p.writerDB, "SMREG-INSERTSMDESC-STARTTX", "SMREG-INSERTSMDESC-COMMITTX", func(tx *sql.Tx) error {
-		if lockErr := history.LockMutationTx(ctx, tx, history.TableSubmodelDescriptor, submodel.Id); lockErr != nil {
-			return lockErr
-		}
-		stored, err := descriptors.InsertSubmodelDescriptorTx(ctx, tx, submodel)
-		if err != nil {
-			return err
-		}
-		if err = appendSubmodelDescriptorHistoryTx(ctx, tx, stored, nil, history.ChangeCreated, false); err != nil {
-			return err
-		}
-		result = stored
-		return nil
+		var txErr error
+		result, txErr = p.InsertSubmodelDescriptorInTransaction(ctx, tx, submodel)
+		return txErr
 	})
-	if err != nil {
-		return model.SubmodelDescriptor{}, err
-	}
-	return result, nil
+	return result, err
 }
 
 // InsertSubmodelDescriptorInTransaction inserts a global submodel descriptor
@@ -187,7 +191,7 @@ func (p *PostgreSQLSMDatabase) InsertSubmodelDescriptorInTransaction(
 	if tx == nil {
 		return model.SubmodelDescriptor{}, common.NewInternalServerError("SMREG-INSERTSMDESC-NILTX transaction must not be nil")
 	}
-	if err := history.LockMutationTx(ctx, tx, history.TableSubmodelDescriptor, submodel.Id); err != nil {
+	if err := descriptors.LockSubmodelDescriptorsTx(ctx, tx, submodel.Id); err != nil {
 		return model.SubmodelDescriptor{}, err
 	}
 	submodel = descriptors.FillSubmodelDescriptorCreator(ctx, submodel)
@@ -244,7 +248,7 @@ func (p *PostgreSQLSMDatabase) InsertSubmodelDescriptorsInTransaction(
 	for _, descriptor := range submodels {
 		identifiers = append(identifiers, descriptor.Id)
 	}
-	if err := history.LockMutationsTx(ctx, tx, history.TableSubmodelDescriptor, identifiers); err != nil {
+	if err := descriptors.LockSubmodelDescriptorsTx(ctx, tx, identifiers...); err != nil {
 		return 0, err
 	}
 
@@ -305,17 +309,13 @@ func loadAuthorizedSubmodelDescriptorEvidenceSnapshotTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	submodelID string,
-	allowNotFound bool,
 ) (map[string]any, error) {
 	if !history.ActiveConfig().EvidenceEnabled {
 		return nil, nil
 	}
-	if err := history.LockMutationTx(ctx, tx, history.TableSubmodelDescriptor, submodelID); err != nil {
-		return nil, err
-	}
 	if !descriptors.CanSkipUpdateReadback(ctx) {
 		if _, err := descriptors.GetSubmodelDescriptorByID(ctx, tx, submodelID); err != nil {
-			if allowNotFound && common.IsErrNotFound(err) {
+			if common.IsErrNotFound(err) {
 				return nil, nil
 			}
 			return nil, err
@@ -323,7 +323,7 @@ func loadAuthorizedSubmodelDescriptorEvidenceSnapshotTx(
 	}
 	snapshot, err := loadSubmodelDescriptorHistorySnapshotAfterMutationLockTx(ctx, tx, submodelID)
 	if err != nil {
-		if allowNotFound && common.IsErrNotFound(err) {
+		if common.IsErrNotFound(err) {
 			return nil, nil
 		}
 		return nil, err
@@ -331,51 +331,49 @@ func loadAuthorizedSubmodelDescriptorEvidenceSnapshotTx(
 	return snapshot, nil
 }
 
-// ReplaceSubmodelDescriptor replaces a global Submodel Descriptor (no AAS association).
-func (p *PostgreSQLSMDatabase) ReplaceSubmodelDescriptor(
+// PutSubmodelDescriptor creates a global Submodel Descriptor or replaces the
+// existing one. It decides under the descriptor lock, so concurrent writers of
+// the same identifier cannot change the outcome.
+//
+// Parameters:
+//   - ctx: Request context carrying configuration and security data.
+//   - submodel: Global submodel descriptor to store.
+//
+// Returns:
+//   - model.SubmodelDescriptor: Created descriptor; empty after a replacement.
+//   - bool: True when the descriptor was created.
+//   - error: Not found when access rules hide the existing descriptor, or a write error.
+func (p *PostgreSQLSMDatabase) PutSubmodelDescriptor(
 	ctx context.Context,
 	submodel model.SubmodelDescriptor,
-) (model.SubmodelDescriptor, error) {
-	var result model.SubmodelDescriptor
-	err := common.ExecuteInTransaction(p.writerDB, "SMREG-REPLACESMDESC-STARTTX", "SMREG-REPLACESMDESC-COMMITTX", func(tx *sql.Tx) error {
-		previousSnapshot, snapshotErr := loadAuthorizedSubmodelDescriptorEvidenceSnapshotTx(ctx, tx, submodel.Id, false)
-		if snapshotErr != nil {
-			return snapshotErr
+) (model.SubmodelDescriptor, bool, error) {
+	var stored model.SubmodelDescriptor
+	created := false
+	err := common.ExecuteInTransaction(p.writerDB, "SMREG-PUTSMDESC-STARTTX", "SMREG-PUTSMDESC-COMMITTX", func(tx *sql.Tx) error {
+		if err := descriptors.LockSubmodelDescriptorsTx(ctx, tx, submodel.Id); err != nil {
+			return err
 		}
-		descriptorID, err := descriptors.LockGlobalSubmodelDescriptorForUpdateTx(ctx, tx, submodel.Id)
+		existing, err := p.ExistingSubmodelDescriptorIDsInTransaction(ctx, tx, []string{submodel.Id})
 		if err != nil {
 			return err
 		}
-		previous, err := loadSubmodelDescriptorForUpdateTx(ctx, tx, submodel.Id)
+		enforceFormula, err := auth.ShouldEnforceFormula(ctx)
 		if err != nil {
 			return err
 		}
-		changed, err := descriptors.UpdateGlobalSubmodelDescriptorTx(ctx, tx, descriptorID, previous, submodel)
-		if err != nil {
-			return err
+		_, exists := existing[submodel.Id]
+		writeCtx := ctx
+		if enforceFormula {
+			writeCtx = auth.SelectPutFormulaByExistence(ctx, exists)
 		}
-		stored := previous
-		if changed {
-			stored = submodel
-			if !descriptors.CanSkipUpdateReadback(ctx) || history.MutationRecordingEnabled() {
-				stored, err = descriptors.GetSubmodelDescriptorByID(ctx, tx, submodel.Id)
-				if err != nil {
-					return err
-				}
-			}
+		if exists {
+			return p.UpsertSubmodelDescriptorInTransaction(writeCtx, tx, submodel)
 		}
-		if history.MutationRecordingEnabled() {
-			if err = appendSubmodelDescriptorHistoryTx(ctx, tx, stored, previousSnapshot, history.ChangeUpdated, false); err != nil {
-				return err
-			}
-		}
-		result = stored
-		return nil
+		created = true
+		stored, err = p.InsertSubmodelDescriptorInTransaction(writeCtx, tx, submodel)
+		return err
 	})
-	if err != nil {
-		return model.SubmodelDescriptor{}, err
-	}
-	return result, nil
+	return stored, created, err
 }
 
 // UpsertSubmodelDescriptorInTransaction replaces an existing global submodel
@@ -389,15 +387,15 @@ func (p *PostgreSQLSMDatabase) UpsertSubmodelDescriptorInTransaction(
 		return common.NewInternalServerError("SMREG-UPSERTSMDESC-NILTX transaction must not be nil")
 	}
 
-	previousSnapshot, err := loadAuthorizedSubmodelDescriptorEvidenceSnapshotTx(ctx, tx, submodel.Id, true)
+	if err := descriptors.LockSubmodelDescriptorsTx(ctx, tx, submodel.Id); err != nil {
+		return err
+	}
+	previousSnapshot, err := loadAuthorizedSubmodelDescriptorEvidenceSnapshotTx(ctx, tx, submodel.Id)
 	if err != nil {
 		return err
 	}
-	if err := lockSubmodelDescriptorUpsertTx(ctx, tx, submodel.Id); err != nil {
-		return err
-	}
 
-	created := false
+	created, changed := false, false
 	var stored model.SubmodelDescriptor
 	descriptorID, lockErr := descriptors.LockGlobalSubmodelDescriptorForUpdateTx(ctx, tx, submodel.Id)
 	switch {
@@ -406,9 +404,9 @@ func (p *PostgreSQLSMDatabase) UpsertSubmodelDescriptorInTransaction(
 		if getErr != nil {
 			return getErr
 		}
-		changed, updateErr := descriptors.UpdateGlobalSubmodelDescriptorTx(ctx, tx, descriptorID, previous, submodel)
-		if updateErr != nil {
-			return updateErr
+		changed, err = descriptors.UpdateGlobalSubmodelDescriptorTx(ctx, tx, descriptorID, previous, submodel)
+		if err != nil {
+			return err
 		}
 		stored = previous
 		if changed {
@@ -429,7 +427,7 @@ func (p *PostgreSQLSMDatabase) UpsertSubmodelDescriptorInTransaction(
 	if created {
 		canSkipReadback = descriptors.CanSkipCreateReadback(ctx)
 	}
-	if !canSkipReadback || history.MutationRecordingEnabled() {
+	if (created || changed) && (!canSkipReadback || history.MutationRecordingEnabled()) {
 		stored, err = descriptors.GetSubmodelDescriptorByID(ctx, tx, submodel.Id)
 		if err != nil {
 			return err
@@ -443,26 +441,6 @@ func (p *PostgreSQLSMDatabase) UpsertSubmodelDescriptorInTransaction(
 		return appendSubmodelDescriptorHistoryTx(ctx, tx, stored, previousSnapshot, changeType, false)
 	}
 	return nil
-}
-
-func lockSubmodelDescriptorUpsertTx(ctx context.Context, tx *sql.Tx, submodelID string) error {
-	sqlStr, args, err := buildSubmodelDescriptorUpsertLockSQL(submodelID)
-	if err != nil {
-		return common.NewInternalServerError("SMREG-LOCKSMDESCUPSERT-BUILDSQL " + err.Error())
-	}
-
-	if _, err = tx.ExecContext(ctx, sqlStr, args...); err != nil {
-		return common.NewInternalServerError("SMREG-LOCKSMDESCUPSERT-EXECSQL " + err.Error())
-	}
-	return nil
-}
-
-func buildSubmodelDescriptorUpsertLockSQL(submodelID string) (string, []any, error) {
-	return goqu.
-		Dialect(common.Dialect).
-		Select(goqu.Func("pg_advisory_xact_lock", goqu.Func("hashtextextended", "submodel_descriptor:"+submodelID, int64(0)))).
-		Prepared(true).
-		ToSQL()
 }
 
 // GetSubmodelDescriptorByID returns a global Submodel Descriptor by its id.
@@ -498,21 +476,7 @@ func (p *PostgreSQLSMDatabase) DeleteSubmodelDescriptorByID(
 	submodelID string,
 ) error {
 	return common.ExecuteInTransaction(p.writerDB, "SMREG-DELSMDESC-STARTTX", "SMREG-DELSMDESC-COMMITTX", func(tx *sql.Tx) error {
-		if !history.MutationRecordingEnabled() && descriptors.CanSkipDeleteReadback(ctx) {
-			return descriptors.DeleteSubmodelDescriptorByIDTx(ctx, tx, submodelID)
-		}
-		previousSnapshot, err := loadSubmodelDescriptorHistorySnapshotBeforeMutationTx(ctx, tx, submodelID)
-		if err != nil {
-			return err
-		}
-		existing, err := descriptors.GetSubmodelDescriptorByID(ctx, tx, submodelID)
-		if err != nil {
-			return err
-		}
-		if err = descriptors.DeleteSubmodelDescriptorByIDTx(ctx, tx, submodelID); err != nil {
-			return err
-		}
-		return appendSubmodelDescriptorHistoryTx(ctx, tx, existing, previousSnapshot, history.ChangeDeleted, true)
+		return p.DeleteSubmodelDescriptorByIDInTransaction(ctx, tx, submodelID)
 	})
 }
 
@@ -525,6 +489,9 @@ func (p *PostgreSQLSMDatabase) DeleteSubmodelDescriptorByIDInTransaction(
 ) error {
 	if tx == nil {
 		return common.NewInternalServerError("SMREG-DELSMDESC-NILTX transaction must not be nil")
+	}
+	if err := descriptors.LockSubmodelDescriptorsTx(ctx, tx, submodelID); err != nil {
+		return err
 	}
 	if !history.MutationRecordingEnabled() && descriptors.CanSkipDeleteReadback(ctx) {
 		return descriptors.DeleteSubmodelDescriptorByIDTx(ctx, tx, submodelID)
@@ -567,7 +534,7 @@ func (p *PostgreSQLSMDatabase) DeleteSubmodelDescriptorsByIDsInTransaction(
 	if len(submodelIDs) == 0 {
 		return -1, nil
 	}
-	if err := history.LockMutationsTx(ctx, tx, history.TableSubmodelDescriptor, submodelIDs); err != nil {
+	if err := descriptors.LockSubmodelDescriptorsTx(ctx, tx, submodelIDs...); err != nil {
 		return 0, err
 	}
 
