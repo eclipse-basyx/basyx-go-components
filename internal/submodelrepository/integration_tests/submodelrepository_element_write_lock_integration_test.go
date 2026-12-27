@@ -144,6 +144,50 @@ func TestPutSubmodelElementReplacesConcurrentlyPostedElement(t *testing.T) {
 	}
 }
 
+// A PATCH that starts while another element write is uncommitted must merge into
+// the committed result of that write, not into the state it replaced.
+func TestPatchSubmodelElementKeepsOverlappingElementWrite(t *testing.T) {
+	property := reconciliationTestProperty("PropX", "9")
+	property["category"] = "PARAMETER"
+	writes := []struct {
+		name    string
+		method  string
+		path    string
+		payload any
+	}{
+		{"Put", http.MethodPut, "/PropX", property},
+		{"Patch", http.MethodPatch, "/PropX", property},
+		{"PatchMetadata", http.MethodPatch, "/PropX/$metadata", map[string]any{"modelType": "Property", "category": "PARAMETER"}},
+	}
+	for _, baseURL := range propertyPatchEndpoints() {
+		for _, write := range writes {
+			t.Run(baseURL+"/"+write.name, func(t *testing.T) {
+				fixture := newElementReconciliationFixture(t, "element-patch-merge", reconciliationTestProperty("PropX", "1"))
+				endpoint := baseURL + "/submodels/" + common.EncodeString(fixture.submodelID) + "/submodel-elements"
+				release := lockPropertyRow(t, fixture, "PropX")
+
+				overlappingWrite := sendInBackground(write.method, endpoint+write.path, write.payload)
+				testenv.WaitForLockWaiters(t, fixture.db, 1)
+				patch := sendInBackground(http.MethodPatch, endpoint+"/PropX", map[string]any{
+					"modelType": "Property", "idShort": "PropX", "valueType": "xs:string",
+					"description": []any{map[string]any{"language": "en", "text": "patched"}},
+				})
+				testenv.WaitForLockWaiters(t, fixture.db, 2)
+				release()
+
+				requireWriteStatus(t, overlappingWrite, http.StatusNoContent)
+				requireWriteStatus(t, patch, http.StatusNoContent)
+				element := fixture.element("PropX")
+				require.Equal(t, "PARAMETER", element["category"])
+				require.NotEmpty(t, element["description"])
+				if write.path == "/PropX" {
+					require.Equal(t, "9", element["value"])
+				}
+			})
+		}
+	}
+}
+
 func elementWriteLockElements(propY string) []any {
 	return []any{
 		reconciliationTestProperty("PropX", "1"),

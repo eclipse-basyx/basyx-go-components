@@ -1,0 +1,7 @@
+kind: fixed
+body: PATCH of a submodel element no longer reverts fields such as category or description that another client changes at the same time. It now merges the request into the latest stored element.
+time: 2026-12-27T12:05:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: 1033
+    SecurityImpact: None.

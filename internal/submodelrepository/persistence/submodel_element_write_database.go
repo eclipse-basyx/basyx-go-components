@@ -803,18 +803,23 @@ func (s *SubmodelDatabase) ensureSubmodelElementCanBeDeleted(ctx context.Context
 	return nil
 }
 
-// UpdateSubmodelElement updates a submodel element and checks ABAC access on old and new state when ABAC is enabled.
+// PatchSubmodelElement replaces a submodel element with the result of merge and
+// checks ABAC access on old and new state when ABAC is enabled. merge receives
+// the stored element after the Submodel is locked, so it cannot miss an
+// overlapping write.
 // Before the transaction commits, the persisted element, or the enclosing list of a
 // list member, is verified according to the configured verification mode.
-func (s *SubmodelDatabase) UpdateSubmodelElement(ctx context.Context, submodelID string, idShortOrPath string, submodelElement types.ISubmodelElement, isPut bool) (err error) {
-	if err = requireChildSubmodelElementIDShorts(submodelElement, "SMREPO-UPDSME"); err != nil {
-		return err
-	}
+func (s *SubmodelDatabase) PatchSubmodelElement(ctx context.Context, submodelID string, idShortOrPath string, level string, merge func(types.ISubmodelElement) (types.ISubmodelElement, error)) (err error) {
 	tx, cleanup, err := common.StartTransaction(s.db)
 	if err != nil {
 		return err
 	}
 	defer cleanup(&err)
+
+	submodelElement, err := s.mergeLockedSubmodelElementTx(ctx, tx, submodelID, idShortOrPath, level, merge)
+	if err != nil {
+		return err
+	}
 
 	shouldEnforce, enforceErr := shouldEnforceFormula(ctx, "SMREPO-UPDSME-SHOULDENFORCE")
 	if enforceErr != nil {
@@ -831,15 +836,12 @@ func (s *SubmodelDatabase) UpdateSubmodelElement(ctx context.Context, submodelID
 		return err
 	}
 
-	if err = s.lockSubmodelForListVerificationTx(ctx, tx, submodelID, idShortOrPath, submodelElement); err != nil {
-		return err
-	}
-	err = s.updateSubmodelElementInTransaction(ctx, tx, submodelID, idShortOrPath, submodelElement, isPut)
+	err = s.updateSubmodelElementInTransaction(ctx, tx, submodelID, idShortOrPath, submodelElement, false)
 	if err != nil {
 		return err
 	}
 
-	updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, isPut)
+	updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, false)
 	if shouldEnforce {
 		if err = s.ensureUpdatedSubmodelElementIsVisible(ctx, tx, submodelID, updatedPath); err != nil {
 			return err
@@ -858,6 +860,28 @@ func (s *SubmodelDatabase) UpdateSubmodelElement(ctx context.Context, submodelID
 	}
 
 	return common.CommitTransaction(tx)
+}
+
+func (s *SubmodelDatabase) mergeLockedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, idShortOrPath string, level string, merge func(types.ISubmodelElement) (types.ISubmodelElement, error)) (types.ISubmodelElement, error) {
+	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodelID); err != nil {
+		return nil, err
+	}
+	if _, err := lockSubmodelForChildReconciliationTx(ctx, tx, submodelID); err != nil {
+		return nil, err
+	}
+	mergeCtx, err := auth.ContextWithoutFragmentFilters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := submodelelements.GetSubmodelElementByIDShortOrPathTx(mergeCtx, tx, submodelID, idShortOrPath, true, level)
+	if err != nil {
+		return nil, err
+	}
+	merged, err := merge(existing)
+	if err != nil {
+		return nil, err
+	}
+	return merged, requireChildSubmodelElementIDShorts(merged, "SMREPO-UPDSME")
 }
 
 func (s *SubmodelDatabase) verifyUpdatedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, updatedPath string, submodelElement types.ISubmodelElement) error {
@@ -919,22 +943,6 @@ func attachToEnclosingListTx(ctx context.Context, tx *sql.Tx, submodelID string,
 	}
 	enclosingList.SetValue([]types.ISubmodelElement{member})
 	return enclosingList, nil
-}
-
-// lockSubmodelForListVerificationTx serializes writes whose verification relates a
-// SubmodelElementList and its members, so neither is verified against the other's
-// stale state. It takes the Submodel lock that child reconciliation takes, before
-// any element row is locked, to keep the submodel-before-element lock order of
-// all element writes.
-func (s *SubmodelDatabase) lockSubmodelForListVerificationTx(ctx context.Context, tx *sql.Tx, submodelID string, path string, submodelElement types.ISubmodelElement) error {
-	if !s.verificationEnabled() {
-		return nil
-	}
-	if _, isListMember := submodelelements.EnclosingListPath(path); !isListMember && !isSubmodelElementList(submodelElement) {
-		return nil
-	}
-	_, err := lockSubmodelForChildReconciliationTx(ctx, tx, submodelID)
-	return err
 }
 
 func isSubmodelElementList(submodelElement types.ISubmodelElement) bool {
