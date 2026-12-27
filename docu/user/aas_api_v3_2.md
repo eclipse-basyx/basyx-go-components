@@ -372,6 +372,14 @@ stored children: missing children are deleted, changed children are updated in
 place, and new children are inserted. A `PATCH` without these fields, including
 a `$metadata` `PATCH`, leaves the children untouched.
 
+A `PATCH` of a Submodel or a SubmodelElement keeps omitted fields and clears
+optional fields that are `null`. A `null` child field, such as `value` of a
+SubmodelElementCollection, removes all children. A `null` `value` of a File
+also releases its attachment. The AAS specification does not define `null` in a
+`PATCH`; this follows JSON Merge Patch (RFC 7396). A `null` required field
+returns `400 Bad Request`, and so does a `null` `entityType` of an Entity. A
+`PATCH` never changes the `idShort` of a SubmodelElement.
+
 ## Value-Only Serialization
 
 `$value` endpoints use the JSON types of the IDTA-01001 ValueOnly mapping.

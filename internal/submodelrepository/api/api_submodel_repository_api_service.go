@@ -237,6 +237,34 @@ func mergeSubmodelElementPatch(base map[string]any, patch map[string]any) map[st
 	return merged
 }
 
+// mergeClearingSubmodelElementPatch returns the complete patched element, because
+// persistence cannot tell a cleared field from an omitted one. Child elements
+// are only included when the patch sets them. A PATCH never renames the element.
+func mergeClearingSubmodelElementPatch(base map[string]any, patch map[string]any) map[string]any {
+	merged := common.MergeMetadataPatch(base, patch)
+	delete(merged, "idShort")
+	if idShort, hasIDShort := base["idShort"]; hasIDShort {
+		merged["idShort"] = idShort
+	}
+	modelTypeName, _ := merged["modelType"].(string)
+	modelType, _ := stringification.ModelTypeFromString(modelTypeName)
+	if field, isContainer := submodelelements.ChildElementField(modelType); isContainer {
+		if children, patched := patch[field]; patched && children == nil {
+			merged[field] = []any{}
+		}
+	}
+	return merged
+}
+
+func hasNullField(patch map[string]any) bool {
+	for _, value := range patch {
+		if value == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // storedOnlyUnlessPatchedFields returns the fields that persistence keeps
 // unchanged when a PATCH omits them.
 func storedOnlyUnlessPatchedFields(element map[string]any) []string {
@@ -1144,6 +1172,7 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelByID(ctx context.Context,
 		return newAPIErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelData"), nil
 	}
 
+	common.RestorePatchNullFields(ctx, patchJSON)
 	_, patchIncludesSubmodelElements := patchJSON["submodelElements"]
 
 	err := s.submodelBackend.MergePatchSubmodel(ctx, decodedIdentifier, patchJSON, !patchIncludesSubmodelElements)
@@ -1830,12 +1859,22 @@ func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathSubmodelRepo
 		return newAPIErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelElementData"), nil
 	}
 
-	err := s.submodelBackend.PatchSubmodelElement(ctx, decodedSubmodelIdentifier, idShortPath, func(existing types.ISubmodelElement) (types.ISubmodelElement, error) {
+	common.RestorePatchNullFields(ctx, patchJSON)
+	if entityType, patched := patchJSON["entityType"]; patched && entityType == nil && patchJSON["modelType"] == "Entity" {
+		// The database schema requires an entityType.
+		return newAPIErrorResponse(errors.New("SMREPO-PATCHSME-CLEARENTITYTYPE entityType must not be null"), http.StatusBadRequest, operation, "BadRequest"), nil
+	}
+	mergePatch, clearsFields := mergeSubmodelElementPatch, hasNullField(patchJSON)
+	if clearsFields {
+		mergePatch = mergeClearingSubmodelElementPatch
+	}
+
+	err := s.submodelBackend.PatchSubmodelElement(ctx, decodedSubmodelIdentifier, idShortPath, clearsFields, func(existing types.ISubmodelElement) (types.ISubmodelElement, error) {
 		existingJSON, existingJSONErr := jsonization.ToJsonable(existing)
 		if existingJSONErr != nil {
 			return nil, common.NewInternalServerError("SMREPO-PATCHSME-EXISTINGTOJSON " + existingJSONErr.Error())
 		}
-		merged, mergedErr := jsonization.SubmodelElementFromJsonable(mergeSubmodelElementPatch(existingJSON, patchJSON))
+		merged, mergedErr := jsonization.SubmodelElementFromJsonable(mergePatch(existingJSON, patchJSON))
 		if mergedErr != nil {
 			return nil, common.NewErrBadRequest("SMREPO-PATCHSME-MERGEDFROMJSON " + mergedErr.Error())
 		}

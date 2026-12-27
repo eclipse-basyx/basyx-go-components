@@ -40,6 +40,7 @@ type metadataPatchContextKey string
 const (
 	submodelMetadataPatchContextKey        metadataPatchContextKey = "submodelMetadataPatch"
 	submodelElementMetadataPatchContextKey metadataPatchContextKey = "submodelElementMetadataPatch"
+	patchNullFieldsContextKey              metadataPatchContextKey = "patchNullFields"
 )
 
 func parseStringField(raw any, field string) (string, error) {
@@ -257,6 +258,44 @@ func MergeMetadataPatch(base, patch map[string]any) map[string]any {
 		}
 	}
 	return merged
+}
+
+// WithPatchNullFields stores which object fields of a PATCH payload are null.
+// Call it before NormalizePayloadNullFields removes them.
+func WithPatchNullFields(ctx context.Context, payload any) context.Context {
+	fields, isObject := payload.(map[string]any)
+	if !isObject {
+		return ctx
+	}
+	return context.WithValue(ctx, patchNullFieldsContextKey, onlyNullFields(fields))
+}
+
+// RestorePatchNullFields adds the null fields stored by WithPatchNullFields to patch.
+func RestorePatchNullFields(ctx context.Context, patch map[string]any) {
+	nullFields, _ := ctx.Value(patchNullFieldsContextKey).(map[string]any)
+	addNullFields(patch, nullFields)
+}
+
+func onlyNullFields(payload map[string]any) map[string]any {
+	nullFields := map[string]any{}
+	for key, value := range payload {
+		if value == nil {
+			nullFields[key] = nil
+		} else if object, isObject := value.(map[string]any); isObject {
+			nullFields[key] = onlyNullFields(object)
+		}
+	}
+	return nullFields
+}
+
+func addNullFields(patch, nullFields map[string]any) {
+	for key, value := range nullFields {
+		if value == nil {
+			patch[key] = nil
+		} else if object, isObject := patch[key].(map[string]any); isObject {
+			addNullFields(object, value.(map[string]any))
+		}
+	}
 }
 
 // WithSubmodelMetadataPatch stores raw metadata PATCH payload in the context.

@@ -245,6 +245,33 @@ func TestSubmodelPatchOutsideFormulaIsForbidden(t *testing.T) {
 	}
 }
 
+func TestPatchNullClearsFieldsWithRegistrySync(t *testing.T) {
+	admin, _ := superpathTestTokens(t)
+	id := fmt.Sprintf("urn:test:patch-null:%d", time.Now().UnixNano())
+	installEnvironmentRules(t, admin)
+	submodelPath := "/submodels/" + common.EncodeString(id)
+	const element = "/submodel-elements/Public"
+	for _, path := range []string{submodelPath, superpathPath(id)} {
+		t.Run(path, func(t *testing.T) {
+			requireEnvironmentUpload(t, admin, environmentFixture(id, "Product"), http.StatusOK)
+
+			status, response := runSuperpathRequest(t, http.MethodPatch, path+element, `{"modelType":"Property","idShort":"Public","valueType":"xs:string","value":null}`, "", admin)
+			require.Equal(t, http.StatusNoContent, status, response)
+			_, response = runSuperpathRequest(t, http.MethodGet, submodelPath, "", "", admin)
+			require.NotContains(t, response, "public-value")
+			require.Contains(t, response, "secret-value")
+
+			status, response = runSuperpathRequest(t, http.MethodPatch, path, fmt.Sprintf(`{"modelType":"Submodel","id":%q,"semanticId":null}`, id), "", admin)
+			require.Equal(t, http.StatusNoContent, status, response)
+			for _, resource := range []string{submodelPath, "/submodel-descriptors/" + common.EncodeString(id)} {
+				status, response = runSuperpathRequest(t, http.MethodGet, resource, "", "", admin)
+				require.Equal(t, http.StatusOK, status, response)
+				require.NotContains(t, response, "semanticId")
+			}
+		})
+	}
+}
+
 func superpathTestTokens(t *testing.T) (string, string) {
 	t.Helper()
 	provider := testenv.NewPasswordGrantTokenProvider(testKeycloakTokenURL, "basyx-ui", 10*time.Second)

@@ -954,6 +954,7 @@ func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelByID(w http.ResponseWr
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
+	ctx := common.WithPatchNullFields(r.Context(), jsonable)
 	common.NormalizePayloadNullFields(jsonable)
 	submodelParam, err := aasjsonization.SubmodelFromJsonable(jsonable)
 	if err != nil {
@@ -969,7 +970,7 @@ func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelByID(w http.ResponseWr
 		param := "core"
 		levelParam = param
 	}
-	result, err := c.service.PatchSubmodelByID(r.Context(), submodelIdentifierParam, submodelParam, levelParam)
+	result, err := c.service.PatchSubmodelByID(ctx, submodelIdentifierParam, submodelParam, levelParam)
 	// If an error occurred, encode the error with the status code
 	if err != nil {
 		c.errorHandler(w, r, err, &result)
@@ -1712,6 +1713,7 @@ func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelElementByPathSubmodelR
 	}
 
 	// Use SDK's jsonization to deserialize into proper SDK type
+	ctx := common.WithPatchNullFields(r.Context(), jsonable)
 	common.NormalizePayloadNullFields(jsonable)
 	submodelElementParam, err := aasjsonization.SubmodelElementFromJsonable(jsonable)
 	if err != nil {
@@ -1741,7 +1743,7 @@ func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelElementByPathSubmodelR
 		param := "core"
 		levelParam = param
 	}
-	result, err := c.service.PatchSubmodelElementByPathSubmodelRepo(r.Context(), submodelIdentifierParam, idShortPathParam, submodelElementParam, levelParam)
+	result, err := c.service.PatchSubmodelElementByPathSubmodelRepo(ctx, submodelIdentifierParam, idShortPathParam, submodelElementParam, levelParam)
 	// If an error occurred, encode the error with the status code
 	if err != nil {
 		c.errorHandler(w, r, err, &result)

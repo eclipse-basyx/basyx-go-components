@@ -359,6 +359,7 @@ func (s *CustomSubmodelRepositoryService) PatchSubmodelByID(ctx context.Context,
 		return newSubmodelRepoErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelData"), nil
 	}
 
+	common.RestorePatchNullFields(ctx, patchJSON)
 	_, patchIncludesSubmodelElements := patchJSON["submodelElements"]
 	err := s.ExecuteInTransaction(func(tx *sql.Tx) error {
 		mergedSubmodel, patchErr := s.persistence.SubmodelRepository.MergePatchSubmodelInTransaction(ctx, tx, decodedIdentifier, patchJSON, !patchIncludesSubmodelElements)

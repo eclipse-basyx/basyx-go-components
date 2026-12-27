@@ -421,7 +421,7 @@ func (h *idShortHarness) checkPatch(t *testing.T, testCase idShortPatchCase) {
 		payload["submodelElements"] = []any{map[string]any{"modelType": "Property", "idShort": "Reading", "valueType": "xs:string", "value": "updated"}}
 	}
 	expected := testCase.previous
-	if testCase.value != nil || (testCase.null && testCase.variant == "metadata") {
+	if testCase.value != nil || testCase.null {
 		expected = testCase.value
 	}
 	status := http.StatusNoContent

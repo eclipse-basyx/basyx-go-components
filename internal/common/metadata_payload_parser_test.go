@@ -25,7 +25,11 @@
 
 package common
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
 
 func TestParseSubmodelMetadataPayload_AllowsNullOptionalFields(t *testing.T) {
 	_, err := ParseSubmodelMetadataPayload(map[string]any{
@@ -120,4 +124,21 @@ func TestParseSubmodelElementMetadataPayload_RejectsInvalidTypeSpecificValues(t 
 			t.Fatalf("expected payload %v to be rejected", payload)
 		}
 	}
+}
+
+func TestPatchNullFieldsSurviveNormalization(t *testing.T) {
+	payload := map[string]any{
+		"value":      nil,
+		"semanticId": map[string]any{"type": "ExternalReference", "referredSemanticId": nil},
+		"qualifiers": []any{map[string]any{"type": "q", "value": nil}},
+	}
+	ctx := WithPatchNullFields(t.Context(), payload)
+	NormalizePayloadNullFields(payload)
+	RestorePatchNullFields(ctx, payload)
+
+	require.Equal(t, map[string]any{
+		"value":      nil,
+		"semanticId": map[string]any{"type": "ExternalReference", "referredSemanticId": nil},
+		"qualifiers": []any{map[string]any{"type": "q"}},
+	}, payload)
 }
