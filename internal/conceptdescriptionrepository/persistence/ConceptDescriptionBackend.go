@@ -432,7 +432,7 @@ func (b *ConceptDescriptionBackend) CreateConceptDescription(ctx context.Context
 		return common.NewInternalServerError("CDREPO-CRTCD-STARTTX " + err.Error())
 	}
 	defer cleanup(&err)
-	if err = history.LockMutationTx(ctx, tx, history.TableConcept, cd.ID()); err != nil {
+	if err = history.AcquireMutationLocksTx(ctx, tx, history.TableConcept, []string{cd.ID()}); err != nil {
 		return err
 	}
 
@@ -767,7 +767,7 @@ func (b *ConceptDescriptionBackend) validateConceptDescriptionPut(id string, cd 
 }
 
 func (b *ConceptDescriptionBackend) putConceptDescriptionInTx(ctx context.Context, tx *sql.Tx, id string, cd types.IConceptDescription) (bool, error) {
-	if err := history.LockMutationTx(ctx, tx, history.TableConcept, id); err != nil {
+	if err := history.AcquireMutationLocksTx(ctx, tx, history.TableConcept, []string{id}); err != nil {
 		return false, err
 	}
 
