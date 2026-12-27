@@ -32,6 +32,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -111,6 +112,42 @@ func TestConcurrentUploadsOfSubmodelsEmbeddedInTheSameShellDescriptorsInOpposite
 	for _, shellID := range []string{"urn:basyx:integration:concurrent-descriptor:shell:a", "urn:basyx:integration:concurrent-descriptor:shell:b"} {
 		descriptor := readAtomicUploadResource(t, "/shell-descriptors/"+encodeAtomicUploadID(shellID))
 		require.Contains(t, descriptor, fmt.Sprintf("Round%d", concurrentUploadRounds-1))
+	}
+}
+
+func TestConcurrentUploadAndBulkPutOfTheSameSubmodelDescriptorsSucceed(t *testing.T) {
+	resetDatabaseForUploadIT(t, uploadIntegrationDSN)
+	identifiers := concurrentIdentifiers("urn:basyx:integration:concurrent-bulk:submodel", 8)
+	slices.Reverse(identifiers)
+	descriptors := make([]any, 0, len(identifiers))
+	for _, identifier := range identifiers {
+		descriptors = append(descriptors, map[string]any{
+			"id": identifier,
+			"endpoints": []any{map[string]any{
+				"interface":           "SUBMODEL-3.0",
+				"protocolInformation": map[string]any{"href": "http://localhost/bulk", "endpointProtocol": "HTTP"},
+			}},
+		})
+	}
+
+	for round := range concurrentUploadRounds {
+		content := concurrentEnvironment(t, nil, concurrentSubmodels(identifiers, fmt.Sprintf("Round%d", round), nil))
+		upload := make(chan concurrentUploadResult, 1)
+		go func() {
+			upload <- postConcurrentUpload(concurrentUpload{content: content, fileName: "concurrent-bulk.json"})
+		}()
+		handles := make([]string, 0, 20)
+		for range 20 {
+			handles = append(handles, startAASEnvBulkAndReadHandle(t, http.MethodPut, "/bulk/submodel-descriptors", descriptors))
+			time.Sleep(5 * time.Millisecond)
+		}
+		result := <-upload
+		require.NoError(t, result.err)
+		require.Equal(t, http.StatusOK, result.status, result.body)
+		for _, handle := range handles {
+			awaitAASEnvBulkStatusRedirect(t, handle)
+			assertAASEnvBulkResultStatus(t, handle, http.StatusNoContent)
+		}
 	}
 }
 

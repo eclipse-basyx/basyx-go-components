@@ -40,6 +40,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -445,12 +446,19 @@ func (s *UploadAPIService) storeEnvironmentConceptDescriptions(ctx context.Conte
 	return nil
 }
 
+// storeEnvironmentSubmodels stores the Submodels in identifier order. Each one
+// is written before its synchronized descriptor, as in single Submodel writes,
+// and the descriptors are locked in the order that bulk descriptor writes use.
 func (s *UploadAPIService) storeEnvironmentSubmodels(ctx context.Context, tx *sql.Tx, submodels []aastypes.ISubmodel) error {
 	ctx, err := auth.EnvironmentResourceContext(ctx, auth.SemanticResourceSM)
 	if err != nil {
 		return err
 	}
-	for _, submodel := range submodels {
+	ordered := slices.Clone(submodels)
+	slices.SortStableFunc(ordered, func(left, right aastypes.ISubmodel) int {
+		return strings.Compare(left.ID(), right.ID())
+	})
+	for _, submodel := range ordered {
 		if err := s.storeEnvironmentSubmodel(ctx, tx, submodel); err != nil {
 			return fmt.Errorf("AASENV-PROCESSENV-PUTSM failed to store Submodel %q: %w", submodel.ID(), err)
 		}

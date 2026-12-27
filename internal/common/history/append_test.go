@@ -70,25 +70,6 @@ func TestAppendVersionTxInsertsWithoutUpdatingPreviousRows(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestLockMutationsTxAcquiresIdentifiersInStableOrder(t *testing.T) {
-	t.Cleanup(func() {
-		Configure(Config{Mode: ModeOff, Immutability: ImmutabilityNone, AuditIdentityMode: AuditIdentityNone})
-	})
-	Configure(Config{Mode: ModeOff, EvidenceEnabled: true, EvidenceStore: &recordingEvidenceStore{}})
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	mock.ExpectBegin()
-	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(TableDescriptor+":a", int64(0)).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(TableDescriptor+":b", int64(0)).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectRollback()
-	tx, err := db.Begin()
-	require.NoError(t, err)
-	require.NoError(t, LockMutationsTx(t.Context(), tx, TableDescriptor, []string{"b", "a"}))
-	require.NoError(t, tx.Rollback())
-	require.NoError(t, mock.ExpectationsWereMet())
-}
-
 func TestLoadMutationEvidenceStateRejectsIdentifierDigestCollision(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)

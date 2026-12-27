@@ -280,92 +280,48 @@ func (s *SubmodelRegistryAPIAPIService) PutSubmodelDescriptorById(ctx context.Co
 	}
 	submodelDescriptor.Id = decoded
 
-	shouldEnforceFormula, enforceErr := auth.ShouldEnforceFormula(ctx)
-	if enforceErr != nil {
-		slog.ErrorContext(ctx, "authorization enforcement check failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-CHECKENFORCEMENT", "error", enforceErr, "component", componentName)
-		return common.NewErrorResponse(
-			enforceErr, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorById", "ShouldEnforceFormula",
-		), enforceErr
-	}
-
-	if exists, chkErr := s.smRegistryBackend.ExistsSubmodelByID(auth.WithoutQueryFilter(ctx), submodelDescriptor.Id); chkErr != nil {
-		slog.ErrorContext(ctx, "submodel descriptor existence check failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-CHECKEXISTS", "error", chkErr, "component", componentName)
-		return common.NewErrorResponse(
-			chkErr, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorById", "Unhandled-Precheck",
-		), chkErr
-	} else {
-		if shouldEnforceFormula {
-			ctx = auth.SelectPutFormulaByExistence(ctx, exists)
-		}
-		if !exists {
-			result, err := s.smRegistryBackend.InsertSubmodelDescriptor(ctx, submodelDescriptor)
-			if err != nil {
-				switch {
-				case common.IsErrBadRequest(err):
-					slog.ErrorContext(ctx, "submodel descriptor validation failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-VALIDATE", "error", err, "component", componentName)
-					return common.NewErrorResponse(
-						err, http.StatusBadRequest, componentName, "InsertSubmodelDescriptor", "BadRequest",
-					), nil
-				case common.IsErrConflict(err):
-					slog.ErrorContext(ctx, "submodel descriptor creation conflict", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-CHECKCONFLICT", "error", err, "component", componentName)
-					return common.NewErrorResponse(
-						err, http.StatusConflict, componentName, "InsertSubmodelDescriptor", "Conflict",
-					), nil
-				case common.IsErrDenied(err):
-					slog.ErrorContext(ctx, "submodel descriptor creation denied", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-AUTHORIZE", "error", err, "component", componentName)
-					return common.NewErrorResponse(
-						err, http.StatusForbidden, componentName, "InsertSubmodelDescriptor", "Denied",
-					), nil
-				default:
-					slog.ErrorContext(ctx, "submodel descriptor creation failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-EXECUTE", "error", err, "component", componentName)
-					return common.NewErrorResponse(
-						err, http.StatusInternalServerError, componentName, "InsertSubmodelDescriptor", "Unhandled",
-					), err
-				}
-			}
-			j, toJsonErr := result.ToJsonable()
-			if toJsonErr != nil {
-				slog.ErrorContext(ctx, "submodel descriptor serialization failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-SERIALIZERESPONSE", "error", toJsonErr, "component", componentName, "result_id", result.Id)
-				return common.NewErrorResponse(
-					toJsonErr, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorById", "Unhandled-ToJsonable",
-				), toJsonErr
-			}
-			return model.Response(http.StatusCreated, j), nil
-		}
-	}
-
-	_, err = s.smRegistryBackend.ReplaceSubmodelDescriptor(ctx, submodelDescriptor)
+	result, created, err := s.smRegistryBackend.PutSubmodelDescriptor(ctx, submodelDescriptor)
 	if err != nil {
 		switch {
 		case common.IsErrBadRequest(err):
-			slog.ErrorContext(ctx, "submodel descriptor replacement validation failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-VALIDATE", "error", err, "component", componentName, "decoded", decoded)
+			slog.ErrorContext(ctx, "submodel descriptor write validation failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-VALIDATE", "error", err, "component", componentName, "decoded", decoded)
 			return common.NewErrorResponse(
 				err, http.StatusBadRequest, componentName, "PutSubmodelDescriptorById", "BadRequest",
 			), nil
 		case common.IsErrConflict(err):
-			slog.ErrorContext(ctx, "submodel descriptor replacement conflict", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-CHECKCONFLICT", "error", err, "component", componentName, "decoded", decoded)
+			slog.ErrorContext(ctx, "submodel descriptor write conflict", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-CHECKCONFLICT", "error", err, "component", componentName, "decoded", decoded)
 			return common.NewErrorResponse(
 				err, http.StatusConflict, componentName, "PutSubmodelDescriptorById", "Conflict",
 			), nil
 		case common.IsErrDenied(err):
-			slog.ErrorContext(ctx, "submodel descriptor replacement denied", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-AUTHORIZE", "error", err, "component", componentName, "decoded", decoded)
+			slog.ErrorContext(ctx, "submodel descriptor write denied", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-AUTHORIZE", "error", err, "component", componentName, "decoded", decoded)
 			return common.NewErrorResponse(
 				err, http.StatusForbidden, componentName, "PutSubmodelDescriptorById", "Denied",
 			), nil
 		case common.IsErrNotFound(err):
 			deniedErr := common.NewErrDenied("Submodel Descriptor access not allowed")
-			slog.ErrorContext(ctx, "submodel descriptor replacement denied", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-AUTHORIZE", "error", err, "component", componentName, "decoded", decoded)
+			slog.ErrorContext(ctx, "submodel descriptor write denied", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-AUTHORIZE", "error", err, "component", componentName, "decoded", decoded)
 			return common.NewErrorResponse(
 				deniedErr, http.StatusForbidden, componentName, "PutSubmodelDescriptorById", "Denied",
 			), nil
 		default:
-			slog.ErrorContext(ctx, "submodel descriptor replacement failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-EXECUTE", "error", err, "component", componentName, "decoded", decoded)
+			slog.ErrorContext(ctx, "submodel descriptor write failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-EXECUTE", "error", err, "component", componentName, "decoded", decoded)
 			return common.NewErrorResponse(
-				err, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorById", "Unhandled-Replace",
+				err, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorById", "Unhandled-Put",
 			), err
 		}
 	}
 
+	if created {
+		j, toJsonErr := result.ToJsonable()
+		if toJsonErr != nil {
+			slog.ErrorContext(ctx, "submodel descriptor serialization failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYID-SERIALIZERESPONSE", "error", toJsonErr, "component", componentName, "result_id", result.Id)
+			return common.NewErrorResponse(
+				toJsonErr, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorById", "Unhandled-ToJsonable",
+			), toJsonErr
+		}
+		return model.Response(http.StatusCreated, j), nil
+	}
 	return model.Response(http.StatusNoContent, nil), nil
 }
 

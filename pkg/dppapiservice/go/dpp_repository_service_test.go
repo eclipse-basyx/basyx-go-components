@@ -318,6 +318,10 @@ func (r *recordingSubmodelRegistry) DeleteSubmodelDescriptorByIDInTransaction(ct
 	return nil
 }
 
+func (r *recordingSubmodelRegistry) LockSubmodelDescriptorsInTransaction(context.Context, *sql.Tx, []string) error {
+	return nil
+}
+
 func (r *recordingSubmodelRegistry) record(ctx context.Context) {
 	r.calls++
 	r.discoverySettings = append(r.discoverySettings, discoveryIntegrationFromContext(ctx))
