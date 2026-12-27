@@ -183,6 +183,14 @@ func TestConcurrentUploadsReleasingSharedAttachmentContentInOppositeOrderSucceed
 // second one. The deletion releases the binary content before it updates the
 // descriptors, so the upload must lock the content before the descriptors too.
 func TestConcurrentUploadAndDeleteOfASharedSubmodelWithSharedAttachmentContentSucceed(t *testing.T) {
+	shellPath := "/shells/" + encodeAtomicUploadID(concurrentIdentifiers("urn:basyx:integration:concurrent-shared:shell", 1)[0])
+	for name, parentPath := range map[string]string{"Submodel": "", "SubmodelOfShell": shellPath} {
+		t.Run(name, func(t *testing.T) { requireUploadAndDeleteOfASharedSubmodelSucceed(t, parentPath) })
+	}
+}
+
+func requireUploadAndDeleteOfASharedSubmodelSucceed(t *testing.T, parentPath string) {
+	t.Helper()
 	resetDatabaseForUploadIT(t, uploadIntegrationDSN)
 	db, err := sql.Open("pgx", uploadIntegrationDSN)
 	require.NoError(t, err)
@@ -208,7 +216,7 @@ func TestConcurrentUploadAndDeleteOfASharedSubmodelWithSharedAttachmentContentSu
 
 	deleted := make(chan string, 1)
 	go func() {
-		endpoint := aasEnvBaseURL + "/shells/" + encodeAtomicUploadID(shellIDs[0]) + "/submodels/" + encodeAtomicUploadID(submodelIDs[0])
+		endpoint := aasEnvBaseURL + parentPath + "/submodels/" + encodeAtomicUploadID(submodelIDs[0])
 		deleteStatus, deleteBody, deleteErr := doAASEnvRawJSONRequest(http.MethodDelete, endpoint, nil)
 		deleted <- fmt.Sprintf("%d %v %s", deleteStatus, deleteErr, deleteBody)
 	}()

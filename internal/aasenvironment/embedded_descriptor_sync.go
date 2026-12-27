@@ -128,7 +128,8 @@ func (e embeddedDescriptorSync) syncDescriptor(ctx context.Context, tx *sql.Tx, 
 }
 
 // isInSync avoids a history entry for every Shell that shares the Submodel when
-// a write does not change its descriptor.
+// a write does not change its descriptor. It compares ToJsonable results, because
+// json.Marshal leaves out the values of the SDK types in a descriptor.
 func (e embeddedDescriptorSync) isInSync(embedded []commonmodel.SubmodelDescriptor) (bool, error) {
 	index := slices.IndexFunc(embedded, func(descriptor commonmodel.SubmodelDescriptor) bool {
 		return descriptor.Id == e.submodel.Id
@@ -136,7 +137,15 @@ func (e embeddedDescriptorSync) isInSync(embedded []commonmodel.SubmodelDescript
 	if e.remove || index < 0 {
 		return e.remove && index < 0, nil
 	}
-	return registrySyncDescriptorsEqual(embedded[index], e.submodel)
+	stored, err := embedded[index].ToJsonable()
+	if err != nil {
+		return false, common.NewInternalServerError("AASENV-ISINSYNC-STOREDTOJSON " + err.Error())
+	}
+	submitted, err := e.submodel.ToJsonable()
+	if err != nil {
+		return false, common.NewInternalServerError("AASENV-ISINSYNC-SUBMITTEDTOJSON " + err.Error())
+	}
+	return registrySyncDescriptorsEqual(stored, submitted)
 }
 
 // loadAASDescriptorForSync reads an AAS descriptor that the caller changes and

@@ -604,8 +604,15 @@ func TestRegistrySyncWritesNoDescriptorHistoryWithoutDescriptorChange(t *testing
 	sendRegistrySyncRequest(t, patch)
 	require.Equal(t, before, descriptorHistoryCount(t, db, overlap.shell, otherShell.shell))
 
-	sendRegistrySyncRequest(t, overlap.nested(http.MethodPatch, overlap.submodelX, http.StatusNoContent))
+	patch.payload = map[string]any{"modelType": "Submodel", "id": overlap.submodelX, "idShort": "old", "description": []any{
+		map[string]any{"language": "en", "text": "changed description"},
+	}}
+	sendRegistrySyncRequest(t, patch)
 	require.Equal(t, before+2, descriptorHistoryCount(t, db, overlap.shell, otherShell.shell))
+	for _, shell := range []string{overlap.shell, otherShell.shell} {
+		_, body, _ := doAASEnvRequest(t, aasEnvNoRedirectClient, http.MethodGet, aasEnvBaseURL+"/shell-descriptors/"+encodeRegistrySyncID(shell), nil)
+		require.Contains(t, string(body), "changed description")
+	}
 }
 
 func descriptorHistoryCount(t *testing.T, db *sql.DB, shells ...string) int {
