@@ -1,5 +1,5 @@
 kind: fixed
-body: An environment upload no longer fails with a database deadlock when a submodel that shares an attachment with the upload is deleted at the same time. Before, one of the two requests could return 500 and had to be repeated.
+body: With AAS and Submodel Registry integration enabled, an environment upload no longer fails with a database deadlock when a submodel that shares an attachment with the upload is deleted at the same time. Before, one of the two requests could return 500 and had to be repeated.
 time: 2026-12-27T20:02:00+01:00
 custom:
     Impact: Low
