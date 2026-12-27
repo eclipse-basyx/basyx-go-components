@@ -395,7 +395,7 @@ func (p *PostgreSQLSMDatabase) UpsertSubmodelDescriptorInTransaction(
 		return err
 	}
 
-	created := false
+	created, changed := false, false
 	var stored model.SubmodelDescriptor
 	descriptorID, lockErr := descriptors.LockGlobalSubmodelDescriptorForUpdateTx(ctx, tx, submodel.Id)
 	switch {
@@ -404,9 +404,9 @@ func (p *PostgreSQLSMDatabase) UpsertSubmodelDescriptorInTransaction(
 		if getErr != nil {
 			return getErr
 		}
-		changed, updateErr := descriptors.UpdateGlobalSubmodelDescriptorTx(ctx, tx, descriptorID, previous, submodel)
-		if updateErr != nil {
-			return updateErr
+		changed, err = descriptors.UpdateGlobalSubmodelDescriptorTx(ctx, tx, descriptorID, previous, submodel)
+		if err != nil {
+			return err
 		}
 		stored = previous
 		if changed {
@@ -427,7 +427,7 @@ func (p *PostgreSQLSMDatabase) UpsertSubmodelDescriptorInTransaction(
 	if created {
 		canSkipReadback = descriptors.CanSkipCreateReadback(ctx)
 	}
-	if !canSkipReadback || history.MutationRecordingEnabled() {
+	if (created || changed) && (!canSkipReadback || history.MutationRecordingEnabled()) {
 		stored, err = descriptors.GetSubmodelDescriptorByID(ctx, tx, submodel.Id)
 		if err != nil {
 			return err

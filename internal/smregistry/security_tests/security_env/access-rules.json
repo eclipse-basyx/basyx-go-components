@@ -217,6 +217,20 @@
       { "USEACL": "read_role", "USEOBJECTS": ["allSubmodelDescriptors"], "USEFORMULA": "isRole=viewer&customerHref_sm" },
       { "USEACL": "read_member", "USEOBJECTS": ["allSubmodelDescriptors"], "USEFORMULA": "isMember&manufacturerHref_sm" },
       { "USEACL": "write_role", "USEOBJECTS": ["allSubmodelDescriptors"], "USEFORMULA": "isRole=editor&X_sm" },
+      {
+        "USEACL": "write_role",
+        "USEOBJECTS": ["allSubmodelDescriptors"],
+        "FORMULA": {
+          "$and": [
+            { "$eq": [{ "$attribute": { "CLAIM": "role" } }, { "$strVal": "editor" }] },
+            { "$eq": [{ "$field": "$smdesc#semanticId.keys[].value" }, { "$strVal": "WRITTEN_WITH_FILTER" }] }
+          ]
+        },
+        "FILTER": {
+          "FRAGMENT": "$smdesc#endpoints[]",
+          "CONDITION": { "$boolean": false }
+        }
+      },
       { "USEACL": "write_member", "USEOBJECTS": ["allSubmodelDescriptors"], "USEFORMULA": "isMember&Y_sm" },
       { "USEACL": "read_role", "USEOBJECTS": ["bulkOperations"], "USEFORMULA": "always_true" }
     ]

@@ -661,7 +661,7 @@ func (p *PostgreSQLAASRegistryDatabase) UpsertAdministrationShellDescriptorInTra
 	if err != nil {
 		return err
 	}
-	created := false
+	created, changed := false, false
 	stored := aasd
 	descriptorID, lockErr := descriptors.LockAdministrationShellDescriptorForUpdateTx(ctx, tx, aasd.Id)
 	switch {
@@ -670,9 +670,9 @@ func (p *PostgreSQLAASRegistryDatabase) UpsertAdministrationShellDescriptorInTra
 		if getErr != nil {
 			return getErr
 		}
-		changed, updateErr := descriptors.UpdateAdministrationShellDescriptorTx(ctx, tx, descriptorID, previous, aasd)
-		if updateErr != nil {
-			return updateErr
+		changed, err = descriptors.UpdateAdministrationShellDescriptorTx(ctx, tx, descriptorID, previous, aasd)
+		if err != nil {
+			return err
 		}
 		stored = previous
 		if changed {
@@ -692,7 +692,7 @@ func (p *PostgreSQLAASRegistryDatabase) UpsertAdministrationShellDescriptorInTra
 	if created {
 		canSkipReadback = descriptors.CanSkipCreateReadback(ctx)
 	}
-	if !canSkipReadback || history.MutationRecordingEnabled() {
+	if (created || changed) && (!canSkipReadback || history.MutationRecordingEnabled()) {
 		stored, err = descriptors.GetAssetAdministrationShellDescriptorByIDTx(ctx, tx, aasd.Id)
 		if err != nil {
 			return err
