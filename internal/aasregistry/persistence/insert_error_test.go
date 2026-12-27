@@ -86,12 +86,6 @@ func TestAASRegistryExistenceChecksSelectPoolFromContext(t *testing.T) {
 				return backend.ExistsAASByID(ctx, "aas-1")
 			},
 		},
-		{
-			name: "submodel",
-			run: func(backend *PostgreSQLAASRegistryDatabase, ctx context.Context) (bool, error) {
-				return backend.ExistsSubmodelForAAS(ctx, "aas-1", "sm-1")
-			},
-		},
 	}
 	contexts := []struct {
 		name        string

@@ -134,6 +134,16 @@ func TestConcurrentAASDescriptorWritesReturnSpecifiedStatus(t *testing.T) {
 	testenv.RunDescriptorWriteRaceConformance(t, aasRegistryBaseURL+"/shell-descriptors", "AAS-3.0")
 }
 
+func TestConcurrentNestedSubmodelDescriptorWritesReturnSpecifiedStatus(t *testing.T) {
+	shellID := fmt.Sprintf("urn:example:aas:nested-race:%d", time.Now().UnixNano())
+	shellURL := aasRegistryBaseURL + "/shell-descriptors/" + common.EncodeString(shellID)
+	created := testenv.DoHTTP(t, http.MethodPut, shellURL, conditionalShellDescriptor(t, shellID, "nestedRace"), nil)
+	require.Equal(t, http.StatusCreated, created.Status, string(created.Body))
+	t.Cleanup(func() { testenv.DoHTTP(t, http.MethodDelete, shellURL, nil, nil) })
+
+	testenv.RunDescriptorWriteRaceConformance(t, shellURL+"/submodel-descriptors", "SUBMODEL-3.0")
+}
+
 func readAASDescriptorPersistenceState(t *testing.T, db *sql.DB, aasID string) aasDescriptorPersistenceState {
 	t.Helper()
 	aas := goqu.T(common.TblAASDescriptor).As("aas")

@@ -40,6 +40,7 @@ import (
 	"github.com/doug-martin/goqu/v9"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/conditional"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/createprecheck"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/descriptors"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
@@ -845,7 +846,8 @@ func (p *PostgreSQLAASRegistryDatabase) ListSubmodelDescriptorsForAAS(
 }
 
 // InsertSubmodelDescriptorForAAS inserts a submodel descriptor and associates
-// it with the specified AAS ID.
+// it with the specified AAS ID. It rejects an identifier that already exists
+// under the AAS as a conflict, or as denied when access rules hide it.
 func (p *PostgreSQLAASRegistryDatabase) InsertSubmodelDescriptorForAAS(
 	ctx context.Context,
 	aasID string,
@@ -853,27 +855,102 @@ func (p *PostgreSQLAASRegistryDatabase) InsertSubmodelDescriptorForAAS(
 ) (model.SubmodelDescriptor, error) {
 	var result model.SubmodelDescriptor
 	err := common.ExecuteInTransaction(p.writerDB, "AASREG-INSERTSMDESCFORAAS-STARTTX", "AASREG-INSERTSMDESCFORAAS-COMMIT", func(tx *sql.Tx) error {
-		previousSnapshot, snapshotErr := loadDescriptorHistorySnapshotBeforeMutationTx(ctx, tx, aasID)
-		if snapshotErr != nil {
-			return snapshotErr
-		}
-		if _, lockErr := descriptors.LockAdministrationShellDescriptorForUpdateTx(ctx, tx, aasID); lockErr != nil {
-			return lockErr
-		}
-		stored, err := descriptors.InsertSubmodelDescriptorForAASTx(ctx, tx, aasID, submodel)
-		if err != nil {
+		if _, err := descriptors.LockAdministrationShellDescriptorForUpdateTx(ctx, tx, aasID); err != nil {
 			return err
 		}
-		if err := p.appendAddedSubmodelDescriptorHistoryTx(ctx, tx, aasID, previousSnapshot, stored); err != nil {
+		if err := createprecheck.EnsureVisibleCreate(
+			ctx,
+			func(checkCtx context.Context) (bool, error) {
+				return descriptors.ExistsSubmodelForAAS(checkCtx, tx, aasID, submodel.Id)
+			},
+			func(readCtx context.Context) error {
+				_, err := descriptors.GetSubmodelDescriptorForAASByID(readCtx, tx, aasID, submodel.Id)
+				return err
+			},
+			"Submodel with given id already exists for this AAS",
+			"Submodel Descriptor access not allowed",
+		); err != nil {
 			return err
 		}
-		result = stored
-		return nil
+		var err error
+		result, err = p.insertSubmodelDescriptorForAASTx(ctx, tx, aasID, submodel)
+		return err
 	})
 	if err != nil {
 		return model.SubmodelDescriptor{}, err
 	}
 	return result, nil
+}
+
+func (p *PostgreSQLAASRegistryDatabase) insertSubmodelDescriptorForAASTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	aasID string,
+	submodel model.SubmodelDescriptor,
+) (model.SubmodelDescriptor, error) {
+	previousSnapshot, err := loadDescriptorHistorySnapshotBeforeMutationTx(ctx, tx, aasID)
+	if err != nil {
+		return model.SubmodelDescriptor{}, err
+	}
+	stored, err := descriptors.InsertSubmodelDescriptorForAASTx(ctx, tx, aasID, submodel)
+	if err != nil {
+		return model.SubmodelDescriptor{}, err
+	}
+	if err = p.appendAddedSubmodelDescriptorHistoryTx(ctx, tx, aasID, previousSnapshot, stored); err != nil {
+		return model.SubmodelDescriptor{}, err
+	}
+	return stored, nil
+}
+
+// PutSubmodelDescriptorForAAS creates a submodel descriptor under an AAS
+// descriptor or replaces the existing one. It decides under the lock of the
+// AAS descriptor, so concurrent writers cannot change the outcome.
+//
+// Parameters:
+//   - ctx: Request context carrying configuration and security data.
+//   - aasID: Identifier of the AAS descriptor.
+//   - submodel: Submodel descriptor to store.
+//
+// Returns:
+//   - model.SubmodelDescriptor: Created descriptor; empty after a replacement.
+//   - bool: True when the descriptor was created.
+//   - error: Not found when the AAS descriptor is missing, denied when access rules reject the write, or a write error.
+func (p *PostgreSQLAASRegistryDatabase) PutSubmodelDescriptorForAAS(
+	ctx context.Context,
+	aasID string,
+	submodel model.SubmodelDescriptor,
+) (model.SubmodelDescriptor, bool, error) {
+	var stored model.SubmodelDescriptor
+	created := false
+	err := common.ExecuteInTransaction(p.writerDB, "AASREG-PUTSMDESCFORAAS-STARTTX", "AASREG-PUTSMDESCFORAAS-COMMIT", func(tx *sql.Tx) error {
+		if _, err := descriptors.LockAdministrationShellDescriptorForUpdateTx(ctx, tx, aasID); err != nil {
+			return err
+		}
+		exists, err := descriptors.ExistsSubmodelForAAS(ctx, tx, aasID, submodel.Id)
+		if err != nil {
+			return err
+		}
+		conditional.SetAddressedExistence(ctx, conditional.Ref(conditional.KindAASDescriptor, aasID), exists)
+		enforceFormula, err := auth.ShouldEnforceFormula(ctx)
+		if err != nil {
+			return err
+		}
+		writeCtx := ctx
+		if enforceFormula {
+			writeCtx = auth.SelectPutFormulaByExistence(ctx, exists)
+		}
+		if exists {
+			err = p.replaceSubmodelDescriptorForAASTx(writeCtx, tx, aasID, submodel)
+		} else {
+			created = true
+			stored, err = p.insertSubmodelDescriptorForAASTx(writeCtx, tx, aasID, submodel)
+		}
+		if common.IsErrNotFound(err) {
+			return common.NewErrDenied("Submodel Descriptor access not allowed")
+		}
+		return err
+	})
+	return stored, created, err
 }
 
 func loadEmbeddedSubmodelDescriptorForUpdateTx(
@@ -889,58 +966,41 @@ func loadEmbeddedSubmodelDescriptorForUpdateTx(
 	return descriptors.GetSubmodelDescriptorForAASByID(auth.ContextWithoutQueryFilter(ctx), tx, aasID, submodelID)
 }
 
-// ReplaceSubmodelDescriptorForAAS replaces a submodel descriptor for the given
-// AAS ID and reports whether it existed.
-func (p *PostgreSQLAASRegistryDatabase) ReplaceSubmodelDescriptorForAAS(
+func (p *PostgreSQLAASRegistryDatabase) replaceSubmodelDescriptorForAASTx(
 	ctx context.Context,
+	tx *sql.Tx,
 	aasID string,
 	submodel model.SubmodelDescriptor,
-) (model.SubmodelDescriptor, error) {
-	var result model.SubmodelDescriptor
-	err := common.ExecuteInTransaction(p.writerDB, "AASREG-REPLACESMDESCFORAAS-STARTTX", "AASREG-REPLACESMDESCFORAAS-COMMIT", func(tx *sql.Tx) error {
-		previousSnapshot, snapshotErr := loadAuthorizedEmbeddedDescriptorEvidenceSnapshotTx(
-			ctx, tx, aasID, submodel.Id, descriptors.CanSkipUpdateReadback(ctx),
-		)
-		if snapshotErr != nil {
-			return snapshotErr
-		}
-		if _, lockErr := descriptors.LockAdministrationShellDescriptorForUpdateTx(ctx, tx, aasID); lockErr != nil {
-			return lockErr
-		}
-		descriptorID, position, err := descriptors.LockSubmodelDescriptorForAASUpdateTx(ctx, tx, aasID, submodel.Id)
-		if err != nil {
-			return err
-		}
-		previous, err := loadEmbeddedSubmodelDescriptorForUpdateTx(ctx, tx, aasID, submodel.Id)
-		if err != nil {
-			return err
-		}
-		changed, err := descriptors.UpdateEmbeddedSubmodelDescriptorTx(ctx, tx, aasID, descriptorID, previous, submodel, position)
-		if err != nil {
-			return err
-		}
-		stored := previous
-		if changed {
-			stored = submodel
-			if !descriptors.CanSkipUpdateReadback(ctx) || history.MutationRecordingEnabled() {
-				stored, err = descriptors.GetSubmodelDescriptorForAASByID(ctx, tx, aasID, submodel.Id)
-				if err != nil {
-					return err
-				}
-			}
-		}
-		if history.MutationRecordingEnabled() {
-			if err = p.appendReplacedSubmodelDescriptorHistoryTx(ctx, tx, aasID, previousSnapshot, stored); err != nil {
-				return err
-			}
-		}
-		result = stored
-		return nil
-	})
+) error {
+	previousSnapshot, err := loadAuthorizedEmbeddedDescriptorEvidenceSnapshotTx(
+		ctx, tx, aasID, submodel.Id, descriptors.CanSkipUpdateReadback(ctx),
+	)
 	if err != nil {
-		return model.SubmodelDescriptor{}, err
+		return err
 	}
-	return result, nil
+	descriptorID, position, err := descriptors.LockSubmodelDescriptorForAASUpdateTx(ctx, tx, aasID, submodel.Id)
+	if err != nil {
+		return err
+	}
+	previous, err := loadEmbeddedSubmodelDescriptorForUpdateTx(ctx, tx, aasID, submodel.Id)
+	if err != nil {
+		return err
+	}
+	changed, err := descriptors.UpdateEmbeddedSubmodelDescriptorTx(ctx, tx, aasID, descriptorID, previous, submodel, position)
+	if err != nil {
+		return err
+	}
+	stored := previous
+	if changed && (!descriptors.CanSkipUpdateReadback(ctx) || history.MutationRecordingEnabled()) {
+		stored, err = descriptors.GetSubmodelDescriptorForAASByID(ctx, tx, aasID, submodel.Id)
+		if err != nil {
+			return err
+		}
+	}
+	if history.MutationRecordingEnabled() {
+		return p.appendReplacedSubmodelDescriptorHistoryTx(ctx, tx, aasID, previousSnapshot, stored)
+	}
+	return nil
 }
 
 // GetSubmodelDescriptorForAASByID returns the submodel descriptor identified
@@ -992,14 +1052,4 @@ func (p *PostgreSQLAASRegistryDatabase) ExistsAASByID(
 	aasID string,
 ) (bool, error) {
 	return descriptors.ExistsAASByID(ctx, p.readDB(ctx), aasID)
-}
-
-// ExistsSubmodelForAAS reports whether the given submodel ID exists for the
-// specified AAS ID.
-func (p *PostgreSQLAASRegistryDatabase) ExistsSubmodelForAAS(
-	ctx context.Context,
-	aasID,
-	submodelID string,
-) (bool, error) {
-	return descriptors.ExistsSubmodelForAAS(ctx, p.readDB(ctx), aasID, submodelID)
 }

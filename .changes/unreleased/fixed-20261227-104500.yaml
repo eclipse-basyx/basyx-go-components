@@ -1,0 +1,7 @@
+kind: fixed
+body: PUT and POST of a submodel descriptor inside an AAS descriptor in the AAS Registry no longer store the same submodel descriptor twice when several clients write it at the same time. Concurrent PUTs of a new submodel descriptor return 201 and 204, concurrent POSTs return 201 and 409, and a PUT that races a DELETE returns 204 or 201 instead of 403.
+time: 2026-12-27T10:45:00+01:00
+custom:
+    Impact: Low
+    PullRequest: 1036
+    SecurityImpact: PUT now selects the CREATE or UPDATE access rule from an existence check inside the write transaction.
