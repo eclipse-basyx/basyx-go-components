@@ -474,6 +474,56 @@ func TestSubmodelMutationsWithFieldBasedRulesAndRegistrySync(t *testing.T) {
 	}
 }
 
+func TestSubmodelPatchKeepsFieldsHiddenByFilterWithRegistrySync(t *testing.T) {
+	tokenProvider := testenv.NewPasswordGrantTokenProvider(testKeycloakTokenURL, "basyx-ui", 10*time.Second)
+	adminToken, err := tokenProvider.GetAccessToken(&testenv.TokenCredentials{User: "admin", Password: "pwd"})
+	require.NoError(t, err)
+	editorToken, err := tokenProvider.GetAccessToken(&testenv.TokenCredentials{User: "userx", Password: "pwd"})
+	require.NoError(t, err)
+
+	original := activePolicyVersionID(t, adminToken)
+	t.Cleanup(func() {
+		restored := clonePolicyVersion(t, original, adminToken)
+		validatePolicyVersion(t, restored, adminToken)
+		activatePolicyVersion(t, restored, adminToken)
+	})
+	rule := environmentObjectRule("sm", "*", "READ", "UPDATE")
+	rule["FILTERLIST"] = []any{map[string]any{"FRAGMENT": "$sm#semanticId", "CONDITION": map[string]bool{"$boolean": false}}}
+	installEnvironmentRules(t, adminToken, rule)
+
+	const storedSemanticID = "urn:test:hidden-semantic-id"
+	const changedSemanticID = "urn:test:changed-semantic-id"
+	semanticIDField := func(value string) string {
+		return fmt.Sprintf(`,"semanticId":{"type":"ExternalReference","keys":[{"type":"GlobalReference","value":%q}]}`, value)
+	}
+	for _, suffix := range []string{"", "/$metadata"} {
+		t.Run("PATCH"+suffix, func(t *testing.T) {
+			submodelID := fmt.Sprintf("urn:test:sm:patch-hidden-field:%d", time.Now().UnixNano())
+			encodedID := base64.RawURLEncoding.EncodeToString([]byte(submodelID))
+			submodelURL := testBaseURL + "/submodels/" + encodedID
+			body := func(category string, semanticID string) string {
+				return fmt.Sprintf(`{"modelType":"Submodel","id":%q,"idShort":"HiddenField","category":%q%s}`, submodelID, category, semanticID)
+			}
+			assertStatus(t, http.MethodPost, testBaseURL+"/submodels", body("old", semanticIDField(storedSemanticID)), adminToken, http.StatusCreated)
+
+			_, visible := doAuthorizedRequest(t, http.MethodGet, submodelURL, "", editorToken)
+			require.Contains(t, visible, submodelID)
+			require.NotContains(t, visible, storedSemanticID)
+
+			assertStatus(t, http.MethodPatch, submodelURL+suffix, body("new", ""), editorToken, http.StatusNoContent)
+			_, stored := doAuthorizedRequest(t, http.MethodGet, submodelURL, "", adminToken)
+			require.Contains(t, stored, `"category":"new"`)
+			require.Contains(t, stored, storedSemanticID)
+			_, descriptor := doAuthorizedRequest(t, http.MethodGet, testBaseURL+"/submodel-descriptors/"+encodedID, "", adminToken)
+			require.Contains(t, descriptor, storedSemanticID)
+
+			assertStatus(t, http.MethodPatch, submodelURL+suffix, body("new", semanticIDField(changedSemanticID)), editorToken, http.StatusNoContent)
+			_, stored = doAuthorizedRequest(t, http.MethodGet, submodelURL, "", adminToken)
+			require.Contains(t, stored, changedSemanticID)
+		})
+	}
+}
+
 type submodelFieldRuleTestCase struct {
 	name               string
 	field              string
