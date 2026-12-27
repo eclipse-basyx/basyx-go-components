@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -220,6 +221,46 @@ func TestConceptDescriptionPutRecreatesResourceDeletedDuringExistenceCheck(t *te
 
 	after := readConceptDescriptionPersistenceState(t, db, conceptDescriptionID)
 	require.Equal(t, "AfterConcurrentDelete", after.idShort.String)
+}
+
+func TestConcurrentConceptDescriptionCreatesReturnSpecifiedStatus(t *testing.T) {
+	endpoint := conceptDescriptionRepositoryBaseURL + "/concept-descriptions"
+	for _, testCase := range []struct {
+		method      string
+		loserStatus int
+	}{
+		{method: http.MethodPut, loserStatus: http.StatusNoContent},
+		{method: http.MethodPost, loserStatus: http.StatusConflict},
+	} {
+		t.Run(testCase.method, func(t *testing.T) {
+			for attempt := range 20 {
+				id := fmt.Sprintf("urn:example:cd:concurrent-create:%s:%d:%d", testCase.method, time.Now().UnixNano(), attempt)
+				t.Cleanup(func() { cleanupConceptDescription(t, endpoint, id) })
+				url := endpoint
+				if testCase.method == http.MethodPut {
+					url += "/" + base64.RawURLEncoding.EncodeToString([]byte(id))
+				}
+
+				var statuses [2]int
+				var bodies [2][]byte
+				var errs [2]error
+				start := make(chan struct{})
+				var requests sync.WaitGroup
+				for i := range statuses {
+					requests.Go(func() {
+						<-start
+						statuses[i], bodies[i], errs[i] = requestJSON(testCase.method, url, conceptDescriptionUpdatePayload(id, "ConcurrentCreate", "2030-01-02T03:04:06Z", false))
+					})
+				}
+				close(start)
+				requests.Wait()
+
+				require.NoError(t, errs[0])
+				require.NoError(t, errs[1])
+				require.ElementsMatch(t, []int{http.StatusCreated, testCase.loserStatus}, statuses[:], "responses=%s, %s", bodies[0], bodies[1])
+			}
+		})
+	}
 }
 
 func conceptDescriptionUpdatePayload(

@@ -112,6 +112,7 @@ func TestConceptDescriptionRepositoryCreateExistingUnauthorizedConceptDescriptio
 	conceptDescription := types.NewConceptDescription("urn:example:cd:hidden-existing")
 
 	mock.ExpectBegin()
+	mock.ExpectExec(`pg_advisory_xact_lock`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`SELECT 1 FROM "concept_description"`).
 		WillReturnRows(sqlmock.NewRows([]string{"?column?"}).AddRow(1))
 	mock.ExpectQuery(`SELECT 1 FROM "concept_description"`).
