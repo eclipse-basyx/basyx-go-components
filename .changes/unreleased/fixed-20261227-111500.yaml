@@ -1,5 +1,5 @@
 kind: fixed
-body: An environment upload and a single write no longer fail with 500 when they change the same Submodel or Asset Administration Shell at the same time, with history on or off. PostgreSQL reported a deadlock, because they locked these resources, their history and their binary content in different orders. This applies to writes through `/submodels`, `/shells` and `/shells/{aasIdentifier}/submodels/{submodelIdentifier}`, including attachments and thumbnails.
+body: An environment upload and a single write no longer fail with 500 when they change the same Submodel or Asset Administration Shell at the same time, with history on or off. PostgreSQL reported a deadlock, because they locked these resources, their history and their binary content in different orders. This applies to writes of Submodels, also through `/shells/{aasIdentifier}/submodels/{submodelIdentifier}`, of Asset Administration Shells and their asset information, and to uploads of attachments and thumbnails. With history on, it also applies to writes of Submodel elements.
 time: 2026-12-27T11:15:00.000000+01:00
 custom:
     Impact: Low
