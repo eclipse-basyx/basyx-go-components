@@ -290,7 +290,7 @@ func authorizedEmbeddedDescriptorDeleteTarget(ctx context.Context, parentID int6
 // ExistsSubmodelForAAS performs a lightweight existence check for a submodel
 // under a given AAS using an inner join and LIMIT 1. Returns true when present,
 // false when absent.
-func ExistsSubmodelForAAS(ctx context.Context, db *sql.DB, aasID, submodelID string) (bool, error) {
+func ExistsSubmodelForAAS(ctx context.Context, db DBQueryer, aasID, submodelID string) (bool, error) {
 	d := goqu.Dialect(common.Dialect)
 	smd := goqu.T(common.TblSubmodelDescriptor).As("smd")
 	aas := goqu.T(common.TblAASDescriptor).As("aas")

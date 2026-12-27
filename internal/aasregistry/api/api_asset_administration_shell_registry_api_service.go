@@ -45,7 +45,6 @@ import (
 
 	persistence_postgresql "github.com/eclipse-basyx/basyx-go-components/internal/aasregistry/persistence"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
-	"github.com/eclipse-basyx/basyx-go-components/internal/common/conditional"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/createprecheck"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
@@ -377,28 +376,6 @@ func (s *AssetAdministrationShellRegistryAPIAPIService) PostSubmodelDescriptorTh
 		return *resp, err
 	}
 
-	if strings.TrimSpace(submodelDescriptor.Id) != "" {
-		precheckErr := createprecheck.EnsureVisibleCreate(
-			ctx,
-			func(checkCtx context.Context) (bool, error) {
-				return s.aasRegistryBackend.ExistsSubmodelForAAS(checkCtx, decodedAAS, submodelDescriptor.Id)
-			},
-			func(readCtx context.Context) error {
-				_, readErr := s.aasRegistryBackend.GetSubmodelDescriptorForAASByID(readCtx, decodedAAS, submodelDescriptor.Id)
-				return readErr
-			},
-			"Submodel with given id already exists for this AAS",
-			"Submodel Descriptor access not allowed",
-		)
-		if precheckErr != nil {
-			statusCode, step := createprecheck.ResponseStatus(precheckErr)
-			slog.ErrorContext(ctx, "Error in PostSubmodelDescriptorThroughSuperpath: create precheck failed", "error.code", "API-POSTSUBMODELDESCRIPTORTHROUGHSUPERPATH-PRECHECK", "error", precheckErr, "component", componentName, "decoded_aas", decodedAAS)
-			return common.NewErrorResponse(
-				precheckErr, statusCode, componentName, "PostSubmodelDescriptorThroughSuperpath", step,
-			), createprecheck.ReturnError(precheckErr)
-		}
-	}
-
 	result, err := s.aasRegistryBackend.InsertSubmodelDescriptorForAAS(ctx, decodedAAS, submodelDescriptor)
 	// Persist submodel descriptor under the AAS
 	if err != nil {
@@ -507,97 +484,18 @@ func (s *AssetAdministrationShellRegistryAPIAPIService) PutSubmodelDescriptorByI
 		), nil
 	}
 
-	shouldEnforceFormula, enforceErr := auth.ShouldEnforceFormula(ctx)
-	if enforceErr != nil {
-		return common.NewErrorResponse(
-			enforceErr, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "ShouldEnforceFormula",
-		), enforceErr
-	}
-
-	technicalCtx := common.WithWriterPostgresReads(auth.WithoutQueryFilter(ctx))
-	aasExists, chkErr := s.aasRegistryBackend.ExistsAASByID(technicalCtx, decodedAAS)
-	if chkErr != nil {
-		slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: AAS existence check failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-CHECKEXISTS", "error", chkErr, "component", componentName, "decoded_aas", decodedAAS)
-		return common.NewErrorResponse(
-			chkErr, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Unhandled-AASPrecheck",
-		), chkErr
-	}
-	if !aasExists {
-		err := common.NewErrNotFound("AAS Descriptor not found")
-		slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: AAS not found", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-FIND", "error", err, "component", componentName, "decoded_aas", decodedAAS)
-		return common.NewErrorResponse(
-			err, http.StatusNotFound, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "AASNotFound",
-		), nil
-	}
-
-	exists, chkErr := s.aasRegistryBackend.ExistsSubmodelForAAS(technicalCtx, decodedAAS, decodedSMD)
-	if chkErr != nil {
-		slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: existence check failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-CHECKEXISTS", "error", chkErr, "component", componentName, "decoded_aas", decodedAAS)
-		return common.NewErrorResponse(
-			chkErr, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Unhandled-Precheck",
-		), chkErr
-	}
-	conditional.SetAddressedExistence(ctx, conditional.Ref(conditional.KindAASDescriptor, decodedAAS), exists)
-	if !exists {
-		if shouldEnforceFormula {
-			ctx = auth.SelectPutFormulaByExistence(ctx, false)
-		}
-		result, err := s.aasRegistryBackend.InsertSubmodelDescriptorForAAS(ctx, decodedAAS, submodelDescriptor)
-		// Persist submodel descriptor under the AAS
-		if err != nil {
-			switch {
-			case common.IsErrNotFound(err):
-				deniedErr := common.NewErrDenied("Submodel Descriptor access not allowed")
-				slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: not allowed", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-AUTHORIZE", "error", err, "component", componentName, "decoded_aas", decodedAAS)
-				return common.NewErrorResponse(
-					deniedErr, http.StatusForbidden, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Denied",
-				), nil
-			case common.IsErrDenied(err):
-				slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: denied", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-AUTHORIZE", "error", err, "component", componentName, "decoded_aas", decodedAAS)
-				return common.NewErrorResponse(
-					err, http.StatusForbidden, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Denied",
-				), nil
-			case common.IsErrBadRequest(err):
-				slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: bad request", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-VALIDATE", "error", err, "component", componentName, "decoded_aas", decodedAAS)
-				return common.NewErrorResponse(
-					err, http.StatusBadRequest, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "BadRequest",
-				), nil
-			case common.IsErrConflict(err):
-				slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: conflict", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-CHECKCONFLICT", "error", err, "component", componentName, "decoded_aas", decodedAAS)
-				return common.NewErrorResponse(
-					err, http.StatusConflict, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Conflict",
-				), nil
-			default:
-				slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: internal", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-EXECUTE", "error", err, "component", componentName, "decoded_aas", decodedAAS)
-				return common.NewErrorResponse(
-					err, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Unhandled",
-				), err
-			}
-		}
-		jsonable, toJsonErr := result.ToJsonable()
-		if toJsonErr != nil {
-			slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: ToJsonable failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-SERIALIZERESPONSE", "error", toJsonErr, "component", componentName, "decoded_aas", decodedAAS)
-
-			return common.NewErrorResponse(
-				toJsonErr, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Unhandled-ToJsonable",
-			), toJsonErr
-		}
-		return model.Response(http.StatusCreated, jsonable), nil
-	}
-
-	if shouldEnforceFormula {
-		ctx = auth.SelectPutFormulaByExistence(ctx, true)
-	}
-
-	// Replace in a single transaction (delete + insert)
-	_, err = s.aasRegistryBackend.ReplaceSubmodelDescriptorForAAS(ctx, decodedAAS, submodelDescriptor)
+	result, created, err := s.aasRegistryBackend.PutSubmodelDescriptorForAAS(ctx, decodedAAS, submodelDescriptor)
 	if err != nil {
 		switch {
-		case common.IsErrNotFound(err), common.IsErrDenied(err):
-			deniedErr := common.NewErrDenied("Submodel Descriptor access not allowed")
+		case common.IsErrNotFound(err):
+			slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: AAS not found", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-FIND", "error", err, "component", componentName, "decoded_aas", decodedAAS)
+			return common.NewErrorResponse(
+				err, http.StatusNotFound, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "AASNotFound",
+			), nil
+		case common.IsErrDenied(err):
 			slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: not allowed", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-AUTHORIZE", "error", err, "component", componentName, "decoded_aas", decodedAAS)
 			return common.NewErrorResponse(
-				deniedErr, http.StatusForbidden, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Denied",
+				err, http.StatusForbidden, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Denied",
 			), nil
 		case common.IsErrBadRequest(err):
 			slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: bad request", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-VALIDATE", "error", err, "component", componentName, "decoded_aas", decodedAAS)
@@ -612,9 +510,20 @@ func (s *AssetAdministrationShellRegistryAPIAPIService) PutSubmodelDescriptorByI
 		default:
 			slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: internal", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-EXECUTE", "error", err, "component", componentName, "decoded_aas", decodedAAS)
 			return common.NewErrorResponse(
-				err, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Unhandled-Replace",
+				err, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Unhandled-Put",
 			), err
 		}
+	}
+
+	if created {
+		jsonable, toJsonErr := result.ToJsonable()
+		if toJsonErr != nil {
+			slog.ErrorContext(ctx, "Error in PutSubmodelDescriptorByIdThroughSuperpath: ToJsonable failed", "error.code", "API-PUTSUBMODELDESCRIPTORBYIDTHROUGHSUPERPATH-SERIALIZERESPONSE", "error", toJsonErr, "component", componentName, "decoded_aas", decodedAAS)
+			return common.NewErrorResponse(
+				toJsonErr, http.StatusInternalServerError, componentName, "PutSubmodelDescriptorByIdThroughSuperpath", "Unhandled-ToJsonable",
+			), toJsonErr
+		}
+		return model.Response(http.StatusCreated, jsonable), nil
 	}
 
 	return model.Response(http.StatusNoContent, nil), nil
