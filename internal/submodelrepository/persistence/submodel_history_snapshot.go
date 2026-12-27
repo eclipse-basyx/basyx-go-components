@@ -28,10 +28,10 @@ package persistence
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
-	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
@@ -76,12 +76,20 @@ func (s *SubmodelDatabase) appendChangedSubmodelElementHistoryTx(
 				return err
 			}
 		}
+		sortSnapshotRoots(snapshot, strings.Compare)
 		return nil
 	})
 }
 
-func (s *SubmodelDatabase) appendSubmodelMetadataHistoryTx(ctx context.Context, tx *sql.Tx, submodelID string, previousSnapshot map[string]any, submodel types.ISubmodel) error {
-	metadata, err := submodelToHistorySnapshot(submodel)
+func (s *SubmodelDatabase) appendSubmodelMetadataHistoryTx(ctx context.Context, tx *sql.Tx, submodelID string, previousSnapshot map[string]any) error {
+	if !history.MutationRecordingEnabled() {
+		return nil
+	}
+	stored, err := s.getSubmodelMetadataByIDInTransaction(auth.ContextWithoutQueryFilter(ctx), tx, submodelID)
+	if err != nil {
+		return err
+	}
+	metadata, err := submodelToHistorySnapshot(stored)
 	if err != nil {
 		return err
 	}
@@ -152,4 +160,18 @@ func replaceSubmodelElementRootSnapshot(snapshot map[string]any, previousRoot st
 		return history.ReplaceSnapshotArrayItem(snapshot, submodelElementsSnapshotField, matchesPreviousRoot, currentRoot)
 	}
 	return history.RemoveSnapshotArrayItem(snapshot, submodelElementsSnapshotField, matchesPreviousRoot)
+}
+
+// sortSnapshotRoots sorts the top-level elements of snapshot by their idShorts.
+func sortSnapshotRoots(snapshot map[string]any, compare func(left string, right string) int) {
+	elements, _ := snapshot[submodelElementsSnapshotField].([]any)
+	slices.SortStableFunc(elements, func(left any, right any) int {
+		return compare(snapshotIDShort(left), snapshotIDShort(right))
+	})
+}
+
+func snapshotIDShort(element any) string {
+	object, _ := element.(map[string]any)
+	idShort, _ := object["idShort"].(string)
+	return idShort
 }

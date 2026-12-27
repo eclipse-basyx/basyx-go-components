@@ -1,0 +1,7 @@
+kind: fixed
+body: Submodel history and WORM evidence now record top-level elements in the order in which the Submodel is loaded and leave out empty metadata arrays. With evidence enabled, writes to a Submodel no longer fail with `HISTORY-EVIDENCE-PREVIOUS-MISMATCH` after its elements were added, renamed or replaced in a different order, or after a PATCH with an empty metadata array.
+time: 2026-12-27T23:00:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: TODO
+    SecurityImpact: With evidence enabled, a permitted write could make later writes to the same Submodel fail.

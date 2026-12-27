@@ -27,6 +27,7 @@
 package persistence
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 
@@ -35,6 +36,8 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
+	submodelelements "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/submodelElements"
+	persistenceutils "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/utils"
 )
 
 func (s *SubmodelDatabase) appendSubmodelHistoryTx(ctx context.Context, tx *sql.Tx, submodel types.ISubmodel, previousSnapshot map[string]any, changeType string, deleted bool) error {
@@ -51,13 +54,6 @@ func (s *SubmodelDatabase) appendAcknowledgedSubmodelHistoryTx(ctx context.Conte
 		return err
 	}
 	return history.AppendAcknowledgedVersionTx(ctx, tx, history.TableSubmodel, submodel.ID(), changeType, previousSnapshot, snapshot, deleted)
-}
-
-func (s *SubmodelDatabase) appendCreatedSubmodelHistoryTx(ctx context.Context, tx *sql.Tx, submodel types.ISubmodel) error {
-	if history.ActiveConfig().EvidenceEnabled {
-		return s.appendCurrentSubmodelHistoryTx(ctx, tx, submodel.ID(), nil, history.ChangeCreated)
-	}
-	return s.appendSubmodelHistoryTx(ctx, tx, submodel, nil, history.ChangeCreated, false)
 }
 
 func (s *SubmodelDatabase) appendCurrentSubmodelHistoryTx(ctx context.Context, tx *sql.Tx, submodelIdentifier string, previousSnapshot map[string]any, changeType string) error {
@@ -87,7 +83,56 @@ func (s *SubmodelDatabase) loadLockedSubmodelHistorySnapshot(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	return submodelToHistorySnapshot(submodel)
+	return s.previousSubmodelSnapshotTx(ctx, tx, submodel)
+}
+
+// previousSubmodelSnapshotTx returns the snapshot of the stored submodel before
+// a mutation. Older releases could record the top-level elements in the order of
+// their stored positions. If only that order matches the evidence head, the
+// snapshot uses it, so the evidence chain of these Submodels continues.
+func (s *SubmodelDatabase) previousSubmodelSnapshotTx(ctx context.Context, tx *sql.Tx, submodel types.ISubmodel) (map[string]any, error) {
+	if !history.LiveSnapshotRequired() {
+		return nil, nil
+	}
+	snapshot, err := submodelToHistorySnapshot(submodel)
+	if err != nil {
+		return nil, err
+	}
+	matches, err := history.MatchesEvidenceHeadTx(ctx, tx, history.TableSubmodel, submodel.ID(), snapshot)
+	if err != nil || matches {
+		return snapshot, err
+	}
+	positionOrdered, err := s.positionOrderedSubmodelSnapshotTx(ctx, tx, submodel)
+	if err != nil {
+		return nil, err
+	}
+	matches, err = history.MatchesEvidenceHeadTx(ctx, tx, history.TableSubmodel, submodel.ID(), positionOrdered)
+	if err != nil {
+		return nil, err
+	}
+	if matches {
+		return positionOrdered, nil
+	}
+	return snapshot, nil
+}
+
+func (s *SubmodelDatabase) positionOrderedSubmodelSnapshotTx(ctx context.Context, tx *sql.Tx, submodel types.ISubmodel) (map[string]any, error) {
+	snapshot, err := submodelToHistorySnapshot(submodel)
+	if err != nil {
+		return nil, err
+	}
+	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseID(tx, submodel.ID())
+	if err != nil {
+		return nil, common.NewInternalServerError("SMREPO-HISTORY-POSITIONORDER-GETSMDATABASEID " + err.Error())
+	}
+	positions, err := submodelelements.LoadPersistedPositionsTx(ctx, tx, submodelDatabaseID, "")
+	if err != nil {
+		return nil, err
+	}
+	sortSnapshotRoots(snapshot, func(left string, right string) int {
+		return cmp.Compare(positions[left], positions[right])
+	})
+	return snapshot, nil
 }
 
 func submodelToHistorySnapshot(submodel types.ISubmodel) (map[string]any, error) {

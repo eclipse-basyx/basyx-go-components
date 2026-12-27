@@ -229,6 +229,7 @@ func TestPatchSubmodelMetadataInTransactionAppendsHistory(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`DELETE FROM "submodel_semantic_id_reference"`).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	expectSubmodelMetadataStateLoad(mock, "sm-1", idShort, "[]", "[]", "{}", "[]", "[]", "[]", "[]", "{}")
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	expectExistingSubmodelHistorySnapshot(mock, "sm-1", `{"id":"sm-1","submodelElements":[{"idShort":"existing","modelType":"Capability"}]}`, false)
