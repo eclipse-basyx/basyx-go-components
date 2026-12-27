@@ -1,0 +1,7 @@
+kind: fixed
+body: GET, PUT and POST under `/shell-descriptors/{aasIdentifier}/submodel-descriptors` now work for AAS descriptors with more submodel descriptors than the default page size (100). Before, for a submodel descriptor that sorted after the first page, GET returned 404, and PUT and POST returned 403 without saving the change. With access rules that restrict creation, POST of an existing one returned 403 instead of 409.
+time: 2026-12-27T15:00:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: 1036
+    SecurityImpact: None.

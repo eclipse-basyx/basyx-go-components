@@ -173,49 +173,38 @@ func insertSubmodelDescriptorForAASTx(
 	return getSubmodelDescriptorForAASByIDOrDenied(ctx, tx, aasID, submodel.Id)
 }
 
-// GetSubmodelDescriptorForAASByID returns a single SubmodelDescriptor for a
-// given AAS (by AAS Id string) and Submodel Id. The function resolves the
-// internal AAS descriptor id, loads all submodels via
-// ReadSubmodelDescriptorsByAASDescriptorIDs, and selects the one matching the
-// provided submodelID. If either the AAS or the submodel under that AAS does
-// not exist, NotFound is returned.
+// GetSubmodelDescriptorForAASByID returns the SubmodelDescriptor with the given
+// Submodel Id under the given AAS Id. It uses the id as inclusive cursor, so it
+// loads the requested descriptor regardless of its position. It returns NotFound
+// when the AAS or the descriptor does not exist or access rules hide the descriptor.
 func GetSubmodelDescriptorForAASByID(
 	ctx context.Context,
 	db DBQueryer,
 	aasID string,
 	submodelID string,
 ) (model.SubmodelDescriptor, error) {
-	smdescs, _, err := listSubmodelDescriptorsForOwner(ctx, db, aasID, 0, "", false)
+	smdescs, _, err := listSubmodelDescriptorsForOwner(ctx, db, aasID, 1, submodelID, false)
 	if err != nil {
 		return model.SubmodelDescriptor{}, err
 	}
-	// TODO: do that in sql not in memory
-	for _, smd := range smdescs {
-		if smd.Id == submodelID {
-			return smd, nil
-		}
+	if len(smdescs) == 0 || smdescs[0].Id != submodelID {
+		return model.SubmodelDescriptor{}, common.NewErrNotFound("Submodel Descriptor not found")
 	}
-	return model.SubmodelDescriptor{}, common.NewErrNotFound("Submodel Descriptor not found")
+	return smdescs[0], nil
 }
 
-// getSubmodelDescriptorForAASByIDSecurity return a 403 instead of 404 for security reasons
+// getSubmodelDescriptorForAASByIDOrDenied returns 403 instead of 404 for security reasons
 func getSubmodelDescriptorForAASByIDOrDenied(
 	ctx context.Context,
 	db DBQueryer,
 	aasID string,
 	submodelID string,
 ) (model.SubmodelDescriptor, error) {
-	smdescs, _, err := listSubmodelDescriptorsForOwner(ctx, db, aasID, 0, "", false)
-	if err != nil {
-		return model.SubmodelDescriptor{}, err
+	smd, err := GetSubmodelDescriptorForAASByID(ctx, db, aasID, submodelID)
+	if common.IsErrNotFound(err) {
+		return model.SubmodelDescriptor{}, common.NewErrDenied("Submodel Descriptor access not allowed")
 	}
-	// TODO: do that in sql not in memory
-	for _, smd := range smdescs {
-		if smd.Id == submodelID {
-			return smd, nil
-		}
-	}
-	return model.SubmodelDescriptor{}, common.NewErrDenied("Submodel Descriptor access not allowed")
+	return smd, err
 }
 
 // DeleteSubmodelDescriptorForAASByIDTx locks the owner and authorizes the exact
