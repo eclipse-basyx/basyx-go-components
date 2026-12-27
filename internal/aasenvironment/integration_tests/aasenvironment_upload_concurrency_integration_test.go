@@ -228,6 +228,12 @@ func requireUploadAndSingleWritesOfTheSameResourcesSucceed(t *testing.T) {
 				concurrentUpload{content: []byte("attachment of " + identifier), fileName: "attachment.txt"})
 			return result.status, []byte(result.body), result.err
 		}},
+		{"PutFileElement", submodelIDs, func(identifier string) (int, []byte, error) {
+			return writeConcurrentFileElement(http.MethodPut, identifier)
+		}},
+		{"PatchFileElement", submodelIDs, func(identifier string) (int, []byte, error) {
+			return writeConcurrentFileElement(http.MethodPatch, identifier)
+		}},
 		{"PutAssetInformation", shellIDs, func(identifier string) (int, []byte, error) {
 			return doAASEnvRawJSONRequest(http.MethodPut, aasEnvBaseURL+"/shells/"+encodeAtomicUploadID(identifier)+"/asset-information",
 				map[string]any{"assetKind": "Instance", "globalAssetId": identifier + ":single"})
@@ -260,6 +266,13 @@ func requireUploadAndSingleWritesOfTheSameResourcesSucceed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// writeConcurrentFileElement replaces the uploaded attachment with an external
+// file, which releases the binary content.
+func writeConcurrentFileElement(method string, submodelID string) (int, []byte, error) {
+	return doAASEnvRawJSONRequest(method, aasEnvBaseURL+"/submodels/"+encodeAtomicUploadID(submodelID)+"/submodel-elements/Attachment",
+		map[string]any{"modelType": "File", "idShort": "Attachment", "contentType": "text/plain", "value": "https://example.com/single.txt"})
 }
 
 func requireUploadDuringWritesSucceeds(t *testing.T, upload concurrentUpload, identifiers []string, write func(string) (int, []byte, error)) {
