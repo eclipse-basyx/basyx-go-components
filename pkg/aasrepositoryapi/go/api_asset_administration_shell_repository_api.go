@@ -1037,7 +1037,7 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelAasRep
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-	// Unlike POST and PUT, keep null fields: the SDK rejects them, so they are not ignored silently.
+	// Keep null fields: the SDK rejects them, so they are not ignored silently.
 	submodelParam, err := aasjsonization.SubmodelFromJsonable(jsonable)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
@@ -1848,7 +1848,7 @@ func (c *AssetAdministrationShellRepositoryAPIAPIController) PatchSubmodelElemen
 		return
 	}
 
-	// Unlike POST and PUT, keep null fields: the SDK rejects them, so they are not ignored silently.
+	// Keep null fields: the SDK rejects them, so they are not ignored silently.
 	submodelElementParam, err := aasjsonization.SubmodelElementFromJsonable(jsonable)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)

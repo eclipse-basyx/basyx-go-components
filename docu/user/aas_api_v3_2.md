@@ -375,6 +375,7 @@ a `$metadata` `PATCH`, leaves the children untouched.
 A `PATCH` of a Submodel or a SubmodelElement keeps omitted fields. A `null`
 field returns `400 Bad Request`, because the AAS schemas do not allow `null`.
 Use `PUT` without the field to remove it.
+This does not apply to `$metadata` and `$value`, where `null` clears some fields.
 
 ## Value-Only Serialization
 
