@@ -743,6 +743,7 @@ func renamedCapability(idShort string) types.ISubmodelElement {
 // existing Capability, up to the visibility check after the write.
 func expectCapabilityRenameWrite(mock sqlmock.Sqlmock, oldPath string, newPath string) {
 	mock.ExpectBegin()
+	expectSubmodelMutationLock(mock)
 	expectSubmodelDatabaseIDLoad(mock)
 	expectElementVisibilityCheck(mock, oldPath, true)
 	expectElementVisibilityCheck(mock, oldPath, true)

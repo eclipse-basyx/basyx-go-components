@@ -1,0 +1,7 @@
+kind: fixed
+body: PUT and PATCH of a submodel element now wait for an overlapping write of the whole submodel. Before, the submodel could end up with a mix of both writes although all requests succeeded. PUT of a submodel element that another client creates or deletes at the same time now returns 201 or 204 instead of 404, 409 or 500. With history off, PUT and PATCH of a File element no longer deadlock with an environment upload of the same submodel. PUT and PATCH requests for elements of the same submodel are now processed one after another, which lowers their throughput with many parallel clients.
+time: 2026-12-27T11:20:00.000000+01:00
+custom:
+    Impact: Low
+    PullRequest: 1032
+    SecurityImpact: None.
