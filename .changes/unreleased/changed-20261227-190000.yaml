@@ -3,5 +3,5 @@ body: PATCH of a submodel or a submodel element, without suffix or with `$metada
 time: 2026-12-27T19:00:00.000000+01:00
 custom:
     Impact: High
-    PullRequest: 0
+    PullRequest: 1040
     SecurityImpact: None.
