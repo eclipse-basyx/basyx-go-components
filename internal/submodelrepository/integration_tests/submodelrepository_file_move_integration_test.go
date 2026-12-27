@@ -31,6 +31,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"testing"
@@ -306,6 +307,41 @@ func TestPutFileKeepingCopiedValueDoesNotReceiveAttachment(t *testing.T) {
 			require.Equal(t, baseline, binaryContentRowCount(t))
 		})
 	}
+}
+
+// TestPatchFileWithoutValueKeepsAttachment changes other fields of a File that
+// has an attachment. Only a PATCH that contains a value replaces the content.
+func TestPatchFileWithoutValueKeepsAttachment(t *testing.T) {
+	submodel := newManagedFileSubmodel(t, "patch-without-value", attachmentFolder("Folder", "Doc"))
+	content := uniqueAttachmentContent("patched file")
+	value := uploadManagedAttachment(t, submodel, "Folder.Doc", "doc.txt", content)
+	patch := func(fields map[string]any) map[string]any {
+		body := map[string]any{"modelType": "File", "idShort": "Doc", "contentType": "text/plain"}
+		maps.Copy(body, fields)
+		status, response := mustRequestJSON(t, http.MethodPatch, elementEndpoint(submodel, "Folder.Doc"), body)
+		require.Equal(t, http.StatusNoContent, status, "response=%s", string(response))
+		return getElementJSON(t, submodel, "Folder.Doc")
+	}
+
+	for field, changed := range map[string]any{
+		"description": []any{map[string]any{"language": "en", "text": "changed"}},
+		"contentType": "text/csv",
+	} {
+		element := patch(map[string]any{field: changed})
+		require.Equal(t, changed, element[field])
+		require.Equal(t, value, element["value"])
+		requireAttachmentContent(t, submodel, "Folder.Doc", content)
+		require.Equal(t, int64(1), managedReferenceCount(t, submodel))
+	}
+
+	element := patch(map[string]any{"value": ""})
+	require.Nil(t, element["value"])
+	require.Zero(t, managedReferenceCount(t, submodel))
+
+	uploadManagedAttachment(t, submodel, "Folder.Doc", "doc.txt", content)
+	element = patch(map[string]any{"value": "https://example.com/doc.txt"})
+	require.Equal(t, "https://example.com/doc.txt", element["value"])
+	require.Zero(t, managedReferenceCount(t, submodel))
 }
 
 func newManagedFileSubmodel(t *testing.T, name string, elements ...any) managedFileSubmodel {

@@ -70,10 +70,12 @@ func NewPostgreSQLFileHandler(db *sql.DB) *PostgreSQLFileHandler {
 
 // Update modifies an existing File submodel element in the database.
 // If the file value is changed and an OID exists, the old Large Object is deleted.
+// A PATCH without a value keeps the stored value and its attachment.
 //
 // Parameters:
 //   - idShortOrPath: The idShort or path identifier of the element to update
 //   - submodelElement: The updated File element data
+//   - isPut: true: Replaces the element with the body data; false: Updates only passed data
 //
 // Returns:
 //   - error: Error if the update operation fails
@@ -114,7 +116,7 @@ func (p PostgreSQLFileHandler) Update(submodelID string, idShortOrPath string, s
 		return fmt.Errorf("failed to get current file element: %w", err)
 	}
 
-	if currentValue.String != stringValue(file.Value()) {
+	if (isPut || file.Value() != nil) && currentValue.String != stringValue(file.Value()) {
 		err = replaceFileValueTx(localTx, dialect, elementID, file)
 	} else {
 		err = updateFileContentTypeTx(localTx, dialect, elementID, file.ContentType())
