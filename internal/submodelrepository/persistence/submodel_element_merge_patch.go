@@ -91,7 +91,7 @@ func (s *SubmodelDatabase) PatchSubmodelElement(ctx context.Context, submodelID 
 }
 
 func (s *SubmodelDatabase) writeMergedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, path string, merged types.ISubmodelElement, patch map[string]any, shouldEnforce bool) error {
-	if err := s.updateSubmodelElementInTransaction(ctx, tx, submodelID, path, merged, removesFields(patch), patchesChildren(merged.ModelType(), patch)); err != nil {
+	if err := s.updateSubmodelElementInTransaction(ctx, tx, submodelID, path, merged, clearsFields(patch), patchesChildren(merged.ModelType(), patch)); err != nil {
 		return err
 	}
 	if shouldEnforce {
@@ -110,7 +110,7 @@ func (s *SubmodelDatabase) mergeStoredSubmodelElementTx(ctx context.Context, tx 
 	if err != nil {
 		return nil, err
 	}
-	existing, err := submodelelements.GetSubmodelElementWithoutChildrenByPathTx(mergeCtx, tx, submodelID, path, removesFields(patch))
+	existing, err := submodelelements.GetSubmodelElementWithoutChildrenByPathTx(mergeCtx, tx, submodelID, path, clearsFields(patch))
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func (s *SubmodelDatabase) mergeStoredSubmodelElementTx(ctx context.Context, tx 
 }
 
 // mergeSubmodelElementPatch merges patch into base. Child elements are kept only
-// when the patch sets them. Unless the patch removes a field, which rewrites the
+// when the patch sets them. Unless the patch clears a field, which rewrites the
 // complete element, other unpatched values are dropped too, so that stored values
 // are neither validated again nor rewritten. A valueType change needs the
 // retained values for re-encoding.
@@ -145,7 +145,7 @@ func mergeSubmodelElementPatch(base map[string]any, patch map[string]any, modelT
 	if field, isContainer := submodelelements.ChildElementField(modelType); isContainer {
 		storedOnly = append(storedOnly, field)
 	}
-	if !removesFields(patch) {
+	if !clearsFields(patch) {
 		storedOnly = append(storedOnly, "inputVariables", "outputVariables", "inoutputVariables")
 		if merged["valueType"] == base["valueType"] {
 			storedOnly = append(storedOnly, "value", "min", "max")
@@ -159,9 +159,12 @@ func mergeSubmodelElementPatch(base map[string]any, patch map[string]any, modelT
 	return merged
 }
 
-func removesFields(patch map[string]any) bool {
+// clearsFields reports whether patch removes a field or sets it to an empty
+// value, which a partial element update would treat as not set.
+func clearsFields(patch map[string]any) bool {
 	for _, value := range patch {
-		if value == nil {
+		items, isArray := value.([]any)
+		if value == nil || value == "" || (isArray && len(items) == 0) {
 			return true
 		}
 	}

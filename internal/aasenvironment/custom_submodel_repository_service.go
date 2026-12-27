@@ -384,6 +384,8 @@ func (s *CustomSubmodelRepositoryService) patchSubmodelAndSyncDescriptors(ctx co
 		return newSubmodelRepoErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound")
 	case common.IsErrDenied(err):
 		return newSubmodelRepoErrorResponse(err, http.StatusForbidden, operation, "Denied")
+	case common.IsErrConflict(err):
+		return newSubmodelRepoErrorResponse(err, http.StatusConflict, operation, "Conflict")
 	default:
 		return newSubmodelRepoErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError")
 	}

@@ -58,24 +58,6 @@ func ChildElements(element types.ISubmodelElement) []types.ISubmodelElement {
 	return getChildElements(element)
 }
 
-// ProvidedChildElements returns the children carried by a container element and
-// whether the element carries a children field at all. A nil field means that
-// the children are not part of the request.
-func ProvidedChildElements(element types.ISubmodelElement) ([]types.ISubmodelElement, bool) {
-	switch typed := element.(type) {
-	case *types.SubmodelElementCollection:
-		return typed.Value(), typed.Value() != nil
-	case *types.SubmodelElementList:
-		return typed.Value(), typed.Value() != nil
-	case *types.Entity:
-		return typed.Statements(), typed.Statements() != nil
-	case *types.AnnotatedRelationshipElement:
-		return getChildElements(typed), typed.Annotations() != nil
-	default:
-		return nil, false
-	}
-}
-
 // IsContainerModelType reports whether elements of the model type own child elements.
 func IsContainerModelType(modelType types.ModelType) bool {
 	_, isContainer := ChildElementField(modelType)

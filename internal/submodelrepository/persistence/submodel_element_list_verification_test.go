@@ -44,6 +44,6 @@ func TestVerifySubmodelElementHidesDetailsFromRestrictedCallers(t *testing.T) {
 	hiddenErr := sut.verifySubmodelElement(element, "SMREPO-TEST-VERIFY", false)
 
 	require.ErrorContains(t, detailedErr, "ID-short")
-	require.ErrorContains(t, hiddenErr, "SMREPO-TEST-VERIFY the resulting submodel element violates metamodel constraints")
+	require.ErrorContains(t, hiddenErr, "SMREPO-TEST-VERIFY the result violates metamodel constraints")
 	require.NotContains(t, hiddenErr.Error(), "ID-short")
 }

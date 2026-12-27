@@ -966,6 +966,8 @@ func (s *SubmodelRepositoryAPIAPIService) mergePatchSubmodel(ctx context.Context
 		return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound")
 	case common.IsErrDenied(err):
 		return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied")
+	case common.IsErrConflict(err):
+		return newAPIErrorResponse(err, http.StatusConflict, operation, "Conflict")
 	default:
 		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError")
 	}

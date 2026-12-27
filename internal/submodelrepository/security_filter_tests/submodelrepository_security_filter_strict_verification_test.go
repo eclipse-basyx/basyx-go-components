@@ -75,6 +75,24 @@ func TestStrictVerificationChecksListMembersHiddenFromTheCaller(t *testing.T) {
 	require.Equal(t, "xs:int", metadata["valueTypeListElement"])
 }
 
+func TestStrictVerificationOmitsSubmodelDetailsForRestrictedCallers(t *testing.T) {
+	waitForStrictService(t)
+	tokens := testenv.NewPasswordGrantTokenProvider(securityFilterKeycloakTokenURL, "basyx-ui", 10*time.Second)
+	adminToken := accessToken(t, tokens, "admin")
+	editorToken := accessToken(t, tokens, "userx")
+	submodelURL := securityFilterStrictBaseURL + "/submodels/" + common.EncodeString(hiddenListMemberSubmodelID)
+	status, body := sendWithToken(t, http.MethodPost, securityFilterStrictBaseURL+"/submodels", adminToken, hiddenListMemberSubmodel())
+	require.Equal(t, http.StatusCreated, status, body)
+	t.Cleanup(func() { sendWithToken(t, http.MethodDelete, submodelURL, adminToken, nil) })
+
+	for _, suffix := range []string{"", "/$metadata"} {
+		status, body = sendWithToken(t, http.MethodPatch, submodelURL+suffix, editorToken, map[string]any{"administration": map[string]any{"revision": "1"}})
+		require.Equal(t, http.StatusBadRequest, status, body)
+		require.Contains(t, body, "violates metamodel constraints")
+		require.NotContains(t, body, "AASd-005")
+	}
+}
+
 func hiddenListMemberSubmodel() map[string]any {
 	return map[string]any{
 		"id":        hiddenListMemberSubmodelID,

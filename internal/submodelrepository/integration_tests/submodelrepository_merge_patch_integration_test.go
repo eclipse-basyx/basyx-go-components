@@ -210,6 +210,40 @@ func TestMergePatchRejectsInvalidResults(t *testing.T) {
 	}
 }
 
+// TestMergePatchEmptyValues checks that an empty value replaces the stored one.
+func TestMergePatchEmptyValues(t *testing.T) {
+	for _, baseURL := range propertyPatchEndpoints() {
+		_, elementsURL := createMergePatchTestSubmodel(t, baseURL)
+		for _, test := range []struct {
+			element, field string
+			empty          any
+		}{
+			{"Blob", "value", ""}, {"Blob", "contentType", ""}, {"Prop", "category", ""}, {"Event", "messageTopic", ""},
+			{"Mlp", "value", []any{}}, {"Entity", "specificAssetIds", []any{}}, {"Operation", "inputVariables", []any{}}, {"Prop", "qualifiers", []any{}},
+		} {
+			endpoint := elementsURL + "/" + test.element
+			read := endpoint + "?extent=withBlobValue"
+			expected := getJSONMap(t, read)
+			delete(expected, test.field)
+			sendJSONExpectingStatus(t, http.MethodPatch, endpoint, map[string]any{test.field: test.empty}, http.StatusNoContent)
+			actual := getJSONMap(t, read)
+			require.Empty(t, actual[test.field], test.element+"/"+test.field)
+			delete(actual, test.field)
+			require.Equal(t, expected, actual)
+		}
+	}
+}
+
+func TestMergePatchRejectsDuplicateElements(t *testing.T) {
+	for _, baseURL := range propertyPatchEndpoints() {
+		submodelURL, _ := createMergePatchTestSubmodel(t, baseURL)
+		submodel := getJSONMap(t, submodelURL)
+		duplicates := []any{metadataTestProperty("Same", "xs:string", "1"), metadataTestProperty("Same", "xs:string", "2")}
+		sendJSONExpectingStatus(t, http.MethodPatch, submodelURL, map[string]any{"submodelElements": duplicates}, http.StatusConflict)
+		require.Equal(t, submodel, getJSONMap(t, submodelURL))
+	}
+}
+
 // TestMergePatchStrictVerification checks the merged result, not the patch,
 // against the constraints of the metamodel.
 func TestMergePatchStrictVerification(t *testing.T) {

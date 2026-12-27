@@ -266,7 +266,8 @@ func MergeMetadataPatch(base, patch map[string]any) map[string]any {
 // representation of a Submodel.
 func ValidateSubmodelMetadataPatchFields(patch map[string]any) error {
 	for field := range patch {
-		if _, isMetadata := submodelMetadataFields[field]; !isMetadata {
+		_, isCommon := submodelElementMetadataCommonFields[field]
+		if !isCommon && field != "administration" && field != "id" {
 			return NewErrBadRequest("SMREPO-PATCHSMMETA-UNKNOWNFIELD unknown metadata field '" + field + "'")
 		}
 	}
