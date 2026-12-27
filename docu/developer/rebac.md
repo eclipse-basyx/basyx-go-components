@@ -172,9 +172,12 @@ in key order. Accepting an invitation therefore reads the invitation's
 object first, locks its revision and only then consumes the invitation;
 deleting a resource locks the revisions of the resource and all its element
 paths first; and removing Submodel references locks the affected Submodels'
-revisions, sorted, before it deletes their links. Keep this order in new
-code, or concurrent requests deadlock. ETags have the form `"<revision>-<hash of the object
-key>"`, so the ETag of one object never matches another.
+revisions, sorted, before it deletes their links. Access revisions of shells
+and Submodels come before binary content and descriptor locks, so an
+environment upload locks the revisions of all Submodels its shells stop
+referencing up front. Keep this order in new code, or concurrent requests
+deadlock. ETags have the form `"<revision>-<hash of the object key>"`, so the
+ETag of one object never matches another.
 
 `/effective` only answers `200` for a confirmed right. `abac-conditional`
 means the ABAC formula was not evaluated for the resource; it never counts

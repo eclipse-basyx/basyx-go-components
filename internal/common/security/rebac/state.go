@@ -237,6 +237,16 @@ func (c *Coordinator) SubmodelReferencesRemoved(ctx context.Context, tx *sql.Tx,
 	return nil
 }
 
+// LockSubmodels locks the existing access revisions of the given Submodels in
+// key order. Every linked Submodel has a revision, so this covers all links
+// that exist now. Submodels without one are skipped.
+func (c *Coordinator) LockSubmodels(ctx context.Context, tx *sql.Tx, submodelIdentifiers []string) error {
+	objectKeys := dialect.From(KindSubmodel.Rows().As("resource")).
+		Select(goqu.L("?::text || resource.object_uuid::text", ResourceKey(TypeSubmodel, ""))).
+		Where(common.PostgreSQLTextArrayContains(goqu.I("resource.identifier"), submodelIdentifiers))
+	return lockExistingRevisions(ctx, tx, "REBAC-LOCKSUBMODELS", goqu.C("object_key").In(objectKeys))
+}
+
 // submodelsLinkedToShell selects, without locking, the authorization UUIDs of the
 // given Submodels that have a link to the shell, in key order.
 func submodelsLinkedToShell(ctx context.Context, q Queryer, aasUUID string, submodelIdentifiers []string) ([]string, error) {
@@ -309,10 +319,14 @@ func lockResourceRevisions(ctx context.Context, tx *sql.Tx, resourceKey string, 
 	if _, err := LockObjectRevision(ctx, tx, resourceKey); err != nil {
 		return err
 	}
+	return lockExistingRevisions(ctx, tx, "REBAC-LOCKRESOURCEREVISIONS", goqu.C("object_key").Like(TypeElement+":"+authUUID+".%"))
+}
+
+// lockExistingRevisions locks the access revisions matching where in key order.
+func lockExistingRevisions(ctx context.Context, tx *sql.Tx, code string, where exp.Expression) error {
 	ds := dialect.From("rebac_object_revision").Select(goqu.C("object_key")).
-		Where(goqu.C("object_key").Like(TypeElement + ":" + authUUID + ".%")).
-		Order(goqu.C("object_key").Asc()).ForUpdate(exp.Wait).Prepared(true)
-	rows, err := queryDataset(ctx, tx, "REBAC-LOCKRESOURCEREVISIONS", ds)
+		Where(where).Order(goqu.C("object_key").Asc()).ForUpdate(exp.Wait).Prepared(true)
+	rows, err := queryDataset(ctx, tx, code, ds)
 	if err != nil {
 		return err
 	}
@@ -320,7 +334,7 @@ func lockResourceRevisions(ctx context.Context, tx *sql.Tx, resourceKey string, 
 	var locked string
 	for rows.Next() {
 		if err = rows.Scan(&locked); err != nil {
-			return fmt.Errorf("REBAC-LOCKRESOURCEREVISIONS-SCAN: %w", err)
+			return fmt.Errorf("%s-SCAN: %w", code, err)
 		}
 	}
 	return rows.Err()

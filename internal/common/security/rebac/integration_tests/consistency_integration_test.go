@@ -40,6 +40,8 @@ import (
 	"time"
 
 	"github.com/doug-martin/goqu/v9"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/binarycontent"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/descriptors"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/security/rebac"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/testenv"
 	"github.com/stretchr/testify/require"
@@ -94,9 +96,16 @@ func jsonBody(t *testing.T, value any) io.Reader {
 // rebac_object_revision or until the request completed without waiting.
 func awaitLockWaiter(t *testing.T, db *sql.DB, done <-chan response) (response, bool) {
 	t.Helper()
+	return awaitBlockedStatement(t, db, done, "%rebac_object_revision%")
+}
+
+// awaitBlockedStatement waits until a statement matching pattern waits for a
+// lock or until the request completed without waiting.
+func awaitBlockedStatement(t *testing.T, db *sql.DB, done <-chan response, pattern string) (response, bool) {
+	t.Helper()
 	query, args, err := goqu.Dialect("postgres").From("pg_stat_activity").Select(goqu.COUNT("*")).Where(
 		goqu.C("wait_event_type").Eq("Lock"),
-		goqu.L("query ILIKE ?", "%rebac_object_revision%"),
+		goqu.L("query ILIKE ?", pattern),
 	).ToSQL()
 	require.NoError(t, err)
 	deadline := time.Now().Add(10 * time.Second)
@@ -113,7 +122,7 @@ func awaitLockWaiter(t *testing.T, db *sql.DB, done <-chan response) (response, 
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatal("the request neither waited for the access lock nor completed")
+	t.Fatalf("the request neither waited in a statement like %s nor completed", pattern)
 	return response{}, false
 }
 
@@ -267,4 +276,70 @@ func TestChangingLinksWhileRemovingTheReferenceNeverFails(t *testing.T) {
 		require.Contains(t, []int{http.StatusOK, http.StatusPreconditionFailed}, links.status, "attempt %d: links: %s", attempt, links.body)
 		require.Equal(t, http.StatusNoContent, reference.status, "attempt %d: reference: %s", attempt, reference.body)
 	}
+}
+
+// createLinkedShell creates a shell and a Submodel with an approved link.
+func createLinkedShell(t *testing.T, owner string) (string, string) {
+	t.Helper()
+	shellID, submodelID := createShellWithSubmodel(t, owner)
+	accessURL := submodelAccess(environmentURL, submodelID)
+	_, etag := readAccess(t, owner, accessURL)
+	approved := call(t, owner, http.MethodPut, accessURL+"/inheritance", map[string]any{"aasIds": []string{shellID}}, map[string]string{"If-Match": etag})
+	expectStatus(t, http.StatusOK, approved, "approve link")
+	return shellID, submodelID
+}
+
+// TestUploadDroppingAReferenceWhileDeletingTheSubmodelNeverFails stops the
+// deletion between the access revision of the Submodel and the descriptor of
+// the shell, while an upload that replaces the shell needs both.
+func TestUploadDroppingAReferenceWhileDeletingTheSubmodelNeverFails(t *testing.T) {
+	bootstrapCreators(t)
+	shellID, submodelID := createLinkedShell(t, "alice")
+	environment, err := json.Marshal(map[string]any{"assetAdministrationShells": []any{shell(shellID)}})
+	require.NoError(t, err)
+
+	db := openDB(t)
+	blocker, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = blocker.Rollback() }()
+	require.NoError(t, descriptors.LockSubmodelDescriptorsTx(t.Context(), blocker, submodelID))
+
+	bearer := token(t, "alice")
+	deleted := asyncCall(bearer, http.MethodDelete, environmentURL+"/submodels/"+enc(submodelID), nil, "", nil)
+	_, completed := awaitBlockedStatement(t, db, deleted, "%pg_advisory_xact_lock%")
+	require.False(t, completed, "the deletion waits for the Submodel descriptor")
+	uploaded, finishUpload := stalledUpload(bearer, http.MethodPost, environmentURL+"/upload", "environment.json", environment)
+	finishUpload()
+	_, completed = awaitLockWaiter(t, db, uploaded)
+	require.False(t, completed, "the upload waits for the access revision of the Submodel")
+	require.NoError(t, blocker.Commit())
+
+	deletion, upload := <-deleted, <-uploaded
+	require.Equal(t, http.StatusNoContent, deletion.status, "delete: %s", deletion.body)
+	require.Equal(t, http.StatusOK, upload.status, "upload: %s", upload.body)
+}
+
+// TestReplacingAShellLocksAccessBeforeItsThumbnail replaces a shell without its
+// thumbnail and reference while another transaction locks the access revision
+// of the Submodel and then the thumbnail content, as uploads and Submodel
+// deletions do.
+func TestReplacingAShellLocksAccessBeforeItsThumbnail(t *testing.T) {
+	bootstrapCreators(t)
+	shellID, submodelID := createLinkedShell(t, "alice")
+	shellURL := environmentURL + "/shells/" + enc(shellID)
+	thumbnail := uploadFile(t, "alice", http.MethodPut, shellURL+"/asset-information/thumbnail", "logo.png", []byte(shellID))
+	expectStatus(t, http.StatusNoContent, thumbnail, "store thumbnail")
+
+	db := openDB(t)
+	other := revokeWhileLocked(t, db, submodelID, "bob")
+	defer func() { _ = other.Rollback() }()
+	replaced := asyncCall(token(t, "alice"), http.MethodPut, shellURL, jsonBody(t, shell(shellID)), "application/json", nil)
+	_, completed := awaitLockWaiter(t, db, replaced)
+	require.False(t, completed, "the shell update waits for the access revision of the Submodel")
+	owners := binarycontent.ContentOwners{AASIdentifiers: []string{shellID}}
+	require.NoError(t, binarycontent.LockAffectedContentRowsTx(t.Context(), other, owners, nil))
+	require.NoError(t, other.Commit())
+
+	replacement := <-replaced
+	require.Equal(t, http.StatusNoContent, replacement.status, "replace shell: %s", replacement.body)
 }

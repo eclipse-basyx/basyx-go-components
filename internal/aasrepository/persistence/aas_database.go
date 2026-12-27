@@ -2472,8 +2472,9 @@ func deleteSubmodelReferenceInAssetAdministrationShellTx(ctx context.Context, tx
 	return nil
 }
 
-// reconcileAASUpdateTx applies an AAS update plan and removes the ReBAC
-// inheritance links of Submodel references the update dropped.
+// reconcileAASUpdateTx removes the ReBAC inheritance links of Submodel
+// references an AAS update drops and applies the update plan. The links come
+// first, because the plan may lock the binary content of a removed thumbnail.
 func reconcileAASUpdateTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -2482,13 +2483,13 @@ func reconcileAASUpdateTx(
 	previous types.IAssetAdministrationShell,
 	current types.IAssetAdministrationShell,
 ) error {
+	if err := recordRemovedSubmodelReferences(ctx, tx, aasIdentifier, previous.Submodels(), current.Submodels()); err != nil {
+		return err
+	}
 	if _, err := executeAASReconciliationStatement(ctx, tx, aasIdentifier, plan); err != nil {
 		return err
 	}
-	if err := touchAAS(ctx, tx, aasIdentifier, conditional.OpUpdate); err != nil {
-		return err
-	}
-	return recordRemovedSubmodelReferences(ctx, tx, aasIdentifier, previous.Submodels(), current.Submodels())
+	return touchAAS(ctx, tx, aasIdentifier, conditional.OpUpdate)
 }
 
 // recordRemovedSubmodelReferences removes approved ReBAC inheritance links of
@@ -2497,20 +2498,86 @@ func recordRemovedSubmodelReferences(ctx context.Context, tx *sql.Tx, aasIdentif
 	if auth.ReBACStateFromContext(ctx) == nil {
 		return nil
 	}
-	kept := make(map[string]struct{}, len(current))
-	for _, submodelIdentifier := range referencedSubmodelIdentifiers(current) {
-		kept[submodelIdentifier] = struct{}{}
-	}
-	var removed []string
-	for _, submodelIdentifier := range referencedSubmodelIdentifiers(previous) {
-		if _, stillReferenced := kept[submodelIdentifier]; !stillReferenced {
-			removed = append(removed, submodelIdentifier)
-		}
-	}
+	removed := removedIdentifiers(referencedSubmodelIdentifiers(previous), referencedSubmodelIdentifiers(current))
 	if err := auth.RecordReBACSubmodelReferencesRemoved(ctx, tx, aasIdentifier, removed); err != nil {
 		return common.NewInternalServerError("AASREPO-PUTAAS-REBACLINK " + err.Error())
 	}
 	return nil
+}
+
+// LockRemovedSubmodelReferencesTx locks the ReBAC state of the Submodels whose
+// references an import of shells drops. Call it after locking the stored shell
+// rows, which keep the stored references unchanged, and before binary content
+// and descriptor locks, because deleting a Submodel locks in that order.
+//
+// Parameters:
+//   - ctx: Request context carrying the ReBAC state.
+//   - tx: Transaction that holds the locks until it ends.
+//   - shells: Shells that replace their stored versions.
+//
+// Returns:
+//   - error: Query build or execution error.
+func LockRemovedSubmodelReferencesTx(ctx context.Context, tx *sql.Tx, shells []types.IAssetAdministrationShell) error {
+	if auth.ReBACStateFromContext(ctx) == nil || len(shells) == 0 {
+		return nil
+	}
+	stored, err := storedSubmodelReferencesTx(ctx, tx, shells)
+	if err != nil {
+		return err
+	}
+	var removed []string
+	for _, shell := range shells {
+		removed = append(removed, removedIdentifiers(stored[shell.ID()], referencedSubmodelIdentifiers(shell.Submodels()))...)
+	}
+	if err = auth.LockReBACSubmodels(ctx, tx, removed); err != nil {
+		return common.NewInternalServerError("AASREPO-LOCKREMOVEDREFS-REBACLOCK " + err.Error())
+	}
+	return nil
+}
+
+// storedSubmodelReferencesTx returns the referenced identifiers of the stored
+// versions of shells by AAS identifier.
+func storedSubmodelReferencesTx(ctx context.Context, tx *sql.Tx, shells []types.IAssetAdministrationShell) (map[string][]string, error) {
+	aasIdentifiers := make([]string, 0, len(shells))
+	for _, shell := range shells {
+		aasIdentifiers = append(aasIdentifiers, shell.ID())
+	}
+	dialect := goqu.Dialect("postgres")
+	query, args, err := buildListSubmodelIdentifiersByAASIdentifiersQuery(&dialect, aasIdentifiers)
+	if err != nil {
+		return nil, common.NewInternalServerError("AASREPO-LISTSMBYAAS-BUILDSQL " + err.Error())
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, common.NewInternalServerError("AASREPO-LISTSMBYAAS-EXECSQL " + err.Error())
+	}
+	defer func() { _ = rows.Close() }()
+	stored := make(map[string][]string, len(shells))
+	for rows.Next() {
+		var aasIdentifier, submodelIdentifier string
+		if err = rows.Scan(&aasIdentifier, &submodelIdentifier); err != nil {
+			return nil, common.NewInternalServerError("AASREPO-LISTSMBYAAS-SCANROW " + err.Error())
+		}
+		stored[aasIdentifier] = append(stored[aasIdentifier], submodelIdentifier)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, common.NewInternalServerError("AASREPO-LISTSMBYAAS-ITERROWS " + err.Error())
+	}
+	return stored, nil
+}
+
+func removedIdentifiers(previous []string, current []string) []string {
+	kept := make(map[string]struct{}, len(current))
+	for _, identifier := range current {
+		kept[identifier] = struct{}{}
+	}
+	var removed []string
+	for _, identifier := range previous {
+		if _, stillReferenced := kept[identifier]; !stillReferenced {
+			removed = append(removed, identifier)
+		}
+	}
+	return removed
 }
 
 func referencedSubmodelIdentifiers(references []types.IReference) []string {
