@@ -82,13 +82,22 @@ func (s *SubmodelDatabase) PatchSubmodelElement(ctx context.Context, submodelID 
 	if err = s.writeMergedSubmodelElementTx(ctx, tx, submodelID, updatedPath, merged, patch, shouldEnforce); err != nil {
 		return err
 	}
-	if err = s.appendChangedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, submodelElementRootMutation{
-		previousPath: path,
-		currentPath:  updatedPath,
-	}); err != nil {
+	if err = s.appendPatchedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, path, updatedPath); err != nil {
 		return err
 	}
 	return common.CommitTransaction(tx)
+}
+
+// appendPatchedSubmodelElementHistoryTx reloads the Submodel after a rename,
+// because the new name can change the order of the elements in the snapshot.
+func (s *SubmodelDatabase) appendPatchedSubmodelElementHistoryTx(ctx context.Context, tx *sql.Tx, submodelID string, previousSnapshot map[string]any, path string, updatedPath string) error {
+	if path != updatedPath {
+		return s.appendCurrentSubmodelHistoryTx(ctx, tx, submodelID, previousSnapshot, history.ChangeUpdated)
+	}
+	return s.appendChangedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, submodelElementRootMutation{
+		previousPath: path,
+		currentPath:  updatedPath,
+	})
 }
 
 func (s *SubmodelDatabase) writeMergedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, path string, merged types.ISubmodelElement, patch map[string]any, shouldEnforce bool) error {
@@ -221,10 +230,15 @@ func (s *SubmodelDatabase) applyPatchedIDShortTx(ctx context.Context, tx *sql.Tx
 	return path, handler.ClearListMemberIDShort(ctx, tx, submodelDatabaseID, path)
 }
 
-// requireRenameAllowedTx rejects a changed idShort when access rules of the caller
-// depend on element names. The kept data could otherwise leave such a rule.
+// requireRenameAllowedTx rejects a changed idShort when access rules or ReBAC
+// grants of the caller depend on element names. The kept data could otherwise
+// leave such a rule or get such a grant.
 func requireRenameAllowedTx(ctx context.Context, tx *sql.Tx, submodelID string, submodelDatabaseID int, path string, idShort any) error {
-	if auth.CanRenameSubmodelElements(ctx, submodelID) {
+	hasElementGrants, err := auth.HasReBACSubmodelElementGrants(ctx, tx, submodelID)
+	if err != nil {
+		return err
+	}
+	if !hasElementGrants && auth.CanRenameSubmodelElements(ctx, submodelID) {
 		return nil
 	}
 	query, args, err := goqu.Dialect("postgres").From("submodel_element").Select("id_short").

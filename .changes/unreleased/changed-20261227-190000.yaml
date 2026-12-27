@@ -4,4 +4,4 @@ time: 2026-12-27T19:00:00.000000+01:00
 custom:
     Impact: High
     PullRequest: 1040
-    SecurityImpact: With ABAC enabled, a PATCH that changes an `idShort` returns 403 when the rules of the caller depend on element names. Fields hidden by a FILTER are kept, and errors do not contain them.
+    SecurityImpact: With ABAC enabled, a PATCH that changes an `idShort` returns 403 when the access rules or ReBAC grants of the caller depend on element names. Fields hidden by a FILTER are kept, and errors do not contain them.

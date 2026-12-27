@@ -394,11 +394,12 @@ must keep its `entityType`.
 
 A new `idShort` changes the `idShortPath` of the element and of all its child
 elements. If the path is already in use, the request returns `409 Conflict`.
-With ABAC enabled, a changed `idShort` returns `403 Forbidden` if the rules of the
-caller depend on element names, for example a FILTER on `$sme.Secret#value` or a
-READ rule for `$sme("<id>").Public`. This includes rules with a time limit that is
-not active now. A caller with unrestricted access to the
-elements of the Submodel can still rename.
+With ABAC enabled, a changed `idShort` returns `403 Forbidden` if the access rules of
+the caller depend on element names, for example a FILTER on `$sme.Secret#value` or a
+READ rule for `$sme("<id>").Public`. This includes rules with a time limit that is not
+active now and rules that a FORMULA limits to other Submodels. The request also returns
+`403` if the caller has a ReBAC grant on an element of the Submodel. A caller with an
+access rule that allows everything on the Submodel can rename despite other rules.
 
 Fields that a FILTER hides from the caller are kept. Child elements are different:
 an array replaces all stored children, also hidden ones.

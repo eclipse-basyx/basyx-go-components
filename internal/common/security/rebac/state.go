@@ -131,6 +131,24 @@ func (c *Coordinator) CreatorReference(ctx context.Context) types.IReference {
 	return types.NewReference(types.ReferenceTypesExternalReference, []types.IKey{key})
 }
 
+// HasSubmodelElementGrants reports whether the authenticated principal of ctx
+// holds a grant on any element path of the Submodel.
+func (c *Coordinator) HasSubmodelElementGrants(ctx context.Context, tx *sql.Tx, submodelIdentifier string) (bool, error) {
+	principal, ok := c.authenticatedPrincipal(ctx)
+	if !ok {
+		return false, nil
+	}
+	submodelUUID, found, err := LookupAuthUUID(ctx, tx, KindSubmodel, submodelIdentifier)
+	if err != nil || !found {
+		return false, err
+	}
+	return exists(ctx, tx, "REBAC-HASELEMENTGRANTS", existsQuery(dialect.From(grantTable).Select(goqu.L("1")).Where(
+		goqu.C("object_type").Eq(TypeElement),
+		goqu.C("object_uuid").Eq(goqu.L("?::uuid", submodelUUID)),
+		goqu.C("subject_key").In(principal.SubjectKeys()),
+	)))
+}
+
 func (c *Coordinator) authenticatedPrincipal(ctx context.Context) (Principal, bool) {
 	if !auth.IsAuthenticated(ctx) {
 		return Principal{}, false
