@@ -42,9 +42,10 @@ type AASDescriptorStore interface {
 }
 
 // UpsertAASDescriptor writes a descriptor built by BuildAASDescriptor. A shell
-// holds only references to its Submodels, so the stored content of the embedded
-// Submodel descriptors it still references is kept.
-func UpsertAASDescriptor(ctx context.Context, tx *sql.Tx, store AASDescriptorStore, descriptor commonmodel.AssetAdministrationShellDescriptor) error {
+// holds only references to its Submodels, so the content of the embedded Submodel
+// descriptors it still references comes from writtenSubmodels, the descriptors of
+// Submodels written in the same transaction, or else from the stored descriptor.
+func UpsertAASDescriptor(ctx context.Context, tx *sql.Tx, store AASDescriptorStore, descriptor commonmodel.AssetAdministrationShellDescriptor, writtenSubmodels ...commonmodel.SubmodelDescriptor) error {
 	if err := store.LockAdministrationShellDescriptorUpsertsInTransaction(ctx, tx, []string{descriptor.Id}); err != nil {
 		return err
 	}
@@ -52,19 +53,23 @@ func UpsertAASDescriptor(ctx context.Context, tx *sql.Tx, store AASDescriptorSto
 	if err != nil && !common.IsErrNotFound(err) {
 		return err
 	}
-	keepEmbeddedSubmodelDescriptors(descriptor.SubmodelDescriptors, stored.SubmodelDescriptors)
+	fillEmbeddedSubmodelDescriptors(descriptor.SubmodelDescriptors, append(writtenSubmodels, stored.SubmodelDescriptors...))
 	return store.UpsertAdministrationShellDescriptorInTransaction(ctx, tx, descriptor)
 }
 
-func keepEmbeddedSubmodelDescriptors(submitted []commonmodel.SubmodelDescriptor, stored []commonmodel.SubmodelDescriptor) {
-	storedByID := make(map[string]commonmodel.SubmodelDescriptor, len(stored))
-	for _, descriptor := range stored {
-		storedByID[descriptor.Id] = descriptor
+// fillEmbeddedSubmodelDescriptors uses the first source per identifier, because
+// older releases stored duplicates and only the first one was kept up to date.
+func fillEmbeddedSubmodelDescriptors(embedded []commonmodel.SubmodelDescriptor, sources []commonmodel.SubmodelDescriptor) {
+	sourceByID := make(map[string]commonmodel.SubmodelDescriptor, len(sources))
+	for _, source := range sources {
+		if _, exists := sourceByID[source.Id]; !exists {
+			sourceByID[source.Id] = source
+		}
 	}
-	for index, descriptor := range submitted {
-		if kept, exists := storedByID[descriptor.Id]; exists {
-			kept.Endpoints = descriptor.Endpoints
-			submitted[index] = kept
+	for index, descriptor := range embedded {
+		if source, exists := sourceByID[descriptor.Id]; exists {
+			source.Endpoints = descriptor.Endpoints
+			embedded[index] = source
 		}
 	}
 }

@@ -180,7 +180,7 @@ func (s *DPPRepositoryService) buildSubmodelDescriptors(submodels []types.ISubmo
 	for _, submodel := range submodels {
 		descriptor, err := s.registrySyncConfig.BuildSubmodelDescriptor(submodel)
 		if err != nil {
-			return nil, fmt.Errorf("DPP-REGSYNC-CREATE-BUILDSMDESC build submodel descriptor %s: %w", submodel.ID(), err)
+			return nil, fmt.Errorf("DPP-REGSYNC-BUILDSMDESC build submodel descriptor %s: %w", submodel.ID(), err)
 		}
 		descriptors = append(descriptors, descriptor)
 	}
@@ -220,8 +220,16 @@ func (s *DPPRepositoryService) syncUpdatedDescriptors(
 			return fmt.Errorf("DPP-REGSYNC-UPDATE-GETAASDESC get AAS descriptor: %w", err)
 		}
 	}
+	written := make([]types.ISubmodel, 0, len(submodels))
+	for _, submodel := range submodels {
+		written = append(written, submodel.submitted)
+	}
+	submodelDescriptors, err := s.buildSubmodelDescriptors(written)
+	if err != nil {
+		return err
+	}
 	if err = registrysync.UpsertAASDescriptor(
-		registrysync.WithAASRegistrySyncUpsertAudit(ctx), tx, s.aasRegistry, descriptor,
+		registrysync.WithAASRegistrySyncUpsertAudit(ctx), tx, s.aasRegistry, descriptor, submodelDescriptors...,
 	); err != nil {
 		return fmt.Errorf("DPP-REGSYNC-UPDATE-UPSERTAASDESC upsert AAS descriptor: %w", err)
 	}
