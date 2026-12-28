@@ -124,7 +124,7 @@ Patch `1_2_6.sql` adds a nullable UUID column named `claim_id` to `event_outbox`
 
 Stop all services sharing the database, take a restorable backup and run the Configuration Service before starting the upgraded services. Older versions create new gaps when they delete a list entry.
 
-Patch `1_2_7.sql` renumbers `aas_submodel_reference.position` per shell and `submodel_descriptor.position` per AAS Descriptor, so each position equals the index in the returned list. The order does not change. Only rows after an earlier deletion are updated. Global Submodel Descriptors are left as they are.
+Patch `1_2_7.sql` renumbers `aas_submodel_reference.position` per shell and `submodel_descriptor.position` per AAS Descriptor, so each position equals the index in the `submodels` array of the shell and the `submodelDescriptors` array of the AAS Descriptor. The order does not change. Only rows after an earlier deletion are updated. Global Submodel Descriptors are left as they are.
 
 ## Enums And Integer Codes
 

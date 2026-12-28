@@ -1,5 +1,5 @@
 kind: fixed
-body: Stop services sharing the database, take a restorable backup and run the Configuration Service for schema v1.2.7. Access rules and queries with a fixed index, such as `$aas#submodels[0]` or `$aasdesc#submodelDescriptors[0]`, now match the entry at that index of the returned list after another entry was deleted. The schema patch corrects lists with earlier deletions.
+body: Stop services sharing the database, take a restorable backup and run the Configuration Service for schema v1.2.7. Access rules and queries with a fixed index, such as `$aas#submodels[0]` or `$aasdesc#submodelDescriptors[0]`, now match the entry at that index of the `submodels` or `submodelDescriptors` array after another entry was deleted. The schema patch corrects lists with earlier deletions.
 time: 2026-12-28T17:45:00.000000+01:00
 custom:
     Impact: High

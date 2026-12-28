@@ -17,6 +17,14 @@
 SET LOCAL lock_timeout = '5s';
 -- A role or database default must not abort the update partway.
 SET LOCAL statement_timeout = 0;
+-- PostgreSQL 17 and later can also end the transaction through a role or database default.
+DO $timeouts$
+BEGIN
+  IF current_setting('server_version_num')::integer >= 170000 THEN
+    PERFORM set_config('transaction_timeout', '0', true);
+  END IF;
+END;
+$timeouts$;
 
 UPDATE aas_submodel_reference AS item
 SET position = ordered.list_index
