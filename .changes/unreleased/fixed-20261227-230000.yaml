@@ -3,5 +3,5 @@ body: Submodel history and WORM evidence now record top-level elements in the or
 time: 2026-12-27T23:00:00.000000+01:00
 custom:
     Impact: Medium
-    PullRequest: TODO
+    PullRequest: 1045
     SecurityImpact: With evidence enabled, a permitted write could make later writes to the same Submodel fail.
