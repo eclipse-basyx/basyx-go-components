@@ -142,8 +142,11 @@ type aasReconciliationOptions struct {
 func (p aasReconciliationPlan) hasLiveMutation() bool {
 	return p.Metadata.CoreChanged || p.Metadata.PayloadChanged || p.Metadata.AssetInformationChanged ||
 		p.Metadata.ThumbnailChanged || len(p.SpecificUpdates) > 0 || len(p.SpecificInserts) > 0 ||
-		len(p.SpecificDeletes) > 0 || len(p.ReferenceUpdates) > 0 || len(p.ReferenceInserts) > 0 ||
-		len(p.ReferenceDeletes) > 0
+		len(p.SpecificDeletes) > 0 || p.hasReferenceMutation()
+}
+
+func (p aasReconciliationPlan) hasReferenceMutation() bool {
+	return len(p.ReferenceUpdates) > 0 || len(p.ReferenceInserts) > 0 || len(p.ReferenceDeletes) > 0
 }
 
 func (p aasReconciliationPlan) marshal() ([]byte, error) {
