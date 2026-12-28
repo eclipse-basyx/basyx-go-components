@@ -260,9 +260,13 @@ func (s *DPPRepositoryService) upsertSubmodelDescriptors(ctx context.Context, tx
 	return nil
 }
 
-// deleteDPPResourcesInTransaction deletes the AAS descriptor last, because uploads
-// lock binary content before AAS descriptors.
+// deleteDPPResourcesInTransaction locks the access state of the metadata first,
+// because Submodel access revisions come before those of shells. It deletes the AAS
+// descriptor last, because uploads lock binary content before AAS descriptors.
 func (s *DPPRepositoryService) deleteDPPResourcesInTransaction(ctx context.Context, tx *sql.Tx, resolved resolvedDPP) error {
+	if err := auth.LockReBACSubmodels(ctx, tx, []string{resolved.metadata.ID()}); err != nil {
+		return fmt.Errorf("DPP-DELDPP-LOCKREBAC lock access state of metadata %s: %w", resolved.metadata.ID(), err)
+	}
 	if err := s.aasRepo.DeleteAssetAdministrationShellByIDInTransaction(ctx, tx, resolved.aas.ID()); err != nil {
 		return fmt.Errorf("DPP-DELDPP-DELETEAAS delete AAS: %w", err)
 	}

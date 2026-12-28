@@ -34,6 +34,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"strings"
 	"testing"
@@ -389,4 +390,43 @@ func TestReplacingAShellLocksAccessBeforeItsThumbnail(t *testing.T) {
 
 	replacement := <-replaced
 	require.Equal(t, http.StatusNoContent, replacement.status, "replace shell: %s", replacement.body)
+}
+
+// TestDeletingAPassportWhileChangingItsLinksNeverDeadlocks queues a change of
+// the inheritance links and then the deletion of the passport behind the
+// access revision of the passport's metadata.
+func TestDeletingAPassportWhileChangingItsLinksNeverDeadlocks(t *testing.T) {
+	bootstrapCreators(t)
+	db := openDB(t)
+	for name, change := range map[string]struct{ linkedBefore, linkedAfter bool }{
+		"approving the link": {linkedAfter: true},
+		"removing the link":  {linkedBefore: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			passportID, document := passport()
+			expectStatus(t, http.StatusCreated, call(t, "alice", http.MethodPost, passportsURL+"/v1/dpps", document, nil), "create passport")
+			metadataID := passportID + "/submodels/DppMetadata"
+			inheritanceURL := submodelAccess(submodelURL, metadataID) + "/inheritance"
+			links := func(linked bool) map[string]any {
+				if linked {
+					return map[string]any{"aasIds": []string{passportID}}
+				}
+				return map[string]any{"aasIds": []string{}}
+			}
+			anyVersion := map[string]string{"If-Match": "*"}
+			expectStatus(t, http.StatusOK, call(t, "alice", http.MethodPut, inheritanceURL, links(change.linkedBefore), anyVersion), "prepare link")
+
+			bearer := token(t, "alice")
+			blocker := revokeWhileLocked(t, db, metadataID, "bob")
+			defer func() { _ = blocker.Rollback() }()
+			changed := asyncCall(bearer, http.MethodPut, inheritanceURL, jsonBody(t, links(change.linkedAfter)), "application/json", anyVersion)
+			awaitLockWaiters(t, db, 1)
+			deleted := asyncCall(bearer, http.MethodDelete, passportsURL+"/v1/dpps/"+neturl.PathEscape(passportID), nil, "", nil)
+			awaitLockWaiters(t, db, 2)
+			require.NoError(t, blocker.Commit())
+
+			expectStatus(t, http.StatusOK, <-changed, "change link")
+			expectStatus(t, http.StatusNoContent, <-deleted, "delete passport")
+		})
+	}
 }
