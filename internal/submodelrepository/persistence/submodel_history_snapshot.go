@@ -92,7 +92,6 @@ func (s *SubmodelDatabase) appendSubmodelMetadataHistoryTx(ctx context.Context, 
 	if err != nil {
 		return err
 	}
-	delete(metadata, submodelElementsSnapshotField)
 
 	return s.appendMutatedSubmodelHistoryTx(ctx, tx, submodelID, previousSnapshot, func(snapshot map[string]any) error {
 		elements, hasElements := snapshot[submodelElementsSnapshotField]
