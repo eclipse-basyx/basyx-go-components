@@ -26,6 +26,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
@@ -64,5 +65,43 @@ func TestGrantsAllElements(t *testing.T) {
 	} {
 		rule := materializedRule{objs: []grammar.ObjectItem{{Kind: grammar.Route, Route: &grammar.RouteValue{Route: route}}}}
 		require.Equal(t, expected, grantsAllElements(rule, "urn:sm"), route)
+	}
+}
+
+func TestAccessDependsOnElementNames(t *testing.T) {
+	const (
+		all    = "/submodels/*"
+		named  = "/submodels/*/submodel-elements/Public"
+		always = `{"$boolean": true}`
+		timed  = `{"$gt": [{"$attribute": {"GLOBAL": "UTCNOW"}}, {"$dateTimeVal": "2000-01-01T00:00:00Z"}]}`
+	)
+	for name, test := range map[string]struct {
+		rules    []materializedRule
+		expected bool
+	}{
+		"all elements":             {[]materializedRule{conditionalReadRule(t, all, always)}, false},
+		"named element":            {[]materializedRule{conditionalReadRule(t, named, always)}, true},
+		"idShort condition":        {[]materializedRule{conditionalReadRule(t, all, `{"$eq": [{"$field": "$sme#idShort"}, {"$strVal": "Public"}]}`)}, true},
+		"element path condition":   {[]materializedRule{conditionalReadRule(t, all, `{"$eq": [{"$field": "$sme.Public#value"}, {"$strVal": "1"}]}`)}, true},
+		"Submodel condition":       {[]materializedRule{conditionalReadRule(t, all, `{"$eq": [{"$field": "$sm#idShort"}, {"$strVal": "Public"}]}`)}, false},
+		"named and all elements":   {[]materializedRule{conditionalReadRule(t, named, always), conditionalReadRule(t, all, always)}, false},
+		"named and all for a time": {[]materializedRule{conditionalReadRule(t, named, always), conditionalReadRule(t, all, timed)}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			session := newAuthorizationSession(&AccessModel{rules: test.rules}, Claims{}, nil, grammar.DefaultSimplifyOptions())
+			require.Equal(t, test.expected, session.accessDependsOnElementNames("urn:sm", grammar.RightsEnumREAD))
+		})
+	}
+}
+
+func conditionalReadRule(t *testing.T, route string, condition string) materializedRule {
+	t.Helper()
+	var expression grammar.LogicalExpression
+	require.NoError(t, json.Unmarshal([]byte(condition), &expression))
+	return materializedRule{
+		acl:   grammar.ACL{ACCESS: grammar.ACLACCESSALLOW, RIGHTS: []grammar.RightsEnum{grammar.RightsEnumREAD}},
+		attrs: []grammar.AttributeItem{{Kind: grammar.ATTRGLOBAL, Value: "ANONYMOUS"}},
+		lexpr: &expression,
+		objs:  []grammar.ObjectItem{{Kind: grammar.Route, Route: &grammar.RouteValue{Route: route}}},
 	}
 }

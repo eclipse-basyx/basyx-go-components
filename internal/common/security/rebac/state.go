@@ -132,7 +132,8 @@ func (c *Coordinator) CreatorReference(ctx context.Context) types.IReference {
 }
 
 // HasSubmodelElementGrants reports whether the authenticated principal of ctx
-// holds a grant on any element path of the Submodel.
+// holds a grant on any element path of the Submodel. Open invitations do not
+// count, because one for everybody would affect all callers and the owners.
 func (c *Coordinator) HasSubmodelElementGrants(ctx context.Context, tx *sql.Tx, submodelIdentifier string) (bool, error) {
 	principal, ok := c.authenticatedPrincipal(ctx)
 	if !ok {
