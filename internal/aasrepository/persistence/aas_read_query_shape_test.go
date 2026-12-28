@@ -546,6 +546,9 @@ func TestDeleteAASSubmodelReferenceUsesTargetedMutationWithoutHistory(t *testing
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(101)))
 	mock.ExpectExec(`DELETE FROM "aas_submodel_reference"`).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE "aas_submodel_reference" AS "item" SET "position"=.*WHERE \("aas_id" = \$1\).*"item"\."position" != "ordered"\."list_index"`).
+		WithArgs(int64(42)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	conditionaltest.ExpectRevisionUpsert(mock, "aas", "urn:example:aas:existing")
 	mock.ExpectCommit()
 

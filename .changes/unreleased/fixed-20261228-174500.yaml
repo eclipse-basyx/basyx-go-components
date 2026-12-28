@@ -1,0 +1,7 @@
+kind: fixed
+body: Stop services sharing the database, take a restorable backup and run the Configuration Service for schema v1.2.7. Access rules and queries with a fixed index, such as `$aas#submodels[0]` or `$aasdesc#submodelDescriptors[0]`, now match the entry at that index of the `submodels` or `submodelDescriptors` array after another entry was deleted. The schema patch corrects lists with earlier deletions.
+time: 2026-12-28T17:45:00.000000+01:00
+custom:
+    Impact: High
+    PullRequest: 1047
+    SecurityImpact: With ABAC enabled, a rule with a fixed index on submodel references or embedded Submodel Descriptors could judge the wrong entry after a deletion. It could then allow reads and writes it should deny, or show an entry a FILTER should hide. Rules without a fixed index are not affected.

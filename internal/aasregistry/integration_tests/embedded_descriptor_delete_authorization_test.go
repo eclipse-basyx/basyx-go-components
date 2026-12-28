@@ -82,3 +82,52 @@ func TestDeleteAuthorizesSelectedEmbeddedDescriptor(t *testing.T) {
 	require.Len(t, children, 1)
 	require.Equal(t, "Second", children[0].IdShort)
 }
+
+func TestIndexedSubmodelDescriptorRulesFollowListAfterDelete(t *testing.T) {
+	ctx := common.ContextWithConfig(t.Context(), &common.Config{})
+	db, err := sql.Open("pgx", aasRegistryIntegrationTestDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = common.RollbackTransaction(tx) })
+
+	const owner = "urn:embedded:index:owner"
+	endpoints := []model.Endpoint{{Interface: "SUBMODEL-3.0", ProtocolInformation: model.ProtocolInformation{Href: "https://example.org/submodel"}}}
+	require.NoError(t, descriptors.InsertAdministrationShellDescriptorTx(ctx, tx, model.AssetAdministrationShellDescriptor{
+		Id: owner, SubmodelDescriptors: []model.SubmodelDescriptor{
+			{Id: "urn:sm:a", Endpoints: endpoints},
+			{Id: "urn:sm:b", Endpoints: endpoints},
+			{Id: "urn:sm:c", Endpoints: endpoints},
+		},
+	}))
+	require.NoError(t, descriptors.DeleteSubmodelDescriptorForAASByIDTx(ctx, tx, owner, "urn:sm:a", nil))
+
+	cfg := &common.Config{}
+	cfg.ABAC.Enabled = true
+	enforced := common.ContextWithConfig(ctx, cfg)
+	for field, visible := range map[grammar.ModelStringPattern]bool{
+		"$aasdesc#submodelDescriptors[0].id": true,
+		"$aasdesc#submodelDescriptors[1].id": false,
+	} {
+		formula := descriptorFieldEquals(field, "urn:sm:b")
+		scoped := auth.WithQueryFilter(enforced, &auth.QueryFilter{
+			Formula: &formula, FormulasByRight: map[grammar.RightsEnum]grammar.LogicalExpression{grammar.RightsEnumREAD: formula},
+		})
+		_, err = descriptors.GetAssetAdministrationShellDescriptorByIDTx(scoped, tx, owner)
+		if visible {
+			require.NoError(t, err, field)
+		} else {
+			require.True(t, common.IsErrNotFound(err), "%s: %v", field, err)
+		}
+	}
+
+	deny := false
+	hideFirst := auth.WithQueryFilter(ctx, &auth.QueryFilter{Filters: auth.FragmentFilters{
+		"$aasdesc#submodelDescriptors[0]": auth.NewFragmentFilterPredicate(grammar.LogicalExpression{Boolean: &deny}, false),
+	}})
+	children, _, err := descriptors.ListSubmodelDescriptorsForAAS(hideFirst, tx, owner, 10, "")
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+	require.Equal(t, "urn:sm:c", children[0].Id)
+}
