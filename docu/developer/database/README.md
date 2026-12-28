@@ -120,6 +120,12 @@ Stop all services sharing the database, take a restorable backup and run the Con
 
 Patch `1_2_6.sql` adds a nullable UUID column named `claim_id` to `event_outbox`. Existing rows keep their retry schedule and start without a claim. This change requires a brief exclusive table lock. If the lock cannot be acquired within five seconds, stop competing transactions and retry the upgrade.
 
+### v1.2.7 List Position Gaps
+
+Stop all services sharing the database, take a restorable backup and run the Configuration Service before starting the upgraded services. Older versions create new gaps when they delete a list entry.
+
+Patch `1_2_7.sql` renumbers `aas_submodel_reference.position` per shell and `submodel_descriptor.position` per AAS Descriptor, so each position equals the index in the returned list. The order does not change. Only rows after an earlier deletion are updated. Global Submodel Descriptors are left as they are.
+
 ## Enums And Integer Codes
 
 The only PostgreSQL enum type currently created by `base.sql` is `security_type`. AAS model enums such as model type, value type, key type, modelling kind, asset kind, direction, and event state are stored as integer codes. The conversion rules are implemented in Go and the AAS SDK types used by the services.

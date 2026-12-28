@@ -2466,6 +2466,9 @@ func deleteSubmodelReferenceInAssetAdministrationShellTx(ctx context.Context, tx
 	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
 		return common.NewInternalServerError("AASREPO-DELSMREF-EXECDELETEREFERENCE " + err.Error())
 	}
+	if err = common.CloseListPositionGaps(ctx, tx, "aas_submodel_reference", "id", "aas_id", aasDBID); err != nil {
+		return err
+	}
 	if err = auth.RecordReBACSubmodelReferencesRemoved(ctx, tx, aasIdentifier, []string{submodelIdentifier}); err != nil {
 		return common.NewInternalServerError("AASREPO-DELSMREF-REBACLINK " + err.Error())
 	}

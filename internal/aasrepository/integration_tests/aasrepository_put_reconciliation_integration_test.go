@@ -506,10 +506,14 @@ func TestLargeAASSubmodelReferenceEndpointsMutateOnlyTargetedRows(t *testing.T) 
 	rowsAfterDelete := reconciliationAASReferenceRows(t, db, aasDatabaseID)
 	require.Len(t, rowsAfterDelete, referenceCount)
 	require.NotContains(t, rowsAfterDelete, deletedReferenceID)
-	for referenceID, rowBefore := range rowsAfterPost {
-		if referenceID != deletedReferenceID {
-			require.Equal(t, rowBefore, rowsAfterDelete[referenceID])
+	for referenceID, expected := range rowsAfterPost {
+		if referenceID == deletedReferenceID {
+			continue
 		}
+		if expected.position > rowsAfterPost[deletedReferenceID].position {
+			expected.position--
+		}
+		require.Equal(t, expected, rowsAfterDelete[referenceID])
 	}
 }
 
