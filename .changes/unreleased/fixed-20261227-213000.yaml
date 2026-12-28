@@ -3,5 +3,5 @@ body: With ABAC or ReBAC enabled, a PUT or PATCH of a Submodel or submodel eleme
 time: 2026-12-27T21:30:00.000000+01:00
 custom:
     Impact: Medium
-    PullRequest: # set when the pull request exists
+    PullRequest: 1046
     SecurityImpact: A caller with update access to a Submodel could move a File attachment to a path that the access rules let them read, and then download it although the rules denied it under the old path. The caller had to know the stored `value` of the File.
