@@ -237,14 +237,21 @@ func (c *Coordinator) SubmodelReferencesRemoved(ctx context.Context, tx *sql.Tx,
 	return nil
 }
 
-// LockSubmodels locks the existing access revisions of the given Submodels in
-// key order. Every linked Submodel has a revision, so this covers all links
-// that exist now. Submodels without one are skipped.
+// LockSubmodels locks the access revisions of the given Submodels in key order
+// with one statement. It creates missing revisions, because an access change
+// creates them too and would otherwise get its lock first. The conflict action
+// changes no row, but PostgreSQL still locks the existing ones.
 func (c *Coordinator) LockSubmodels(ctx context.Context, tx *sql.Tx, submodelIdentifiers []string) error {
-	objectKeys := dialect.From(KindSubmodel.Rows().As("resource")).
-		Select(goqu.L("?::text || resource.object_uuid::text", ResourceKey(TypeSubmodel, ""))).
-		Where(common.PostgreSQLTextArrayContains(goqu.I("resource.identifier"), submodelIdentifiers))
-	return lockExistingRevisions(ctx, tx, "REBAC-LOCKSUBMODELS", goqu.C("object_key").In(objectKeys))
+	objectKey := goqu.L("?::text || resource.object_uuid::text", ResourceKey(TypeSubmodel, ""))
+	submodels := dialect.From(KindSubmodel.Rows().As("resource")).
+		Select(objectKey, goqu.V(0)).
+		Where(common.PostgreSQLTextArrayContains(goqu.I("resource.identifier"), submodelIdentifiers)).
+		Order(objectKey.Asc())
+	ds := dialect.Insert("rebac_object_revision").Cols("object_key", "revision").FromQuery(submodels).
+		OnConflict(goqu.DoUpdate("object_key", goqu.Record{"revision": goqu.I("rebac_object_revision.revision")}).Where(goqu.L("FALSE"))).
+		Prepared(true)
+	_, err := execDataset(ctx, tx, "REBAC-LOCKSUBMODELS", ds)
+	return err
 }
 
 // submodelsLinkedToShell selects, without locking, the authorization UUIDs of the
@@ -319,14 +326,10 @@ func lockResourceRevisions(ctx context.Context, tx *sql.Tx, resourceKey string, 
 	if _, err := LockObjectRevision(ctx, tx, resourceKey); err != nil {
 		return err
 	}
-	return lockExistingRevisions(ctx, tx, "REBAC-LOCKRESOURCEREVISIONS", goqu.C("object_key").Like(TypeElement+":"+authUUID+".%"))
-}
-
-// lockExistingRevisions locks the access revisions matching where in key order.
-func lockExistingRevisions(ctx context.Context, tx *sql.Tx, code string, where exp.Expression) error {
 	ds := dialect.From("rebac_object_revision").Select(goqu.C("object_key")).
-		Where(where).Order(goqu.C("object_key").Asc()).ForUpdate(exp.Wait).Prepared(true)
-	rows, err := queryDataset(ctx, tx, code, ds)
+		Where(goqu.C("object_key").Like(TypeElement + ":" + authUUID + ".%")).
+		Order(goqu.C("object_key").Asc()).ForUpdate(exp.Wait).Prepared(true)
+	rows, err := queryDataset(ctx, tx, "REBAC-LOCKRESOURCEREVISIONS", ds)
 	if err != nil {
 		return err
 	}
@@ -334,7 +337,7 @@ func lockExistingRevisions(ctx context.Context, tx *sql.Tx, code string, where e
 	var locked string
 	for rows.Next() {
 		if err = rows.Scan(&locked); err != nil {
-			return fmt.Errorf("%s-SCAN: %w", code, err)
+			return fmt.Errorf("REBAC-LOCKRESOURCEREVISIONS-SCAN: %w", err)
 		}
 	}
 	return rows.Err()
