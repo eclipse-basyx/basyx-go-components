@@ -44,7 +44,7 @@ import (
 )
 
 const (
-	CURRENT_DATABASE_VERSION = "v1.2.6"
+	CURRENT_DATABASE_VERSION = "v1.2.7"
 	cleanSchemaState         = "clean"
 )
 

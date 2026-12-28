@@ -1,0 +1,7 @@
+kind: fixed
+body: PUT of a shell after a DELETE of one of its submodel references no longer fails with a 500 (`AASREPO-RECON-COUNT`). It also no longer returns 204 while keeping the wrong references or storing them in the wrong order. References that an earlier PUT stored wrongly have to be sent again.
+time: 2026-12-27T22:00:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: 1042
+    SecurityImpact: None.

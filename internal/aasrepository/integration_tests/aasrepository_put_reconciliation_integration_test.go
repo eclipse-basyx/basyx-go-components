@@ -433,6 +433,58 @@ func TestPutAssetAdministrationShellDeletesOmittedRowsAndCompactsPositions(t *te
 	require.Equal(t, []persistedAASReconciliationReferenceKey{{position: 0, value: survivingSubmodelID}}, reconciliationAASReferenceKeys(t, db, survivingReferenceAfter.id))
 }
 
+func TestPutAssetAdministrationShellAfterSubmodelReferenceDeletion(t *testing.T) {
+	testCases := []struct {
+		name    string
+		initial []string
+		deleted []string
+		target  []string
+	}{
+		{name: "replaces the remaining reference", initial: []string{"a", "b"}, deleted: []string{"a"}, target: []string{"x"}},
+		{name: "keeps references that did not change", initial: []string{"a", "b", "c", "d"}, deleted: []string{"b"}, target: []string{"a", "c", "x"}},
+		{name: "keeps the submitted order", initial: []string{"a", "b", "c"}, deleted: []string{"a", "b"}, target: []string{"c", "x"}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			aasID := fmt.Sprintf("urn:basyx:integration:aas-reference-gap-%d", time.Now().UnixNano())
+			endpoint := aasRepositoryBaseURL + "/shells/" + base64.RawURLEncoding.EncodeToString([]byte(aasID))
+			shellWithReferences := func(submodelIDs []string) map[string]any {
+				references := make([]any, 0, len(submodelIDs))
+				for _, submodelID := range submodelIDs {
+					references = append(references, aasReconciliationReference(submodelID))
+				}
+				return map[string]any{
+					"id": aasID, "modelType": "AssetAdministrationShell",
+					"assetInformation": map[string]any{"assetKind": "Instance"},
+					"submodels":        references,
+				}
+			}
+			encodedInitial, err := json.Marshal(shellWithReferences(testCase.initial))
+			require.NoError(t, err)
+			_, status, _, err := postJSONResponse(aasRepositoryBaseURL+"/shells", string(encodedInitial))
+			require.NoError(t, err)
+			require.Equal(t, http.StatusCreated, status)
+			t.Cleanup(func() { deleteAASForLargeObjectCleanupTest(t, endpoint) })
+			for _, submodelID := range testCase.deleted {
+				status, err = deleteResponseStatus(endpoint + "/submodel-refs/" + base64.RawURLEncoding.EncodeToString([]byte(submodelID)))
+				require.NoError(t, err)
+				require.Equal(t, http.StatusNoContent, status)
+			}
+
+			target := shellWithReferences(testCase.target)
+			encodedTarget, err := json.Marshal(target)
+			require.NoError(t, err)
+			_, status, _, err = putJSONResponse(endpoint, string(encodedTarget))
+			require.NoError(t, err)
+			require.Equal(t, http.StatusNoContent, status)
+			shell, status, err := getJSONResponse(endpoint)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, status)
+			require.Equal(t, target["submodels"], shell["submodels"])
+		})
+	}
+}
+
 func aasPositionCompactionReferences() []any {
 	return []any{
 		map[string]any{
@@ -506,10 +558,14 @@ func TestLargeAASSubmodelReferenceEndpointsMutateOnlyTargetedRows(t *testing.T) 
 	rowsAfterDelete := reconciliationAASReferenceRows(t, db, aasDatabaseID)
 	require.Len(t, rowsAfterDelete, referenceCount)
 	require.NotContains(t, rowsAfterDelete, deletedReferenceID)
-	for referenceID, rowBefore := range rowsAfterPost {
-		if referenceID != deletedReferenceID {
-			require.Equal(t, rowBefore, rowsAfterDelete[referenceID])
+	for referenceID, expected := range rowsAfterPost {
+		if referenceID == deletedReferenceID {
+			continue
 		}
+		if expected.position > rowsAfterPost[deletedReferenceID].position {
+			expected.position--
+		}
+		require.Equal(t, expected, rowsAfterDelete[referenceID])
 	}
 }
 

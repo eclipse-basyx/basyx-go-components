@@ -243,6 +243,9 @@ func DeleteSubmodelDescriptorForAASByIDTx(ctx context.Context, tx *sql.Tx, aasID
 	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return common.NewInternalServerError("AASREG-DELSMDESC-DELETE " + err.Error())
 	}
+	if err := common.CloseListPositionGaps(ctx, tx, common.TblSubmodelDescriptor, common.ColDescriptorID, common.ColAASDescriptorID, parentID); err != nil {
+		return err
+	}
 	return TouchAdministrationShellDescriptorTx(ctx, tx, aasID, conditional.OpUpdate)
 }
 

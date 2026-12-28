@@ -1,0 +1,7 @@
+kind: fixed
+body: With AAS Registry integration enabled, a PUT of a shell, an environment upload or a DPP update now keeps the details of the embedded submodel descriptors that the shell still references. Before, for example a PUT that changed `idShort` reduced them to the identifier and the endpoints, so `semanticId`, `idShort` and the other details were missing in the AAS Registry. With both registry integrations enabled, a PATCH of the submodel restores missing details.
+time: 2026-12-27T23:30:00+01:00
+custom:
+    Impact: Medium
+    PullRequest: 1043
+    SecurityImpact: None.

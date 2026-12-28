@@ -39,6 +39,7 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	commonmodel "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
+	"github.com/eclipse-basyx/basyx-go-components/internal/registrysync"
 )
 
 // CustomAASRepositoryService is a pass-through stub for future combined logic.
@@ -233,8 +234,8 @@ func (s *CustomAASRepositoryService) putAASAndSyncDescriptorInTransaction(
 	if err != nil || !descriptorChanged {
 		return putResult, err
 	}
-	return putResult, s.persistence.AASRegistry.UpsertAdministrationShellDescriptorInTransaction(
-		aasRegistrySyncContext(ctx, aasRegistrySyncUpsertOperation), tx, descriptor,
+	return putResult, registrysync.UpsertAASDescriptor(
+		aasRegistrySyncContext(ctx, aasRegistrySyncUpsertOperation), tx, s.persistence.AASRegistry, descriptor,
 	)
 }
 
