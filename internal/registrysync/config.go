@@ -118,15 +118,30 @@ func (c Config) BuildSubmodelDescriptor(submodel types.ISubmodel) (commonmodel.S
 
 // DescriptorsEqual reports whether two descriptors have the same canonical JSON representation.
 func DescriptorsEqual(previous any, submitted any) (bool, error) {
-	previousHash, err := common.CanonicalJSONHash(previous)
+	previousHash, err := descriptorHash(previous)
 	if err != nil {
 		return false, common.NewInternalServerError("AASENV-REGSYNC-HASHPREVIOUS " + err.Error())
 	}
-	submittedHash, err := common.CanonicalJSONHash(submitted)
+	submittedHash, err := descriptorHash(submitted)
 	if err != nil {
 		return false, common.NewInternalServerError("AASENV-REGSYNC-HASHSUBMITTED " + err.Error())
 	}
 	return previousHash == submittedHash, nil
+}
+
+// descriptorHash hashes the ToJsonable result of a descriptor, because json.Marshal
+// leaves out the values of the SDK types in it.
+func descriptorHash(descriptor any) (string, error) {
+	if jsonable, ok := descriptor.(interface {
+		ToJsonable() (map[string]any, error)
+	}); ok {
+		content, err := jsonable.ToJsonable()
+		if err != nil {
+			return "", err
+		}
+		return common.CanonicalJSONHash(content)
+	}
+	return common.CanonicalJSONHash(descriptor)
 }
 
 // ChangedSubmodelDescriptor builds the submitted descriptor and reports whether descriptor-relevant data changed.

@@ -236,6 +236,59 @@ func TestRegistrySynchronizationPreservesAuthorizedCallerAuditScope(t *testing.T
 	assertRegistryAudit("Submodel", submodelRegistry.audits[0])
 }
 
+func TestDPPUpdateKeepsEmbeddedSubmodelDescriptors(t *testing.T) {
+	aasRegistry := newRecordingAASRegistry()
+	service, err := newDPPRepositoryServiceWithRegistrySync(nil, nil, aasRegistry, nil, registrysync.Config{
+		AASRegistryIntegration: true,
+		ExternalBaseURLs:       []string{"https://aas.example.test"},
+	})
+	if err != nil {
+		t.Fatalf("newDPPRepositoryServiceWithRegistrySync() error = %v", err)
+	}
+	reference := func(submodelID string) types.IReference {
+		return types.NewReference(types.ReferenceTypesModelReference, []types.IKey{types.NewKey(types.KeyTypesSubmodel, submodelID)})
+	}
+	shell := func(description string, submodelIDs ...string) types.IAssetAdministrationShell {
+		aas := types.NewAssetAdministrationShell("urn:example:aas", types.NewAssetInformation(types.AssetKindInstance))
+		aas.SetDescription([]types.ILangStringTextType{types.NewLangStringTextType("en", description)})
+		references := make([]types.IReference, 0, len(submodelIDs))
+		for _, submodelID := range submodelIDs {
+			references = append(references, reference(submodelID))
+		}
+		aas.SetSubmodels(references)
+		return aas
+	}
+	aasRegistry.descriptors["urn:example:aas"] = commonmodel.AssetAdministrationShellDescriptor{
+		Id: "urn:example:aas",
+		SubmodelDescriptors: []commonmodel.SubmodelDescriptor{
+			{Id: "urn:example:removed", IdShort: "Removed"},
+			{Id: "urn:example:kept", IdShort: "Kept"},
+			{Id: "urn:example:kept", IdShort: "OutdatedDuplicate"},
+			{Id: "urn:example:written", IdShort: "Outdated"},
+		},
+	}
+
+	previous := shell("old", "urn:example:removed", "urn:example:kept", "urn:example:written")
+	submitted := shell("new", "urn:example:kept", "urn:example:added", "urn:example:written")
+	written := types.NewSubmodel("urn:example:written")
+	writtenIDShort := "Written"
+	written.SetIDShort(&writtenIDShort)
+	if err = service.syncUpdatedDescriptors(t.Context(), nil, previous, submitted, []submodelDescriptorUpdate{{submitted: written}}); err != nil {
+		t.Fatalf("syncUpdatedDescriptors() error = %v", err)
+	}
+	stored := aasRegistry.descriptors["urn:example:aas"]
+	if len(stored.Description) != 1 || stored.Description[0].Text() != "new" {
+		t.Fatalf("description was not updated: %v", stored.Description)
+	}
+	embedded := stored.SubmodelDescriptors
+	if len(embedded) != 3 || embedded[0].IdShort != "Kept" || embedded[1].Id != "urn:example:added" || embedded[2].IdShort != "Written" {
+		t.Fatalf("embedded Submodel descriptors = %+v", embedded)
+	}
+	if len(embedded[0].Endpoints) == 0 {
+		t.Fatal("kept Submodel descriptor has no endpoint")
+	}
+}
+
 type recordingAASRegistry struct {
 	calls             int
 	discoverySettings []bool
@@ -256,6 +309,10 @@ func (r *recordingAASRegistry) InsertAdministrationShellDescriptorInTransaction(
 func (r *recordingAASRegistry) UpsertAdministrationShellDescriptorInTransaction(ctx context.Context, _ *sql.Tx, descriptor commonmodel.AssetAdministrationShellDescriptor) error {
 	r.record(ctx)
 	r.descriptors[descriptor.Id] = descriptor
+	return nil
+}
+
+func (r *recordingAASRegistry) LockAdministrationShellDescriptorUpsertsInTransaction(context.Context, *sql.Tx, []string) error {
 	return nil
 }
 
