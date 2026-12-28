@@ -88,8 +88,9 @@ func (s *SubmodelDatabase) loadLockedSubmodelHistorySnapshot(ctx context.Context
 
 // previousSubmodelSnapshotTx returns the snapshot of the stored submodel before
 // a mutation. Older releases could record the top-level elements in the order of
-// their stored positions. If only that order matches the evidence head, the
-// snapshot uses it, so the evidence chain of these Submodels continues.
+// their stored positions, or leave out the field after the last one was deleted.
+// If only that form matches the evidence head, the snapshot uses it, so the
+// evidence chain of these Submodels continues.
 func (s *SubmodelDatabase) previousSubmodelSnapshotTx(ctx context.Context, tx *sql.Tx, submodel types.ISubmodel) (map[string]any, error) {
 	if !history.LiveSnapshotRequired() {
 		return nil, nil
@@ -102,24 +103,28 @@ func (s *SubmodelDatabase) previousSubmodelSnapshotTx(ctx context.Context, tx *s
 	if err != nil || matches {
 		return snapshot, err
 	}
-	positionOrdered, err := s.positionOrderedSubmodelSnapshotTx(ctx, tx, submodel)
+	legacy, err := s.legacySubmodelSnapshotTx(ctx, tx, submodel)
 	if err != nil {
 		return nil, err
 	}
-	matches, err = history.MatchesEvidenceHeadTx(ctx, tx, history.TableSubmodel, submodel.ID(), positionOrdered)
+	matches, err = history.MatchesEvidenceHeadTx(ctx, tx, history.TableSubmodel, submodel.ID(), legacy)
 	if err != nil {
 		return nil, err
 	}
 	if matches {
-		return positionOrdered, nil
+		return legacy, nil
 	}
 	return snapshot, nil
 }
 
-func (s *SubmodelDatabase) positionOrderedSubmodelSnapshotTx(ctx context.Context, tx *sql.Tx, submodel types.ISubmodel) (map[string]any, error) {
+func (s *SubmodelDatabase) legacySubmodelSnapshotTx(ctx context.Context, tx *sql.Tx, submodel types.ISubmodel) (map[string]any, error) {
 	snapshot, err := submodelToHistorySnapshot(submodel)
 	if err != nil {
 		return nil, err
+	}
+	if len(submodel.SubmodelElements()) == 0 {
+		delete(snapshot, submodelElementsSnapshotField)
+		return snapshot, nil
 	}
 	submodelDatabaseID, err := persistenceutils.GetSubmodelDatabaseID(tx, submodel.ID())
 	if err != nil {

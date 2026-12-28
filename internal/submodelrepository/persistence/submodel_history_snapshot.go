@@ -76,7 +76,6 @@ func (s *SubmodelDatabase) appendChangedSubmodelElementHistoryTx(
 				return err
 			}
 		}
-		sortSnapshotRoots(snapshot, strings.Compare)
 		return nil
 	})
 }
@@ -108,9 +107,19 @@ func (s *SubmodelDatabase) appendSubmodelMetadataHistoryTx(ctx context.Context, 
 	})
 }
 
+// appendMutatedSubmodelHistoryTx records the snapshot that mutate changes. The
+// top-level elements are recorded as they are loaded: sorted, and as an empty
+// array if there are none.
 func (s *SubmodelDatabase) appendMutatedSubmodelHistoryTx(ctx context.Context, tx *sql.Tx, submodelID string, previousSnapshot map[string]any, mutate history.SnapshotMutator) error {
 	err := history.AppendMutatedVersionTx(ctx, tx, history.TableSubmodel, submodelID, history.ChangeUpdated, previousSnapshot, func(snapshot map[string]any) error {
-		return mutate(snapshot)
+		if err := mutate(snapshot); err != nil {
+			return err
+		}
+		if _, hasElements := snapshot[submodelElementsSnapshotField]; !hasElements {
+			snapshot[submodelElementsSnapshotField] = []any{}
+		}
+		sortSnapshotRoots(snapshot, strings.Compare)
+		return nil
 	})
 	if err == nil || !common.IsErrNotFound(err) {
 		return err

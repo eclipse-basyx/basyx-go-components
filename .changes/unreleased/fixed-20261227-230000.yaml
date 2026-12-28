@@ -1,5 +1,5 @@
 kind: fixed
-body: Submodel history and WORM evidence now record top-level elements in the order in which the Submodel is loaded and leave out empty metadata arrays. With evidence enabled, writes to a Submodel no longer fail with `HISTORY-EVIDENCE-PREVIOUS-MISMATCH` after its elements were added, renamed or replaced in a different order, or after a PATCH with an empty metadata array. Submodels that already fail this way can stay blocked after the upgrade if an empty metadata array was the cause, or if an element was added or renamed while the others were not in alphabetical order.
+body: Submodel history and WORM evidence now record top-level elements in the order in which the Submodel is loaded and leave out empty metadata arrays. With evidence enabled, writes to a Submodel no longer fail with `HISTORY-EVIDENCE-PREVIOUS-MISMATCH` after its elements were added, renamed or replaced in a different order, after its only element was deleted, or after a PATCH with an empty metadata array. Submodels that already fail this way can stay blocked after the upgrade if an empty metadata array was the cause, or if an element was added or renamed while the others were not in alphabetical order.
 time: 2026-12-27T23:00:00.000000+01:00
 custom:
     Impact: Medium
