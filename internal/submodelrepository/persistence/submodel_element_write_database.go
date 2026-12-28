@@ -132,13 +132,17 @@ func (s *SubmodelDatabase) updateSubmodelElementInTransaction(ctx context.Contex
 			return err
 		}
 	}
-	return s.writeWithAttachmentPathCheckTx(ctx, tx, submodelID, func() error {
+	write := func() error {
 		if updateErr := handler.Update(submodelID, idShortOrPath, submodelElement, tx, isPut); updateErr != nil || !reconcileChildren {
 			return updateErr
 		}
 		updatedPath := submodelelements.ResolveUpdatedPath(idShortOrPath, submodelElement, isPut)
 		return s.reconcileSubmodelElementChildrenTx(ctx, tx, submodelID, submodelDatabaseID, updatedPath, children)
-	})
+	}
+	if *modelType != types.ModelTypeFile && !submodelelements.IsContainerModelType(*modelType) {
+		return write()
+	}
+	return s.writeWithAttachmentPathCheckTx(ctx, tx, submodelID, write)
 }
 
 // GetSubmodelElement retrieves a submodel element by path and applies optional ABAC formula filters from ctx.

@@ -26,12 +26,14 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/doug-martin/goqu/v9"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/stretchr/testify/require"
 )
@@ -179,6 +181,46 @@ func TestWritesWithoutAttachmentMoveStayAllowed(t *testing.T) {
 	put("/submodel-elements/Restricted", file)
 	status, response := runSuperpathRequest(t, http.MethodGet, attachmentRoute(id, "Renamed"), "", "", admin)
 	require.Equal(t, http.StatusNotFound, status, response)
+}
+
+// TestLegacyAttachmentMoveFollowsAccessRules covers attachments that older releases stored as large objects.
+func TestLegacyAttachmentMoveFollowsAccessRules(t *testing.T) {
+	admin, editor := superpathTestTokens(t)
+	id, submodel := createMovableAttachment(t, admin, "Folder.Restricted")
+	file := movableElement(submodel, "Restricted")
+	file["value"] = storeLegacyAttachment(t, id, "Restricted")
+	requireAttachment(t, id, "Restricted", admin)
+	file["idShort"] = "Free"
+
+	installEnvironmentRules(t, admin, attachmentMoveRules(id, "Free")...)
+	status, response := runSuperpathRequest(t, http.MethodPut, submodelRoute(id)+"/submodel-elements/Restricted", requestBody(t, file), "", editor)
+	require.Equal(t, http.StatusForbidden, status, response)
+	requireAttachment(t, id, "Restricted", admin)
+}
+
+// storeLegacyAttachment stores the attachment of a File as a large object and returns the File value.
+func storeLegacyAttachment(t *testing.T, id, path string) string {
+	t.Helper()
+	db, err := sql.Open("pgx", testDatabaseURL)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	dialect := goqu.Dialect("postgres")
+	elementID := dialect.From(goqu.T("submodel_element").As("sme")).
+		Join(goqu.T("submodel").As("sm"), goqu.On(goqu.I("sme.submodel_id").Eq(goqu.I("sm.id")))).
+		Select(goqu.I("sme.id")).Where(goqu.I("sm.submodel_identifier").Eq(id), goqu.I("sme.idshort_path").Eq(path))
+	query, args, err := dialect.Insert("file_data").Rows(goqu.Record{
+		"id": elementID, "file_oid": goqu.Func("lo_from_bytea", 0, []byte(movedAttachmentContent)),
+	}).Returning("file_oid").Prepared(true).ToSQL()
+	require.NoError(t, err)
+	var oid int64
+	require.NoError(t, db.QueryRowContext(t.Context(), query, args...).Scan(&oid))
+	value := fmt.Sprint(oid)
+	query, args, err = dialect.Update("file_element").Set(goqu.Record{"value": value, "file_name": "legacy.txt"}).
+		Where(goqu.C("id").Eq(elementID)).Prepared(true).ToSQL()
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), query, args...)
+	require.NoError(t, err)
+	return value
 }
 
 // attachmentMoveRules let the editor write the Submodel and read its File values, but only the attachment at path.
