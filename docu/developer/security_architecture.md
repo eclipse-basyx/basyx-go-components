@@ -362,21 +362,6 @@ unrestricted position from an indexed rule must not make that rule unrestricted
 at the indexed position itself. Wildcard and indexed filters therefore need to
 retain their position-specific meaning when rule alternatives are combined.
 
-#### Rules on list positions
-
-A rule that names a list position, such as the route
-`.../submodel-elements/Files[1]` or the fragment `$sme.Files[1]`, applies to
-whichever item is at that position. It does not follow the item. Deleting
-`Files[0]` moves the later items up by one, so the item that was at `Files[1]`
-is then covered by the rules for `Files[0]`. A caller who may delete and read
-`Files[0]` can read it afterwards, even if `Files[1]` was denied. Item values
-and File attachments behave the same way.
-
-Do not use positions to protect single items of a list that callers can change.
-Write the rule for the whole list, or keep the protected items in a separate
-list or Submodel. ReBAC grants on list items also follow the position, see the
-[sharing API](../security/rebac/sharing-api.md).
-
 ## Formula enforcement gate
 
 - `ShouldEnforceFormula(ctx)` is the single helper used by components to decide if formula-based ABAC checks must run.
@@ -525,6 +510,23 @@ SM, AAS  base64url identifier, as written, or * or **
 EP       idShorts joined by "." with numeric list indices, as written, or * or **
 REP      $metadata | $value | $reference | $path
 ```
+
+### Rules on list positions
+
+A rule that names a list position, such as the route
+`.../submodel-elements/Files[1]` or the fragment `$sme.Files[1]`, applies to
+whichever item is at that position. It does not follow the item. Deleting
+`Files[0]` moves the later items up by one, so the item that was at `Files[1]`
+is then covered by the rules for `Files[0]`. A caller who may delete and read
+`Files[0]` can read it afterwards, even if `Files[1]` was denied. Item values
+and File attachments behave the same way.
+
+Do not use positions to protect single items of a list that callers can change.
+Write the rule for the whole list, with a `$sme` `REFERABLE` for `Files` or the
+filter fragment `$sme.Files`. Both include all items, while the route
+`.../submodel-elements/Files` covers only the list itself. You can also keep the
+protected items in a separate list or Submodel. ReBAC grants on list items also follow the position, see the
+[sharing API](../security/rebac/sharing-api.md).
 
 ### Environment upload and serialization
 
