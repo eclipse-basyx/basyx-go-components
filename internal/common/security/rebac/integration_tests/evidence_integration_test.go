@@ -28,6 +28,7 @@ package rebacintegration
 
 import (
 	"net/http"
+	neturl "net/url"
 	"testing"
 
 	"github.com/doug-martin/goqu/v9"
@@ -82,6 +83,51 @@ func TestSubmodelWritesKeepEvidenceChainWritable(t *testing.T) {
 		identifier := createSubmodel(t, submodelURL, "alice", "evidence", property("Zed", "1"), property("Aa", "1"))
 		requireSubmodelWritable(t, submodelURL+"/submodels/"+enc(identifier))
 	})
+}
+
+// TestRenamesByPatchKeepEvidenceChainWritable renames elements so that their order
+// among their siblings changes.
+func TestRenamesByPatchKeepEvidenceChainWritable(t *testing.T) {
+	bootstrapCreators(t)
+	for name, rename := range map[string]struct{ from, to, idShort, child string }{
+		"nested element":            {"Outer.Inner.Bb", "Outer.Inner.Zed", "Zed", ""},
+		"nested collection":         {"Outer.Inner", "Outer.Zed", "Zed", ".Bb"},
+		"top-level collection":      {"Outer", "Zed", "Zed", ".Inner.Bb"},
+		"list":                      {"Items", "Zed", "Zed", "[1].Bb"},
+		"element inside a list":     {"Items[1].Bb", "Items[1].Zed", "Zed", ""},
+		"collection inside a list":  {"Items[0].Inner", "Items[0].Zed", "Zed", ".Bb"},
+		"nested list in collection": {"Outer.Nested", "Outer.Aa", "Aa", "[0].Bb"},
+	} {
+		for _, suffix := range []string{"", "/$metadata"} {
+			t.Run(name+suffix, func(t *testing.T) {
+				t.Parallel()
+				inner := func() map[string]any { return collection("Inner", property("Bb", "1"), property("cc", "2")) }
+				identifier := createSubmodel(t, submodelURL, "alice", "evidence",
+					collection("Outer", inner(), collectionList("Nested", inner()), property("Other", "3")),
+					collectionList("Items", collection("", inner(), property("Other", "4")), collection("", property("Bb", "5"), property("cc", "6"))),
+					property("Sibling", "7"),
+				)
+				url := submodelURL + "/submodels/" + enc(identifier)
+				elements := url + "/submodel-elements/"
+				renamed := call(t, "alice", http.MethodPatch, elements+neturl.PathEscape(rename.from)+suffix, map[string]any{"idShort": rename.idShort}, nil)
+				expectStatus(t, http.StatusNoContent, renamed, "rename")
+				expectStatus(t, http.StatusOK, call(t, "alice", http.MethodGet, elements+neturl.PathEscape(rename.to+rename.child), nil, nil), "new path")
+				expectStatus(t, http.StatusNotFound, call(t, "alice", http.MethodGet, elements+neturl.PathEscape(rename.from+rename.child), nil, nil), "old path")
+				requireEvidenceHead(t, identifier, snapshotHash(t, call(t, "alice", http.MethodGet, url, nil, nil).json(t)))
+				requireSubmodelWritable(t, url)
+			})
+		}
+	}
+}
+
+// collectionList returns a list of collections, which have no idShort of their own.
+func collectionList(idShort string, items ...map[string]any) map[string]any {
+	list := collection(idShort, items...)
+	list["modelType"], list["typeValueListElement"] = "SubmodelElementList", "SubmodelElementCollection"
+	for _, item := range items {
+		delete(item, "idShort")
+	}
+	return list
 }
 
 // requireSubmodelWritable replaces the Submodel, adds an element and deletes the Submodel.
@@ -148,4 +194,15 @@ func replaceEvidenceHead(t *testing.T, identifier, current, replacement string) 
 	rows, err := updated.RowsAffected()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), rows)
+}
+
+func requireEvidenceHead(t *testing.T, identifier, expected string) {
+	t.Helper()
+	query, args, err := goqu.Dialect("postgres").From(history.TableMutationEvidenceState).Select("last_content_hash").
+		Where(goqu.Ex{"entity_type": history.TableSubmodel, "identifier": identifier}).
+		Prepared(true).ToSQL()
+	require.NoError(t, err)
+	var recorded string
+	require.NoError(t, openDB(t).QueryRowContext(t.Context(), query, args...).Scan(&recorded))
+	require.Equal(t, expected, recorded, "recorded snapshot differs from the stored Submodel")
 }
