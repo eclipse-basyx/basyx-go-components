@@ -116,6 +116,24 @@ func TestAttachmentMovesFollowAccessRules(t *testing.T) {
 	}
 }
 
+// TestEnvironmentUploadAttachmentMoveFollowsAccessRules checks that an environment
+// upload that renames a File follows the same rules as a Submodel PUT.
+func TestEnvironmentUploadAttachmentMoveFollowsAccessRules(t *testing.T) {
+	admin, editor := superpathTestTokens(t)
+	id, submodel := createMovableAttachment(t, admin, "Restricted")
+	movableElement(submodel, "Restricted")["idShort"] = "Free"
+	environment := map[string]any{"submodels": []any{submodel}}
+	rules := attachmentMoveRules(id, "Free")
+
+	installEnvironmentRules(t, admin, rules...)
+	requireEnvironmentUpload(t, editor, environment, http.StatusForbidden)
+	requireAttachment(t, id, "Restricted", admin)
+
+	installEnvironmentRules(t, admin, append(rules, environmentObjectRule("sm", "*", "READ"))...)
+	requireEnvironmentUpload(t, editor, environment, http.StatusOK)
+	requireAttachment(t, id, "Free", editor)
+}
+
 // TestAttachmentMovesDependOnNameRules checks that only rules that name an
 // element block a renamed File with an attachment.
 func TestAttachmentMovesDependOnNameRules(t *testing.T) {
