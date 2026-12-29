@@ -523,8 +523,9 @@ and File attachments behave the same way.
 
 Do not use positions to protect single items of a list that callers can change.
 Write the rule for the whole list, with a `$sme` `REFERABLE` for `Files` or the
-filter fragment `$sme.Files`. Both include all items, while the route
-`.../submodel-elements/Files` covers only the list itself. You can also keep the
+filter fragment `$sme.Files`. Both include all items. The route
+`.../submodel-elements/Files` matches only requests to the list itself, not to
+`Files[1]`, but reading the list still returns its items. You can also keep the
 protected items in a separate list or Submodel. ReBAC grants on list items also
 follow the position, see the [sharing API](../security/rebac/sharing-api.md).
 
