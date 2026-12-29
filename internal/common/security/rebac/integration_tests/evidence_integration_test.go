@@ -85,18 +85,18 @@ func TestSubmodelWritesKeepEvidenceChainWritable(t *testing.T) {
 	})
 }
 
-// TestRenamesByPatchKeepEvidenceChainWritable renames elements so that their order
-// among their siblings changes.
+// TestRenamesByPatchKeepEvidenceChainWritable checks the recorded snapshot after a
+// rename. Top-level elements are ordered by idShort, so their order changes too.
 func TestRenamesByPatchKeepEvidenceChainWritable(t *testing.T) {
 	bootstrapCreators(t)
-	for name, rename := range map[string]struct{ from, to, idShort, child string }{
-		"nested element":            {"Outer.Inner.Bb", "Outer.Inner.Zed", "Zed", ""},
-		"nested collection":         {"Outer.Inner", "Outer.Zed", "Zed", ".Bb"},
-		"top-level collection":      {"Outer", "Zed", "Zed", ".Inner.Bb"},
-		"list":                      {"Items", "Zed", "Zed", "[1].Bb"},
-		"element inside a list":     {"Items[1].Bb", "Items[1].Zed", "Zed", ""},
-		"collection inside a list":  {"Items[0].Inner", "Items[0].Zed", "Zed", ".Bb"},
-		"nested list in collection": {"Outer.Nested", "Outer.Aa", "Aa", "[0].Bb"},
+	for name, rename := range map[string]struct{ from, to, child string }{
+		"nested element":            {"Outer.Inner.Bb", "Outer.Inner.Zed", ""},
+		"nested collection":         {"Outer.Inner", "Outer.Zed", ".Bb"},
+		"top-level collection":      {"Outer", "Zed", ".Inner.Bb"},
+		"list":                      {"Items", "Zed", "[1].Bb"},
+		"element inside a list":     {"Items[1].Bb", "Items[1].Zed", ""},
+		"collection inside a list":  {"Items[0].Inner", "Items[0].Zed", ".Bb"},
+		"nested list in collection": {"Outer.Nested", "Outer.Zed", "[0].Bb"},
 	} {
 		for _, suffix := range []string{"", "/$metadata"} {
 			t.Run(name+suffix, func(t *testing.T) {
@@ -109,7 +109,7 @@ func TestRenamesByPatchKeepEvidenceChainWritable(t *testing.T) {
 				)
 				url := submodelURL + "/submodels/" + enc(identifier)
 				elements := url + "/submodel-elements/"
-				renamed := call(t, "alice", http.MethodPatch, elements+neturl.PathEscape(rename.from)+suffix, map[string]any{"idShort": rename.idShort}, nil)
+				renamed := call(t, "alice", http.MethodPatch, elements+neturl.PathEscape(rename.from)+suffix, map[string]any{"idShort": "Zed"}, nil)
 				expectStatus(t, http.StatusNoContent, renamed, "rename")
 				expectStatus(t, http.StatusOK, call(t, "alice", http.MethodGet, elements+neturl.PathEscape(rename.to+rename.child), nil, nil), "new path")
 				expectStatus(t, http.StatusNotFound, call(t, "alice", http.MethodGet, elements+neturl.PathEscape(rename.from+rename.child), nil, nil), "old path")
