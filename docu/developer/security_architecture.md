@@ -511,6 +511,24 @@ EP       idShorts joined by "." with numeric list indices, as written, or * or *
 REP      $metadata | $value | $reference | $path
 ```
 
+### Rules on list positions
+
+A rule that names a list position, such as the route
+`.../submodel-elements/Files[1]` or the fragment `$sme.Files[1]`, applies to
+whichever item is at that position. It does not follow the item. Deleting
+`Files[0]` moves the later items up by one, so the item that was at `Files[1]`
+is then covered by the rules for `Files[0]`. A caller who may delete and read
+`Files[0]` can read it afterwards, even if `Files[1]` was denied. Item values
+and File attachments behave the same way.
+
+Do not use positions to protect single items of a list that callers can change.
+Write the rule for the whole list, with a `$sme` `REFERABLE` for `Files` or the
+filter fragment `$sme.Files`. Both include all items. The route
+`.../submodel-elements/Files` matches only requests to the list itself, not to
+`Files[1]`, but reading the list still returns its items. You can also keep the
+protected items in a separate list or Submodel. ReBAC grants on list items also
+follow the position, see the [sharing API](../security/rebac/sharing-api.md).
+
 ### Environment upload and serialization
 
 The AAS Environment's `POST /upload` and `GET /serialization` accept existing
