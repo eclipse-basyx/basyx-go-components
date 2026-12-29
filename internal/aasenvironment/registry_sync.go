@@ -70,10 +70,6 @@ func NewRegistrySyncConfig(
 	return registrysync.NewConfig(aasRegistryIntegration, submodelRegistryIntegration, rawExternalURL)
 }
 
-func registrySyncDescriptorsEqual(previous any, submitted any) (bool, error) {
-	return registrysync.DescriptorsEqual(previous, submitted)
-}
-
 // ignoreMissingDescriptorOnDelete treats a descriptor that is already absent as removed,
 // so registry drift does not block the deletion of an existing repository resource.
 func ignoreMissingDescriptorOnDelete(err error, errorCode string, identifier string) error {
