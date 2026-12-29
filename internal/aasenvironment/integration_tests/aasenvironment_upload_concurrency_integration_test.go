@@ -27,6 +27,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,6 +38,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/doug-martin/goqu/v9"
 	"github.com/stretchr/testify/require"
 )
 
@@ -175,6 +177,60 @@ func TestConcurrentUploadsReleasingSharedAttachmentContentInOppositeOrderSucceed
 		}
 	}
 	require.Zero(t, readAtomicUploadPersistedState(t).BinaryContents)
+}
+
+// Both Shells reference the deleted Submodel, and the upload contains only the
+// second one. The deletion releases the binary content before it updates the
+// descriptors, so the upload must lock the content before the descriptors too.
+func TestConcurrentUploadAndDeleteOfASharedSubmodelWithSharedAttachmentContentSucceed(t *testing.T) {
+	shellPath := "/shells/" + encodeAtomicUploadID(concurrentIdentifiers("urn:basyx:integration:concurrent-shared:shell", 1)[0])
+	for name, parentPath := range map[string]string{"Submodel": "", "SubmodelOfShell": shellPath} {
+		t.Run(name, func(t *testing.T) { requireUploadAndDeleteOfASharedSubmodelSucceed(t, parentPath) })
+	}
+}
+
+func requireUploadAndDeleteOfASharedSubmodelSucceed(t *testing.T, parentPath string) {
+	t.Helper()
+	resetDatabaseForUploadIT(t, uploadIntegrationDSN)
+	db, err := sql.Open("pgx", uploadIntegrationDSN)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	shellIDs := concurrentIdentifiers("urn:basyx:integration:concurrent-shared:shell", 2)
+	submodelIDs := concurrentIdentifiers("urn:basyx:integration:concurrent-shared:submodel", 2)
+	attachment := fixtureEmbeddedFile{FileName: "shared.txt", ContentType: "text/plain", Content: []byte("content of the shared submodel")}
+	environment := func(shells []any, submodelID string) []byte {
+		submodels := concurrentSubmodels([]string{submodelID}, "Shared", []string{attachment.FileName})
+		return buildUploadAASXFixture(t, concurrentEnvironment(t, shells, submodels), attachment)
+	}
+	shells := []any{concurrentShell(shellIDs[0], submodelIDs[0]), concurrentShell(shellIDs[1], submodelIDs[0])}
+	status, body := uploadAASXPayload(t, environment(shells, submodelIDs[0]), "concurrent-shared-initial.aasx")
+	require.Equal(t, http.StatusOK, status, string(body))
+
+	blocker, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = blocker.Rollback() }()
+	query, args, err := goqu.Dialect("postgres").From("binary_content").Select("id").ForUpdate(goqu.Wait).Prepared(true).ToSQL()
+	require.NoError(t, err)
+	var contentID int64
+	require.NoError(t, blocker.QueryRowContext(t.Context(), query, args...).Scan(&contentID))
+
+	deleted := make(chan string, 1)
+	go func() {
+		endpoint := aasEnvBaseURL + parentPath + "/submodels/" + encodeAtomicUploadID(submodelIDs[0])
+		deleteStatus, deleteBody, deleteErr := doAASEnvRawJSONRequest(http.MethodDelete, endpoint, nil)
+		deleted <- fmt.Sprintf("%d %v %s", deleteStatus, deleteErr, deleteBody)
+	}()
+	waitForDatabaseLockWaiters(t, db, 1)
+	uploaded := make(chan concurrentUploadResult, 1)
+	upload := concurrentUpload{content: environment(shells[1:], submodelIDs[1]), fileName: "concurrent-shared.aasx"}
+	go func() { uploaded <- postConcurrentUpload(upload) }()
+	waitForDatabaseLockWaiters(t, db, 2)
+	require.NoError(t, blocker.Commit())
+
+	require.Equal(t, "204 <nil> ", <-deleted)
+	result := <-uploaded
+	require.NoError(t, result.err)
+	require.Equal(t, http.StatusOK, result.status, result.body)
 }
 
 // With history, single writes must take the history lock of their Submodel or

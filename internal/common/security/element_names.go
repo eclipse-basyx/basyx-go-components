@@ -34,6 +34,15 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 )
 
+// ReadDependsOnElementNames reports whether the READ access of the caller to the
+// elements of the Submodel depends on their names. Stored content that a write
+// gives another path could then leave a rule that hides it, or get one that
+// grants it.
+func ReadDependsOnElementNames(ctx context.Context, submodelID string) bool {
+	session := AuthorizationSessionFromContext(ctx)
+	return session != nil && session.model != nil && session.accessDependsOnElementNames(submodelID, grammar.RightsEnumREAD)
+}
+
 // CanRenameSubmodelElements reports whether the caller keeps the same access when
 // an element of the Submodel gets another idShort. Otherwise a rename could move
 // an element out of a rule that hides it, or into one that grants access.

@@ -82,22 +82,13 @@ func (s *SubmodelDatabase) PatchSubmodelElement(ctx context.Context, submodelID 
 	if err = s.writeMergedSubmodelElementTx(ctx, tx, submodelID, updatedPath, merged, patch, shouldEnforce); err != nil {
 		return err
 	}
-	if err = s.appendPatchedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, path, updatedPath); err != nil {
+	if err = s.appendChangedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, submodelElementRootMutation{
+		previousPath: path,
+		currentPath:  updatedPath,
+	}); err != nil {
 		return err
 	}
 	return common.CommitTransaction(tx)
-}
-
-// appendPatchedSubmodelElementHistoryTx reloads the Submodel after a rename,
-// because the new name can change the order of the elements in the snapshot.
-func (s *SubmodelDatabase) appendPatchedSubmodelElementHistoryTx(ctx context.Context, tx *sql.Tx, submodelID string, previousSnapshot map[string]any, path string, updatedPath string) error {
-	if path != updatedPath {
-		return s.appendCurrentSubmodelHistoryTx(ctx, tx, submodelID, previousSnapshot, history.ChangeUpdated)
-	}
-	return s.appendChangedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, submodelElementRootMutation{
-		previousPath: path,
-		currentPath:  updatedPath,
-	})
 }
 
 func (s *SubmodelDatabase) writeMergedSubmodelElementTx(ctx context.Context, tx *sql.Tx, submodelID string, path string, merged types.ISubmodelElement, patch map[string]any, shouldEnforce bool) error {

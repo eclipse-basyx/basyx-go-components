@@ -132,7 +132,8 @@ func (c *Coordinator) CreatorReference(ctx context.Context) types.IReference {
 }
 
 // HasSubmodelElementGrants reports whether the authenticated principal of ctx
-// holds a grant on any element path of the Submodel.
+// holds a grant on any element path of the Submodel. Open invitations do not
+// count, because one for everybody would affect all callers and the owners.
 func (c *Coordinator) HasSubmodelElementGrants(ctx context.Context, tx *sql.Tx, submodelIdentifier string) (bool, error) {
 	principal, ok := c.authenticatedPrincipal(ctx)
 	if !ok {
@@ -253,6 +254,23 @@ func (c *Coordinator) SubmodelReferencesRemoved(ctx context.Context, tx *sql.Tx,
 		}
 	}
 	return nil
+}
+
+// LockSubmodels locks the access revisions of the given Submodels in key order
+// with one statement. It creates missing revisions, because an access change
+// creates them too and would otherwise get its lock first. The conflict action
+// changes no row, but PostgreSQL still locks the existing ones.
+func (c *Coordinator) LockSubmodels(ctx context.Context, tx *sql.Tx, submodelIdentifiers []string) error {
+	objectKey := goqu.L("?::text || resource.object_uuid::text", ResourceKey(TypeSubmodel, ""))
+	submodels := dialect.From(KindSubmodel.Rows().As("resource")).
+		Select(objectKey, goqu.V(0)).
+		Where(common.PostgreSQLTextArrayContains(goqu.I("resource.identifier"), submodelIdentifiers)).
+		Order(objectKey.Asc())
+	ds := dialect.Insert("rebac_object_revision").Cols("object_key", "revision").FromQuery(submodels).
+		OnConflict(goqu.DoUpdate("object_key", goqu.Record{"revision": goqu.I("rebac_object_revision.revision")}).Where(goqu.L("FALSE"))).
+		Prepared(true)
+	_, err := execDataset(ctx, tx, "REBAC-LOCKSUBMODELS", ds)
+	return err
 }
 
 // submodelsLinkedToShell selects, without locking, the authorization UUIDs of the

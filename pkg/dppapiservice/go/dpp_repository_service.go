@@ -70,9 +70,8 @@ type DPPRepositoryService struct {
 }
 
 type aasRegistryPersistence interface {
+	registrysync.AASDescriptorStore
 	InsertAdministrationShellDescriptorInTransaction(context.Context, *sql.Tx, commonmodel.AssetAdministrationShellDescriptor) error
-	UpsertAdministrationShellDescriptorInTransaction(context.Context, *sql.Tx, commonmodel.AssetAdministrationShellDescriptor) error
-	GetAssetAdministrationShellDescriptorByIDInTransaction(context.Context, *sql.Tx, string) (commonmodel.AssetAdministrationShellDescriptor, error)
 	DeleteAssetAdministrationShellDescriptorByIDInTransaction(context.Context, *sql.Tx, string) error
 }
 
@@ -181,7 +180,7 @@ func (s *DPPRepositoryService) buildSubmodelDescriptors(submodels []types.ISubmo
 	for _, submodel := range submodels {
 		descriptor, err := s.registrySyncConfig.BuildSubmodelDescriptor(submodel)
 		if err != nil {
-			return nil, fmt.Errorf("DPP-REGSYNC-CREATE-BUILDSMDESC build submodel descriptor %s: %w", submodel.ID(), err)
+			return nil, fmt.Errorf("DPP-REGSYNC-BUILDSMDESC build submodel descriptor %s: %w", submodel.ID(), err)
 		}
 		descriptors = append(descriptors, descriptor)
 	}
@@ -221,8 +220,16 @@ func (s *DPPRepositoryService) syncUpdatedDescriptors(
 			return fmt.Errorf("DPP-REGSYNC-UPDATE-GETAASDESC get AAS descriptor: %w", err)
 		}
 	}
-	if err = s.aasRegistry.UpsertAdministrationShellDescriptorInTransaction(
-		registrysync.WithAASRegistrySyncUpsertAudit(ctx), tx, descriptor,
+	written := make([]types.ISubmodel, 0, len(submodels))
+	for _, submodel := range submodels {
+		written = append(written, submodel.submitted)
+	}
+	submodelDescriptors, err := s.buildSubmodelDescriptors(written)
+	if err != nil {
+		return err
+	}
+	if err = registrysync.UpsertAASDescriptor(
+		registrysync.WithAASRegistrySyncUpsertAudit(ctx), tx, s.aasRegistry, descriptor, submodelDescriptors...,
 	); err != nil {
 		return fmt.Errorf("DPP-REGSYNC-UPDATE-UPSERTAASDESC upsert AAS descriptor: %w", err)
 	}
@@ -260,17 +267,23 @@ func (s *DPPRepositoryService) upsertSubmodelDescriptors(ctx context.Context, tx
 	return nil
 }
 
+// deleteDPPResourcesInTransaction locks the access state of the metadata first,
+// because Submodel access revisions come before those of shells. It deletes the AAS
+// descriptor last, because uploads lock binary content before AAS descriptors.
 func (s *DPPRepositoryService) deleteDPPResourcesInTransaction(ctx context.Context, tx *sql.Tx, resolved resolvedDPP) error {
+	if err := auth.LockReBACSubmodels(ctx, tx, []string{resolved.metadata.ID()}); err != nil {
+		return fmt.Errorf("DPP-DELDPP-LOCKREBAC lock access state of metadata %s: %w", resolved.metadata.ID(), err)
+	}
 	if err := s.aasRepo.DeleteAssetAdministrationShellByIDInTransaction(ctx, tx, resolved.aas.ID()); err != nil {
 		return fmt.Errorf("DPP-DELDPP-DELETEAAS delete AAS: %w", err)
-	}
-	if err := s.deleteAASDescriptorIfEnabled(ctx, tx, resolved.aas.ID()); err != nil {
-		return err
 	}
 	if err := s.submodelRepo.DeleteSubmodelInTransaction(ctx, tx, resolved.metadata.ID()); err != nil {
 		return fmt.Errorf("DPP-DELDPP-DELETEMETADATA delete metadata %s: %w", resolved.metadata.ID(), err)
 	}
-	return s.deleteSubmodelDescriptorIfEnabled(ctx, tx, resolved.metadata.ID())
+	if err := s.deleteSubmodelDescriptorIfEnabled(ctx, tx, resolved.metadata.ID()); err != nil {
+		return err
+	}
+	return s.deleteAASDescriptorIfEnabled(ctx, tx, resolved.aas.ID())
 }
 
 func (s *DPPRepositoryService) deleteSubmodelDescriptorIfEnabled(ctx context.Context, tx *sql.Tx, submodelID string) error {

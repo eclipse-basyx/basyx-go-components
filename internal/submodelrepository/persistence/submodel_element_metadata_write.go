@@ -75,7 +75,10 @@ func (s *SubmodelDatabase) PatchSubmodelElementMetadata(ctx context.Context, sub
 	if err != nil {
 		return err
 	}
-	if err = s.appendPatchedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, path, updatedPath); err != nil {
+	if err = s.appendChangedSubmodelElementHistoryTx(ctx, tx, submodelID, previousSnapshot, submodelElementRootMutation{
+		previousPath: path,
+		currentPath:  updatedPath,
+	}); err != nil {
 		return err
 	}
 	return common.CommitTransaction(tx)

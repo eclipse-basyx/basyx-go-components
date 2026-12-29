@@ -346,16 +346,53 @@ func evidencePreviousVersion(previousSnapshot map[string]any, changeType string,
 	if state == nil {
 		return previous, nil
 	}
-	previousHash, err := CanonicalJSONHash(previousSnapshot)
+	matches, err := matchesEvidenceHead(previousSnapshot, state)
 	if err != nil {
-		return nil, common.NewInternalServerError("HISTORY-EVIDENCE-PREVIOUS-HASH " + err.Error())
+		return nil, err
 	}
-	if !strings.EqualFold(previousHash, state.LastContentHash) {
+	if !matches {
 		return nil, common.NewInternalServerError("HISTORY-EVIDENCE-PREVIOUS-MISMATCH pre-mutation snapshot does not match the committed evidence head")
 	}
 	previous.rowHash = state.LastEventHash
 	previous.rowsSinceSnapshot = state.EventsSinceSnapshot
 	return previous, nil
+}
+
+// MatchesEvidenceHeadTx reports whether snapshot has the content of the latest
+// evidence event of an entity. It returns true when evidence is disabled or the
+// entity has no evidence yet, because a mutation then accepts any snapshot.
+//
+// Parameters:
+//   - ctx: Request context used for the query.
+//   - tx: Active SQL transaction that holds the mutation lock of the entity.
+//   - table: History table identifying the entity kind.
+//   - identifier: Stable entity identifier.
+//   - snapshot: Complete entity snapshot to compare.
+//
+// Returns:
+//   - bool: Whether a mutation accepts snapshot as its previous snapshot.
+//   - error: Validation, query, or hash error.
+func MatchesEvidenceHeadTx(ctx context.Context, tx *sql.Tx, table string, identifier string, snapshot map[string]any) (bool, error) {
+	if !ActiveConfig().EvidenceEnabled {
+		return true, nil
+	}
+	identifier, err := validateAppendInputs(tx, identifier)
+	if err != nil {
+		return false, err
+	}
+	state, err := loadMutationEvidenceStateTx(ctx, tx, table, identifier)
+	if err != nil || state == nil {
+		return err == nil, err
+	}
+	return matchesEvidenceHead(snapshot, state)
+}
+
+func matchesEvidenceHead(snapshot map[string]any, state *commonmodel.MutationEvidenceState) (bool, error) {
+	snapshotHash, err := CanonicalJSONHash(snapshot)
+	if err != nil {
+		return false, common.NewInternalServerError("HISTORY-EVIDENCE-PREVIOUS-HASH " + err.Error())
+	}
+	return strings.EqualFold(snapshotHash, state.LastContentHash), nil
 }
 
 func latestHistoryIdentityTx(ctx context.Context, tx *sql.Tx, table string, identifier string) (int64, string, error) {

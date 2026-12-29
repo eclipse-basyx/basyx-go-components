@@ -307,6 +307,7 @@ func TestDPPLifecycleWithDockerCompose(t *testing.T) {
 	testDPPUpdateAfterConcurrentDelete(t, baseURL, databasePort, idSuffix, now)
 	testDPPUpdateAfterMemberDelete(t, baseURL, databasePort, idSuffix, now)
 	testDPPWritesLockSubmodelsInUploadOrder(t, baseURL, databasePort, idSuffix, now)
+	testDPPDeleteLocksContentInUploadOrder(t, client, baseURL, aasBaseURL, databasePort, idSuffix, now)
 }
 
 func lifecycleDPPDocument(dppID string, productID string, now time.Time) map[string]any {

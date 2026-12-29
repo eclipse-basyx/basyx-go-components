@@ -975,6 +975,11 @@ func (s *AssetAdministrationShellRepositoryAPIAPIService) DeleteSubmodelByIdAasR
 				return err
 			}
 
+			// Removing the reference locks the ReBAC access revision of the Submodel, which comes after the Submodel itself.
+			if err := s.submodelBackend.LockSubmodelForUpdateInTransaction(ctx, tx, decodedSubmodelIdentifier); err != nil {
+				return err
+			}
+
 			if err := s.assetAdministrationShellBackend.DeleteSubmodelReferenceInAssetAdministrationShellInTransaction(shellCtx, tx, decodedAASIdentifier, decodedSubmodelIdentifier); err != nil {
 				return err
 			}

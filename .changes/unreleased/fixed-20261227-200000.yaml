@@ -1,7 +1,7 @@
 kind: fixed
-body: The attachment of a File without `contentType` can be downloaded again. The download returned 500, for example after a PUT that omitted `contentType`. It now uses `application/octet-stream`.
-time: 2026-12-27T20:00:00.000000+01:00
+body: With AAS and Submodel Registry integration enabled, shell descriptors stay in sync when clients change submodels, submodel references, asset information or the shell at the same time. Before, all requests succeeded, but a shell descriptor could keep old or deleted submodel descriptors, and the descriptor of a deleted shell could reappear. Outdated submodel descriptors are corrected by the next write that changes the submodel's descriptor. Leftover descriptors of deleted submodels, removed references and deleted shells have to be deleted in the registry.
+time: 2026-12-27T20:00:00+01:00
 custom:
     Impact: Low
-    PullRequest: 1040
+    PullRequest: 1041
     SecurityImpact: None.

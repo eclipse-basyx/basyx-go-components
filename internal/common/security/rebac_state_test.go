@@ -51,6 +51,10 @@ func (creatorState) SubmodelReferencesRemoved(context.Context, *sql.Tx, string, 
 	return nil
 }
 
+func (creatorState) LockSubmodels(context.Context, *sql.Tx, []string) error {
+	return nil
+}
+
 func (creatorState) SubmodelCreatedWithShell(context.Context, *sql.Tx, string, string) error {
 	return nil
 }
