@@ -1454,7 +1454,7 @@ func (s *AssetAdministrationShellDatabase) putAssetAdministrationShellByIDInTran
 	}
 
 	if isUpdate {
-		if reconciliationErr := reconcileAASUpdateTx(ctx, tx, aasIdentifier, reconciliationPlan, previous, aas); reconciliationErr != nil {
+		if reconciliationErr := reconcileAASUpdateTx(ctx, tx, existingID, aasIdentifier, reconciliationPlan, previous, aas); reconciliationErr != nil {
 			return PutAssetAdministrationShellResult{}, reconciliationErr
 		}
 	} else {
@@ -2478,9 +2478,11 @@ func deleteSubmodelReferenceInAssetAdministrationShellTx(ctx context.Context, tx
 // reconcileAASUpdateTx removes the ReBAC inheritance links of Submodel
 // references an AAS update drops and applies the update plan. The links come
 // first, because the plan may lock the binary content of a removed thumbnail.
+// The plan addresses references by list index, so stored gaps are closed before it.
 func reconcileAASUpdateTx(
 	ctx context.Context,
 	tx *sql.Tx,
+	aasDBID int64,
 	aasIdentifier string,
 	plan aasReconciliationPlan,
 	previous types.IAssetAdministrationShell,
@@ -2488,6 +2490,11 @@ func reconcileAASUpdateTx(
 ) error {
 	if err := recordRemovedSubmodelReferences(ctx, tx, aasIdentifier, previous.Submodels(), current.Submodels()); err != nil {
 		return err
+	}
+	if plan.hasReferenceMutation() {
+		if err := common.CloseListPositionGaps(ctx, tx, "aas_submodel_reference", "id", "aas_id", aasDBID); err != nil {
+			return err
+		}
 	}
 	if _, err := executeAASReconciliationStatement(ctx, tx, aasIdentifier, plan); err != nil {
 		return err

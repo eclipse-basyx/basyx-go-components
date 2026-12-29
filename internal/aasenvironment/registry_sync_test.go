@@ -39,6 +39,7 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	commonmodel "github.com/eclipse-basyx/basyx-go-components/internal/common/model"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
+	"github.com/eclipse-basyx/basyx-go-components/internal/registrysync"
 	smregistrydb "github.com/eclipse-basyx/basyx-go-components/internal/smregistry/persistence"
 	submodelrepositorydb "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence"
 	"github.com/stretchr/testify/require"
@@ -277,7 +278,7 @@ func TestSubmodelDescriptorComparisonIgnoresElementChanges(t *testing.T) {
 	require.NoError(t, err)
 	submittedDescriptor, err := config.BuildSubmodelDescriptor(submitted)
 	require.NoError(t, err)
-	equal, err := registrySyncDescriptorsEqual(previousDescriptor, submittedDescriptor)
+	equal, err := registrysync.DescriptorsEqual(previousDescriptor, submittedDescriptor)
 	require.NoError(t, err)
 	require.True(t, equal)
 	_, descriptorChanged, err := config.ChangedSubmodelDescriptor(previous, submitted)
@@ -288,7 +289,7 @@ func TestSubmodelDescriptorComparisonIgnoresElementChanges(t *testing.T) {
 	submitted.SetIDShort(&idShort)
 	submittedDescriptor, err = config.BuildSubmodelDescriptor(submitted)
 	require.NoError(t, err)
-	equal, err = registrySyncDescriptorsEqual(previousDescriptor, submittedDescriptor)
+	equal, err = registrysync.DescriptorsEqual(previousDescriptor, submittedDescriptor)
 	require.NoError(t, err)
 	require.False(t, equal)
 }
@@ -305,7 +306,7 @@ func TestAASDescriptorComparisonIgnoresNonDescriptorMetadata(t *testing.T) {
 	require.NoError(t, err)
 	submittedDescriptor, err := config.BuildAASDescriptor(submitted)
 	require.NoError(t, err)
-	equal, err := registrySyncDescriptorsEqual(previousDescriptor, submittedDescriptor)
+	equal, err := registrysync.DescriptorsEqual(previousDescriptor, submittedDescriptor)
 	require.NoError(t, err)
 	require.True(t, equal)
 	_, descriptorChanged, err := config.ChangedAASDescriptor(previous, submitted)
@@ -316,7 +317,7 @@ func TestAASDescriptorComparisonIgnoresNonDescriptorMetadata(t *testing.T) {
 	submitted.AssetInformation().SetGlobalAssetID(&globalAssetID)
 	submittedDescriptor, err = config.BuildAASDescriptor(submitted)
 	require.NoError(t, err)
-	equal, err = registrySyncDescriptorsEqual(previousDescriptor, submittedDescriptor)
+	equal, err = registrysync.DescriptorsEqual(previousDescriptor, submittedDescriptor)
 	require.NoError(t, err)
 	require.False(t, equal)
 }

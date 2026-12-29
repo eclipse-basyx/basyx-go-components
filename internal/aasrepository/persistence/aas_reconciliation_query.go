@@ -475,36 +475,6 @@ func aasStringInterfaces(values []string) []interface{} {
 	return result
 }
 
-func buildCompactAASSubmodelReferencePositionsQuery(aasID string) (string, []any, error) {
-	dialect := goqu.Dialect(common.Dialect)
-	ordered := dialect.From(goqu.T("aas_submodel_reference").As("stored")).
-		Join(goqu.T("aas").As("a"), goqu.On(goqu.I("a.id").Eq(goqu.I("stored.aas_id")))).
-		Select(
-			goqu.I("stored.id"),
-			goqu.L("ROW_NUMBER() OVER (ORDER BY ?, ?) - 1", goqu.I("stored.position"), goqu.I("stored.id")).As("position"),
-		).Where(goqu.I("a.aas_id").Eq(aasID))
-	return dialect.Update(goqu.T("aas_submodel_reference").As("reference")).
-		Set(goqu.Record{"position": goqu.I("ordered.position")}).
-		From(ordered.As("ordered")).
-		Where(
-			goqu.I("reference.id").Eq(goqu.I("ordered.id")),
-			goqu.I("reference.position").Neq(goqu.I("ordered.position")),
-		).Prepared(true).ToSQL()
-}
-
-// compactAASSubmodelReferencePositionsTx closes the position gaps that deleting
-// a reference leaves, because the plan addresses references by their list index.
-func compactAASSubmodelReferencePositionsTx(ctx context.Context, tx *sql.Tx, aasID string) error {
-	query, args, err := buildCompactAASSubmodelReferencePositionsQuery(aasID)
-	if err != nil {
-		return common.NewInternalServerError("AASREPO-RECON-BUILDCOMPACTREFS " + err.Error())
-	}
-	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
-		return common.NewInternalServerError("AASREPO-RECON-EXECCOMPACTREFS " + err.Error())
-	}
-	return nil
-}
-
 func executeAASReconciliationStatement(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -518,11 +488,6 @@ func executeAASReconciliationStatement(
 	query, args, err := newAASReconciliationQueryBuilder().build(planJSON, aasID)
 	if err != nil {
 		return aasReconciliationMutationResult{}, common.NewInternalServerError("AASREPO-RECON-BUILD " + err.Error())
-	}
-	if plan.hasReferenceMutation() {
-		if err = compactAASSubmodelReferencePositionsTx(ctx, tx, aasID); err != nil {
-			return aasReconciliationMutationResult{}, err
-		}
 	}
 	var result aasReconciliationMutationResult
 	if err = tx.QueryRowContext(ctx, query, args...).Scan(

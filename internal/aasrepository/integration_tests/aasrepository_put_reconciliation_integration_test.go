@@ -433,7 +433,10 @@ func TestPutAssetAdministrationShellDeletesOmittedRowsAndCompactsPositions(t *te
 	require.Equal(t, []persistedAASReconciliationReferenceKey{{position: 0, value: survivingSubmodelID}}, reconciliationAASReferenceKeys(t, db, survivingReferenceAfter.id))
 }
 
-func TestPutAssetAdministrationShellAfterSubmodelReferenceDeletion(t *testing.T) {
+func TestPutAssetAdministrationShellClosesStoredReferenceGaps(t *testing.T) {
+	db, err := sql.Open("pgx", integrationTestDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	testCases := []struct {
 		name    string
 		initial []string
@@ -465,11 +468,7 @@ func TestPutAssetAdministrationShellAfterSubmodelReferenceDeletion(t *testing.T)
 			require.NoError(t, err)
 			require.Equal(t, http.StatusCreated, status)
 			t.Cleanup(func() { deleteAASForLargeObjectCleanupTest(t, endpoint) })
-			for _, submodelID := range testCase.deleted {
-				status, err = deleteResponseStatus(endpoint + "/submodel-refs/" + base64.RawURLEncoding.EncodeToString([]byte(submodelID)))
-				require.NoError(t, err)
-				require.Equal(t, http.StatusNoContent, status)
-			}
+			deleteReferenceRowsLeavingGaps(t, db, reconciliationAASDatabaseID(t, db, aasID), testCase.deleted)
 
 			target := shellWithReferences(testCase.target)
 			encodedTarget, err := json.Marshal(target)
@@ -482,6 +481,19 @@ func TestPutAssetAdministrationShellAfterSubmodelReferenceDeletion(t *testing.T)
 			require.Equal(t, http.StatusOK, status)
 			require.Equal(t, target["submodels"], shell["submodels"])
 		})
+	}
+}
+
+// deleteReferenceRowsLeavingGaps stores what releases before schema v1.2.7 left after deleting a reference.
+func deleteReferenceRowsLeavingGaps(t *testing.T, db *sql.DB, aasDatabaseID int64, submodelIDs []string) {
+	t.Helper()
+	rows := reconciliationAASReferenceRows(t, db, aasDatabaseID)
+	for _, submodelID := range submodelIDs {
+		query, args, err := goqu.Dialect("postgres").Delete("aas_submodel_reference").
+			Where(goqu.C("id").Eq(rows[submodelID].id)).Prepared(true).ToSQL()
+		require.NoError(t, err)
+		_, err = db.ExecContext(t.Context(), query, args...)
+		require.NoError(t, err)
 	}
 }
 
