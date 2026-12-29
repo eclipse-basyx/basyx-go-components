@@ -59,6 +59,10 @@ func (creatorState) SubmodelCreatedWithShell(context.Context, *sql.Tx, string, s
 	return nil
 }
 
+func (creatorState) HasSubmodelElementGrants(context.Context, *sql.Tx, string) (bool, error) {
+	return false, nil
+}
+
 func (s creatorState) CreatorReference(context.Context) types.IReference {
 	return s.creator
 }

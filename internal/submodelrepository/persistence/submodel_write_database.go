@@ -417,7 +417,9 @@ func (s *SubmodelDatabase) reconcileExistingSubmodelForPatchTx(ctx context.Conte
 	if err != nil {
 		return err
 	}
-	return s.executeSubmodelReconciliationTx(ctx, tx, submodel.ID(), plan)
+	return s.writeWithAttachmentPathCheckTx(ctx, tx, submodel.ID(), func() error {
+		return s.executeSubmodelReconciliationTx(ctx, tx, submodel.ID(), plan)
+	})
 }
 
 // PatchSubmodelMetadataInTransaction updates submodel metadata and appends history in an existing transaction.
@@ -640,7 +642,9 @@ func (s *SubmodelDatabase) reconcileExistingSubmodelForPutTx(ctx context.Context
 		}
 		return PutSubmodelResult{IsUpdate: true, Previous: previous}, nil
 	}
-	if err = s.executeSubmodelReconciliationTx(ctx, tx, submitted.ID(), plan); err != nil {
+	if err = s.writeWithAttachmentPathCheckTx(ctx, tx, submitted.ID(), func() error {
+		return s.executeSubmodelReconciliationTx(ctx, tx, submitted.ID(), plan)
+	}); err != nil {
 		return PutSubmodelResult{}, err
 	}
 	recordHistory := history.MutationRecordingEnabled()
