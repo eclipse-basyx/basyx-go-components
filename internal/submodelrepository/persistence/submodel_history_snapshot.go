@@ -28,10 +28,10 @@ package persistence
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
-	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
@@ -80,12 +80,18 @@ func (s *SubmodelDatabase) appendChangedSubmodelElementHistoryTx(
 	})
 }
 
-func (s *SubmodelDatabase) appendSubmodelMetadataHistoryTx(ctx context.Context, tx *sql.Tx, submodelID string, previousSnapshot map[string]any, submodel types.ISubmodel) error {
-	metadata, err := submodelToHistorySnapshot(submodel)
+func (s *SubmodelDatabase) appendSubmodelMetadataHistoryTx(ctx context.Context, tx *sql.Tx, submodelID string, previousSnapshot map[string]any) error {
+	if !history.MutationRecordingEnabled() {
+		return nil
+	}
+	stored, err := s.getSubmodelMetadataByIDInTransaction(auth.ContextWithoutQueryFilter(ctx), tx, submodelID)
 	if err != nil {
 		return err
 	}
-	delete(metadata, submodelElementsSnapshotField)
+	metadata, err := submodelToHistorySnapshot(stored)
+	if err != nil {
+		return err
+	}
 
 	return s.appendMutatedSubmodelHistoryTx(ctx, tx, submodelID, previousSnapshot, func(snapshot map[string]any) error {
 		elements, hasElements := snapshot[submodelElementsSnapshotField]
@@ -100,9 +106,19 @@ func (s *SubmodelDatabase) appendSubmodelMetadataHistoryTx(ctx context.Context, 
 	})
 }
 
+// appendMutatedSubmodelHistoryTx records the snapshot that mutate changes. The
+// top-level elements are recorded as they are loaded: sorted, and as an empty
+// array if there are none.
 func (s *SubmodelDatabase) appendMutatedSubmodelHistoryTx(ctx context.Context, tx *sql.Tx, submodelID string, previousSnapshot map[string]any, mutate history.SnapshotMutator) error {
 	err := history.AppendMutatedVersionTx(ctx, tx, history.TableSubmodel, submodelID, history.ChangeUpdated, previousSnapshot, func(snapshot map[string]any) error {
-		return mutate(snapshot)
+		if err := mutate(snapshot); err != nil {
+			return err
+		}
+		if _, hasElements := snapshot[submodelElementsSnapshotField]; !hasElements {
+			snapshot[submodelElementsSnapshotField] = []any{}
+		}
+		sortSnapshotRoots(snapshot, strings.Compare)
+		return nil
 	})
 	if err == nil || !common.IsErrNotFound(err) {
 		return err
@@ -152,4 +168,18 @@ func replaceSubmodelElementRootSnapshot(snapshot map[string]any, previousRoot st
 		return history.ReplaceSnapshotArrayItem(snapshot, submodelElementsSnapshotField, matchesPreviousRoot, currentRoot)
 	}
 	return history.RemoveSnapshotArrayItem(snapshot, submodelElementsSnapshotField, matchesPreviousRoot)
+}
+
+// sortSnapshotRoots sorts the top-level elements of snapshot by their idShorts.
+func sortSnapshotRoots(snapshot map[string]any, compare func(left string, right string) int) {
+	elements, _ := snapshot[submodelElementsSnapshotField].([]any)
+	slices.SortStableFunc(elements, func(left any, right any) int {
+		return compare(snapshotIDShort(left), snapshotIDShort(right))
+	})
+}
+
+func snapshotIDShort(element any) string {
+	object, _ := element.(map[string]any)
+	idShort, _ := object["idShort"].(string)
+	return idShort
 }

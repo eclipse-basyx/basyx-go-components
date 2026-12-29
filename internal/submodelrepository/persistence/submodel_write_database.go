@@ -62,7 +62,7 @@ func (s *SubmodelDatabase) CreateSubmodel(ctx context.Context, submodel types.IS
 		return err
 	}
 
-	if err = s.appendCreatedSubmodelHistoryTx(ctx, tx, submodel); err != nil {
+	if err = s.appendCurrentSubmodelHistoryTx(ctx, tx, submodel.ID(), nil, history.ChangeCreated); err != nil {
 		return err
 	}
 
@@ -87,7 +87,7 @@ func (s *SubmodelDatabase) CreateSubmodelInTransaction(ctx context.Context, tx *
 	if err := s.createSubmodelInTransactionValidated(ctx, tx, submodel); err != nil {
 		return err
 	}
-	return s.appendCreatedSubmodelHistoryTx(ctx, tx, submodel)
+	return s.appendCurrentSubmodelHistoryTx(ctx, tx, submodel.ID(), nil, history.ChangeCreated)
 }
 
 func (s *SubmodelDatabase) createSubmodelInTransactionValidated(ctx context.Context, tx *sql.Tx, submodel types.ISubmodel) error {
@@ -440,7 +440,7 @@ func (s *SubmodelDatabase) PatchSubmodelMetadataInTransaction(ctx context.Contex
 	if err = s.patchSubmodelMetadataInTransactionValidated(ctx, submodelID, tx, submodel); err != nil {
 		return err
 	}
-	return s.appendSubmodelMetadataHistoryTx(ctx, tx, submodelID, previousSnapshot, submodel)
+	return s.appendSubmodelMetadataHistoryTx(ctx, tx, submodelID, previousSnapshot)
 }
 
 func (s *SubmodelDatabase) patchSubmodelMetadataInTransactionValidated(ctx context.Context, submodelID string, tx *sql.Tx, submodel types.ISubmodel) error {
@@ -619,6 +619,10 @@ func (s *SubmodelDatabase) reconcileExistingSubmodelForPutTx(ctx context.Context
 	if err != nil {
 		return PutSubmodelResult{}, mapPutReadbackError(err, shouldEnforce, true)
 	}
+	previousSnapshot, err := s.previousSubmodelSnapshotTx(ctx, tx, previous)
+	if err != nil {
+		return PutSubmodelResult{}, err
+	}
 	plan, err := s.buildPersistedSubmodelReconciliationPlanTx(ctx, tx, submodelDatabaseID, previous, submitted)
 	if err != nil {
 		return PutSubmodelResult{}, err
@@ -631,7 +635,7 @@ func (s *SubmodelDatabase) reconcileExistingSubmodelForPutTx(ctx context.Context
 				return PutSubmodelResult{}, mapPutReadbackError(err, true, false)
 			}
 		}
-		if err = s.appendAcknowledgedSubmodelPutHistoryTx(ctx, tx, previous, persisted, false); err != nil {
+		if err = s.appendAcknowledgedSubmodelPutHistoryTx(ctx, tx, previousSnapshot, persisted, false); err != nil {
 			return PutSubmodelResult{}, err
 		}
 		return PutSubmodelResult{IsUpdate: true, Previous: previous}, nil
@@ -647,7 +651,7 @@ func (s *SubmodelDatabase) reconcileExistingSubmodelForPutTx(ctx context.Context
 	if err != nil {
 		return PutSubmodelResult{}, mapPutReadbackError(err, shouldEnforce, false)
 	}
-	if err = s.appendAcknowledgedSubmodelPutHistoryTx(ctx, tx, previous, persisted, true); err != nil {
+	if err = s.appendAcknowledgedSubmodelPutHistoryTx(ctx, tx, previousSnapshot, persisted, true); err != nil {
 		return PutSubmodelResult{}, err
 	}
 	return PutSubmodelResult{IsUpdate: true, Changed: true, Previous: previous}, nil
@@ -656,16 +660,12 @@ func (s *SubmodelDatabase) reconcileExistingSubmodelForPutTx(ctx context.Context
 func (s *SubmodelDatabase) appendAcknowledgedSubmodelPutHistoryTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	previous types.ISubmodel,
+	previousSnapshot map[string]any,
 	persisted types.ISubmodel,
 	contentChanged bool,
 ) error {
 	if !history.MutationRecordingEnabled() {
 		return nil
-	}
-	previousSnapshot, err := submodelToHistorySnapshot(previous)
-	if err != nil {
-		return err
 	}
 	if contentChanged {
 		return s.appendSubmodelHistoryTx(ctx, tx, persisted, previousSnapshot, history.ChangeUpdated, false)
@@ -744,7 +744,7 @@ func (s *SubmodelDatabase) readPutSubmodelStateWithElementsTx(
 }
 
 func readPutSubmodelElementsTx(ctx context.Context, tx *sql.Tx, submodelDatabaseID int) ([]types.ISubmodelElement, error) {
-	return submodelelements.GetSubmodelElementsByDatabaseIDTxInPersistenceOrder(
+	return submodelelements.GetSubmodelElementsByDatabaseIDTx(
 		auth.ContextWithoutQueryFilter(ctx), tx, submodelDatabaseID, true,
 	)
 }
