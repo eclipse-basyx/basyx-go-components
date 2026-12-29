@@ -309,18 +309,22 @@ func (s *CustomAASRepositoryService) PutAssetInformationAasRepository(ctx contex
 			return err
 		}
 
-		descriptor, _, descriptorErr := s.ensureAASDescriptorForSubmodelSyncInTransaction(ctx, tx, decodedIdentifier, idShort)
+		if lockErr := s.persistence.AASRegistry.LockAdministrationShellDescriptorUpsertsInTransaction(ctx, tx, []string{decodedIdentifier}); lockErr != nil {
+			return lockErr
+		}
+		descriptor, found, descriptorErr := s.persistence.loadAASDescriptorForSync(ctx, tx, decodedIdentifier)
 		if descriptorErr != nil {
 			return descriptorErr
+		}
+		if !found {
+			descriptor.IdShort = idShort
 		}
 		descriptor.AssetKind = assetKindPointer(assetInformation.AssetKind())
 		descriptor.AssetType = readOptionalString(assetInformation.AssetType())
 		descriptor.GlobalAssetId = readOptionalString(assetInformation.GlobalAssetID())
 		descriptor.SpecificAssetIds = assetInformation.SpecificAssetIDs()
 
-		return s.persistence.AASRegistry.UpsertAdministrationShellDescriptorInTransaction(
-			aasRegistrySyncContext(ctx, aasRegistrySyncUpsertOperation), tx, descriptor,
-		)
+		return s.persistence.upsertSyncedAASDescriptor(ctx, tx, s.syncConfig, aasRegistrySyncUpsertOperation, descriptor)
 	})
 	if err != nil {
 		if common.IsErrDenied(err) {
@@ -354,29 +358,22 @@ func (s *CustomAASRepositoryService) PostSubmodelReferenceAasRepository(ctx cont
 		return newAASRepoErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedAssetAdministrationShellIdentifier"), nil
 	}
 
-	embeddedDescriptor, hasSubmodelReference, descriptorErr := s.buildSubmodelDescriptorForReference(ctx, reference)
-	if descriptorErr != nil {
-		return newAASRepoErrorResponse(descriptorErr, http.StatusInternalServerError, operation, "BuildSubmodelDescriptor"), nil
-	}
-
+	submodelIdentifier, hasSubmodelReference := extractReferencedSubmodelIdentifier(reference)
 	err := s.ExecuteInTransaction(func(tx *sql.Tx) error {
+		if !hasSubmodelReference {
+			return s.persistence.AASRepository.CreateSubmodelReferenceInAssetAdministrationShellInTransaction(ctx, tx, decodedAASIdentifier, reference)
+		}
+		if lockErr := s.lockShellAndSubmodelInTransaction(ctx, tx, decodedAASIdentifier, submodelIdentifier); lockErr != nil {
+			return lockErr
+		}
 		if createErr := s.persistence.AASRepository.CreateSubmodelReferenceInAssetAdministrationShellInTransaction(ctx, tx, decodedAASIdentifier, reference); createErr != nil {
 			return createErr
 		}
-
-		if hasSubmodelReference {
-			aasDescriptor, _, descriptorErr := s.ensureAASDescriptorForSubmodelSyncInTransaction(ctx, tx, decodedAASIdentifier, "")
-			if descriptorErr != nil {
-				return descriptorErr
-			}
-
-			aasDescriptor.SubmodelDescriptors = addOrUpdateEmbeddedSubmodelDescriptor(aasDescriptor.SubmodelDescriptors, embeddedDescriptor)
-			return s.persistence.AASRegistry.UpsertAdministrationShellDescriptorInTransaction(
-				aasRegistrySyncContext(ctx, aasRegistrySyncUpsertEmbeddedOperation), tx, aasDescriptor,
-			)
+		submodelDescriptor, descriptorErr := s.buildReferencedSubmodelDescriptorInTransaction(ctx, tx, submodelIdentifier)
+		if descriptorErr != nil {
+			return descriptorErr
 		}
-
-		return nil
+		return s.embeddedDescriptorUpsert(decodedAASIdentifier, submodelDescriptor).syncAddressedShell(ctx, tx)
 	})
 	if err != nil {
 		if common.IsErrDenied(err) {
@@ -428,15 +425,7 @@ func (s *CustomAASRepositoryService) DeleteSubmodelReferenceAasRepository(ctx co
 			return deleteErr
 		}
 
-		aasDescriptor, _, descriptorErr := s.ensureAASDescriptorForSubmodelSyncInTransaction(ctx, tx, decodedAASIdentifier, "")
-		if descriptorErr != nil {
-			return descriptorErr
-		}
-
-		aasDescriptor.SubmodelDescriptors = removeEmbeddedSubmodelDescriptor(aasDescriptor.SubmodelDescriptors, decodedSubmodelIdentifier)
-		return s.persistence.AASRegistry.UpsertAdministrationShellDescriptorInTransaction(
-			aasRegistrySyncContext(ctx, aasRegistrySyncDeleteEmbeddedOperation), tx, aasDescriptor,
-		)
+		return s.embeddedDescriptorRemoval(decodedAASIdentifier, decodedSubmodelIdentifier).syncAddressedShell(ctx, tx)
 	})
 	if err != nil {
 		if common.IsErrDenied(err) {
@@ -523,6 +512,9 @@ func (s *CustomAASRepositoryService) putSubmodelAndSyncDescriptors(
 	isUpdate := false
 	var previousSubmodel types.ISubmodel
 	err := s.ExecuteInTransaction(func(tx *sql.Tx) error {
+		if lockErr := s.lockShellAndSubmodelInTransaction(ctx, tx, aasIdentifier, submodelIdentifier); lockErr != nil {
+			return lockErr
+		}
 		submodelReference := types.NewReference(
 			types.ReferenceTypesModelReference,
 			[]types.IKey{types.NewKey(types.KeyTypesSubmodel, submodelIdentifier)},
@@ -558,14 +550,11 @@ func (s *CustomAASRepositoryService) putSubmodelAndSyncDescriptors(
 			return nil
 		}
 
-		aasDescriptor, _, descriptorErr := s.ensureAASDescriptorForSubmodelSyncInTransaction(ctx, tx, aasIdentifier, "")
-		if descriptorErr != nil {
-			return descriptorErr
+		upsert := s.embeddedDescriptorUpsert(aasIdentifier, submodelDescriptor)
+		if !descriptorChanged {
+			return upsert.syncAddressedShell(ctx, tx)
 		}
-		aasDescriptor.SubmodelDescriptors = addOrUpdateEmbeddedSubmodelDescriptor(aasDescriptor.SubmodelDescriptors, submodelDescriptor)
-		return s.persistence.AASRegistry.UpsertAdministrationShellDescriptorInTransaction(
-			aasRegistrySyncContext(ctx, aasRegistrySyncUpsertEmbeddedOperation), tx, aasDescriptor,
-		)
+		return upsert.syncReferencingShells(ctx, tx)
 	})
 	return isUpdate, previousSubmodel, err
 }
@@ -597,8 +586,16 @@ func (s *CustomAASRepositoryService) DeleteSubmodelByIdAasRepository(ctx context
 	}
 
 	err := s.ExecuteInTransaction(func(tx *sql.Tx) error {
+		if lockErr := s.lockShellAndSubmodelInTransaction(ctx, tx, decodedAASIdentifier, decodedSubmodelIdentifier); lockErr != nil {
+			return lockErr
+		}
 		if checkErr := s.persistence.AASRepository.CheckSubmodelReferenceForDeletionInTransaction(shellCtx, tx, decodedAASIdentifier, decodedSubmodelIdentifier); checkErr != nil {
 			return checkErr
+		}
+
+		// Removing the reference locks the ReBAC access revision of the Submodel, which comes after the Submodel itself.
+		if lockErr := s.persistence.SubmodelRepository.LockSubmodelForUpdateInTransaction(ctx, tx, decodedSubmodelIdentifier); lockErr != nil {
+			return lockErr
 		}
 
 		if deleteRefErr := s.persistence.AASRepository.DeleteSubmodelReferenceInAssetAdministrationShellInTransaction(shellCtx, tx, decodedAASIdentifier, decodedSubmodelIdentifier); deleteRefErr != nil {
@@ -621,15 +618,7 @@ func (s *CustomAASRepositoryService) DeleteSubmodelByIdAasRepository(ctx context
 		}
 
 		if s.syncConfig.AASRegistryIntegration {
-			aasDescriptor, _, descriptorErr := s.ensureAASDescriptorForSubmodelSyncInTransaction(ctx, tx, decodedAASIdentifier, "")
-			if descriptorErr != nil {
-				return descriptorErr
-			}
-
-			aasDescriptor.SubmodelDescriptors = removeEmbeddedSubmodelDescriptor(aasDescriptor.SubmodelDescriptors, decodedSubmodelIdentifier)
-			return s.persistence.AASRegistry.UpsertAdministrationShellDescriptorInTransaction(
-				aasRegistrySyncContext(ctx, aasRegistrySyncDeleteEmbeddedOperation), tx, aasDescriptor,
-			)
+			return s.embeddedDescriptorRemoval(decodedAASIdentifier, decodedSubmodelIdentifier).syncReferencingShells(ctx, tx)
 		}
 
 		return nil
@@ -784,6 +773,9 @@ func (s *CustomAASRepositoryService) decodeAndEnsureAASSubmodelReference(ctx con
 
 func (s *CustomAASRepositoryService) patchSubmodelAndSyncDescriptorsInTransaction(ctx context.Context, aasID string, submodelID string, patch map[string]any, metadataOnly bool) error {
 	return s.ExecuteInTransaction(func(tx *sql.Tx) error {
+		if lockErr := s.lockShellAndSubmodelInTransaction(ctx, tx, aasID, submodelID); lockErr != nil {
+			return lockErr
+		}
 		if checkErr := s.persistence.AASRepository.CheckIfSubmodelReferenceExistsInAssetAdministrationShellInTransaction(tx, aasID, submodelID); checkErr != nil {
 			return checkErr
 		}
@@ -806,74 +798,48 @@ func (s *CustomAASRepositoryService) patchSubmodelAndSyncDescriptorsInTransactio
 		}
 
 		if s.syncConfig.AASRegistryIntegration {
-			aasDescriptor, _, getDescriptorErr := s.ensureAASDescriptorForSubmodelSyncInTransaction(ctx, tx, aasID, "")
-			if getDescriptorErr != nil {
-				return getDescriptorErr
-			}
-
-			aasDescriptor.SubmodelDescriptors = addOrUpdateEmbeddedSubmodelDescriptor(aasDescriptor.SubmodelDescriptors, submodelDescriptor)
-			return s.persistence.AASRegistry.UpsertAdministrationShellDescriptorInTransaction(
-				aasRegistrySyncContext(ctx, aasRegistrySyncUpsertEmbeddedOperation), tx, aasDescriptor,
-			)
+			return s.embeddedDescriptorUpsert(aasID, submodelDescriptor).syncReferencingShells(ctx, tx)
 		}
 
 		return nil
 	})
 }
 
-func (s *CustomAASRepositoryService) buildSubmodelDescriptorForReference(ctx context.Context, reference types.IReference) (commonmodel.SubmodelDescriptor, bool, error) {
-	if dependencyErr := s.validateSyncDependencies(false, true, false); dependencyErr != nil {
-		return commonmodel.SubmodelDescriptor{}, false, dependencyErr
+// lockShellAndSubmodelInTransaction takes the Shell lock before the Submodel lock,
+// the order of environment uploads and DPP writes. The Shell therefore cannot be
+// deleted or lose a reference until the transaction ends.
+func (s *CustomAASRepositoryService) lockShellAndSubmodelInTransaction(ctx context.Context, tx *sql.Tx, aasID string, submodelID string) error {
+	if !s.syncConfig.AASRegistryIntegration {
+		return nil
 	}
+	if err := s.persistence.AASRepository.LockAssetAdministrationShellForUpdateInTransaction(ctx, tx, aasID); err != nil {
+		return err
+	}
+	return lockSubmodelForDescriptorSync(ctx, tx, submodelID)
+}
 
-	submodelID, hasSubmodelReference := extractReferencedSubmodelIdentifier(reference)
-	if !hasSubmodelReference {
-		return commonmodel.SubmodelDescriptor{}, false, nil
-	}
+func (s *CustomAASRepositoryService) embeddedDescriptorUpsert(aasID string, submodel commonmodel.SubmodelDescriptor) embeddedDescriptorSync {
+	return embeddedDescriptorSync{persistence: s.persistence, syncConfig: s.syncConfig, submodel: submodel, addressedAASID: aasID}
+}
 
-	submodel, getSubmodelErr := s.persistence.SubmodelRepository.GetSubmodelByID(ctx, submodelID, "core", true, true)
-	if getSubmodelErr == nil {
-		descriptor, descriptorErr := s.syncConfig.BuildSubmodelDescriptor(submodel)
-		return descriptor, true, descriptorErr
-	}
-	if !common.IsErrNotFound(getSubmodelErr) && !errors.Is(getSubmodelErr, sql.ErrNoRows) {
-		return commonmodel.SubmodelDescriptor{}, false, getSubmodelErr
-	}
+func (s *CustomAASRepositoryService) embeddedDescriptorRemoval(aasID string, submodelID string) embeddedDescriptorSync {
+	removal := s.embeddedDescriptorUpsert(aasID, commonmodel.SubmodelDescriptor{Id: submodelID})
+	removal.remove = true
+	return removal
+}
 
+func (s *CustomAASRepositoryService) buildReferencedSubmodelDescriptorInTransaction(ctx context.Context, tx *sql.Tx, submodelID string) (commonmodel.SubmodelDescriptor, error) {
+	submodel, err := s.persistence.SubmodelRepository.GetSubmodelByIDInTransaction(ctx, tx, submodelID, "core", true, true)
+	if err == nil {
+		return s.syncConfig.BuildSubmodelDescriptor(submodel)
+	}
+	if !common.IsErrNotFound(err) && !errors.Is(err, sql.ErrNoRows) {
+		return commonmodel.SubmodelDescriptor{}, err
+	}
 	return commonmodel.SubmodelDescriptor{
 		Id:        submodelID,
 		Endpoints: s.syncConfig.SubmodelDescriptorEndpoints(submodelID),
-	}, true, nil
-}
-
-func (s *CustomAASRepositoryService) ensureAASDescriptorForSubmodelSyncInTransaction(ctx context.Context, tx *sql.Tx, aasID string, fallbackIDShort string) (commonmodel.AssetAdministrationShellDescriptor, bool, error) {
-	if dependencyErr := s.validateSyncDependencies(true, false, false); dependencyErr != nil {
-		return commonmodel.AssetAdministrationShellDescriptor{}, false, dependencyErr
-	}
-	if tx == nil {
-		return commonmodel.AssetAdministrationShellDescriptor{}, false, common.NewInternalServerError("AASENV-AASREPO-ENSUREAASDESC-NILTX transaction must not be nil")
-	}
-
-	descriptor, getDescriptorErr := s.persistence.AASRegistry.GetAssetAdministrationShellDescriptorByIDInTransaction(registrySyncReadContext(ctx), tx, aasID)
-	if getDescriptorErr == nil {
-		if len(descriptor.Endpoints) == 0 {
-			descriptor.Endpoints = s.syncConfig.AASDescriptorEndpoints(aasID)
-		}
-		return descriptor, true, nil
-	}
-	if !common.IsErrNotFound(getDescriptorErr) {
-		return commonmodel.AssetAdministrationShellDescriptor{}, false, getDescriptorErr
-	}
-
-	descriptor = commonmodel.AssetAdministrationShellDescriptor{
-		Id:        aasID,
-		Endpoints: s.syncConfig.AASDescriptorEndpoints(aasID),
-	}
-	if fallbackIDShort != "" {
-		descriptor.IdShort = fallbackIDShort
-	}
-
-	return descriptor, true, nil
+	}, nil
 }
 
 func extractReferencedSubmodelIdentifier(reference types.IReference) (string, bool) {

@@ -70,6 +70,7 @@ type ReBACState interface {
 	ResourceCreated(ctx context.Context, tx *sql.Tx, resource SemanticResourceKind, identifier string) error
 	ResourceDeleted(ctx context.Context, tx *sql.Tx, resource SemanticResourceKind, identifier string) error
 	SubmodelReferencesRemoved(ctx context.Context, tx *sql.Tx, aasIdentifier string, submodelIdentifiers []string) error
+	LockSubmodels(ctx context.Context, tx *sql.Tx, submodelIdentifiers []string) error
 	SubmodelCreatedWithShell(ctx context.Context, tx *sql.Tx, aasIdentifier string, submodelIdentifier string) error
 	CreatorReference(ctx context.Context) types.IReference
 }
@@ -121,6 +122,17 @@ func RecordReBACSubmodelReferencesRemoved(ctx context.Context, tx *sql.Tx, aasId
 		return nil
 	}
 	return state.SubmodelReferencesRemoved(ctx, tx, aasIdentifier, submodelIdentifiers)
+}
+
+// LockReBACSubmodels locks the access revisions of Submodels before a mutation
+// that calls RecordReBACSubmodelReferencesRemoved for several shells or takes
+// binary content or descriptor locks first.
+func LockReBACSubmodels(ctx context.Context, tx *sql.Tx, submodelIdentifiers []string) error {
+	state := ReBACStateFromContext(ctx)
+	if state == nil || len(submodelIdentifiers) == 0 {
+		return nil
+	}
+	return state.LockSubmodels(ctx, tx, submodelIdentifiers)
 }
 
 // RecordReBACSubmodelCreatedWithShell approves the inheritance link between

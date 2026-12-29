@@ -1,0 +1,7 @@
+kind: fixed
+body: With AAS Registry integration enabled, PUT, PATCH and DELETE on `/shells/{aasIdentifier}/submodels/{submodelIdentifier}` now update the descriptors of all shells that reference the submodel. Before, only the descriptor of the shell in the path changed.
+time: 2026-12-27T20:01:00+01:00
+custom:
+    Impact: Low
+    PullRequest: 1041
+    SecurityImpact: None.

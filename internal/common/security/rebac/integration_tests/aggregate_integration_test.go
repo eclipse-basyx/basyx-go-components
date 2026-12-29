@@ -158,10 +158,9 @@ func TestBulkRegistrationFollowsCreatorsAndOwners(t *testing.T) {
 	require.NotEqual(t, http.StatusAccepted, deleted.status, "strangers cannot delete in bulk")
 }
 
-func TestPassportsFollowTheirShell(t *testing.T) {
-	bootstrapCreators(t)
+func passport() (string, map[string]any) {
 	passportID := "urn:example:dpp:" + strings.ReplaceAll(unique("passport"), ":", "-")
-	document := map[string]any{
+	return passportID, map[string]any{
 		"digitalProductPassportId":            passportID,
 		"uniqueProductIdentifier":             passportID + ":product",
 		"granularity":                         "Item",
@@ -172,6 +171,11 @@ func TestPassportsFollowTheirShell(t *testing.T) {
 		"contentSpecificationIds":             []string{"urn:example:semantic:technical-data"},
 		"urn:example:semantic:technical-data": map[string]any{"manufacturerName": "Acme GmbH"},
 	}
+}
+
+func TestPassportsFollowTheirShell(t *testing.T) {
+	bootstrapCreators(t)
+	passportID, document := passport()
 	expectStatus(t, http.StatusForbidden, call(t, "eve", http.MethodPost, passportsURL+"/v1/dpps", document, nil), "passports need the creator relations")
 	expectStatus(t, http.StatusCreated, call(t, "alice", http.MethodPost, passportsURL+"/v1/dpps", document, nil), "creator creates a passport")
 

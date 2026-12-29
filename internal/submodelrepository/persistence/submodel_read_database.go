@@ -114,16 +114,26 @@ func (s *SubmodelDatabase) GetSubmodelByIDForUpdateInTransaction(
 	if tx == nil {
 		return nil, common.NewInternalServerError("SMREPO-GETSMBYIDFORUPDATE-NILTX transaction must not be nil")
 	}
-	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodelIdentifier); err != nil {
+	if err := s.LockSubmodelForUpdateInTransaction(ctx, tx, submodelIdentifier); err != nil {
 		return nil, err
 	}
-	if _, err := persistenceutils.GetSubmodelDatabaseIDForUpdateContext(ctx, tx, submodelIdentifier); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, common.NewErrNotFound("SMREPO-GETSMBYIDFORUPDATE-NOTFOUND Submodel with ID '" + submodelIdentifier + "' not found")
-		}
-		return nil, common.NewInternalServerError("SMREPO-GETSMBYIDFORUPDATE-LOCKSUBMODEL " + err.Error())
-	}
 	return s.getSubmodelByIDInTransaction(ctx, tx, submodelIdentifier, level, metadataOnly, includeBlobValue)
+}
+
+// LockSubmodelForUpdateInTransaction locks an existing Submodel for a mutation
+// in tx and fails with not found when it does not exist.
+func (s *SubmodelDatabase) LockSubmodelForUpdateInTransaction(ctx context.Context, tx *sql.Tx, submodelIdentifier string) error {
+	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodelIdentifier); err != nil {
+		return err
+	}
+	_, err := persistenceutils.GetSubmodelDatabaseIDForUpdateContext(ctx, tx, submodelIdentifier)
+	if errors.Is(err, sql.ErrNoRows) {
+		return common.NewErrNotFound("SMREPO-LOCKSM-NOTFOUND Submodel with ID '" + submodelIdentifier + "' not found")
+	}
+	if err != nil {
+		return common.NewInternalServerError("SMREPO-LOCKSM-GETSMDATABASEID " + err.Error())
+	}
+	return nil
 }
 
 // GetSubmodels retrieves submodels and applies optional ABAC formula filters from ctx.

@@ -30,6 +30,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/binarycontent"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/testenv"
 	"github.com/stretchr/testify/require"
@@ -72,6 +74,34 @@ func testDPPWritesLockSubmodelsInUploadOrder(t *testing.T, baseURL string, datab
 	require.IsIncreasing(t, submodelIDs)
 	elementUpdated := writeDPPWhileLockingSubmodels(t, databasePort, submodelIDs, http.MethodPatch, elementURL, "B")
 	require.Equal(t, http.StatusOK, elementUpdated.Status, string(elementUpdated.Body))
+}
+
+// testDPPDeleteLocksContentInUploadOrder checks that a passport deletion does not
+// deadlock with a transaction that locks binary content of the metadata Submodel
+// before the AAS descriptor, as an environment upload does.
+func testDPPDeleteLocksContentInUploadOrder(t *testing.T, client *http.Client, baseURL, aasBaseURL string, databasePort int, idSuffix string, now time.Time) {
+	t.Helper()
+	dppID := "https://www.example.org/dpp/upload-content-order/" + idSuffix
+	doJSON(t, client, http.MethodPost, baseURL+"/v1/dpps", lifecycleDPPDocument(dppID, dppID+"/product", now), http.StatusCreated)
+	metadataID := dppID + "/submodels/DppMetadata"
+	elementsURL := aasBaseURL + "/submodels/" + common.EncodeString(metadataID) + "/submodel-elements"
+	doJSON(t, client, http.MethodPost, elementsURL, map[string]any{"modelType": "File", "idShort": "manual", "contentType": "text/plain"}, http.StatusCreated)
+	uploadAttachment(t, client, elementsURL+"/manual/attachment", "manual.txt", []byte("metadata attachment "+idSuffix))
+
+	db := openDPPIntegrationDatabase(t, databasePort)
+	defer func() { _ = db.Close() }()
+	uploadOrder, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = uploadOrder.Rollback() }()
+	owners := binarycontent.ContentOwners{SubmodelIdentifiers: []string{metadataID}}
+	require.NoError(t, binarycontent.LockAffectedContentRowsTx(t.Context(), uploadOrder, owners, nil))
+	deleted := startDPPDelete(t.Context(), client, baseURL, dppID)
+	waitForDeleteBlockedByTransaction(t, db, uploadOrder)
+	require.NoError(t, history.AcquireMutationLocksTx(t.Context(), uploadOrder, history.TableDescriptor, []string{dppID}))
+	require.NoError(t, uploadOrder.Commit())
+	result := <-deleted
+	require.NoError(t, result.err)
+	require.Equal(t, http.StatusNoContent, result.status)
 }
 
 // writeDPPWhileLockingSubmodels locks the first Submodel, starts the DPP write,

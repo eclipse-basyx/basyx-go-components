@@ -165,16 +165,22 @@ a revocation that commits while the change waits for the lock always wins.
 Shell links also lock the linked shells, in the order of their
 authorization UUIDs.
 
-**Lock order.** Every writer locks access revisions (`rebac_object_revision`)
+**Lock order.** A request that writes a shell and a Submodel, such as
+`DELETE /shells/{id}/submodels/{id}`, locks the shell, then the Submodel and
+only then access revisions. Every writer locks access revisions (`rebac_object_revision`)
 before it touches invitation, grant or link rows. When it locks several
 revisions, it locks Submodel revisions before shell revisions and each kind
 in key order. Accepting an invitation therefore reads the invitation's
 object first, locks its revision and only then consumes the invitation;
 deleting a resource locks the revisions of the resource and all its element
 paths first; and removing Submodel references locks the affected Submodels'
-revisions, sorted, before it deletes their links. Keep this order in new
-code, or concurrent requests deadlock. ETags have the form `"<revision>-<hash of the object
-key>"`, so the ETag of one object never matches another.
+revisions, sorted, before it deletes their links. Access revisions of shells
+and Submodels come before binary content and descriptor locks, so an
+environment upload locks the revisions of all Submodels its shells stop
+referencing up front. `LockSubmodels` creates missing revisions, so a
+concurrent first access change waits as well. Keep this order in new code, or concurrent requests
+deadlock. ETags have the form `"<revision>-<hash of the object key>"`, so the
+ETag of one object never matches another.
 
 `/effective` only answers `200` for a confirmed right. `abac-conditional`
 means the ABAC formula was not evaluated for the resource; it never counts
