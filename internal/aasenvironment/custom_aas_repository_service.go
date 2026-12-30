@@ -512,9 +512,6 @@ func (s *CustomAASRepositoryService) putSubmodelAndSyncDescriptors(
 	isUpdate := false
 	var previousSubmodel types.ISubmodel
 	err := s.ExecuteInTransaction(func(tx *sql.Tx) error {
-		if lockErr := s.lockShellAndSubmodelInTransaction(ctx, tx, aasIdentifier, submodelIdentifier); lockErr != nil {
-			return lockErr
-		}
 		submodelReference := types.NewReference(
 			types.ReferenceTypesModelReference,
 			[]types.IKey{types.NewKey(types.KeyTypesSubmodel, submodelIdentifier)},

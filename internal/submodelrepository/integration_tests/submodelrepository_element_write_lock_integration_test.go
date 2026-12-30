@@ -309,28 +309,30 @@ func TestPutNewSubmodelOfShellDuringUpload(t *testing.T) {
 	h.assertState(t, submodelID, new("Uploaded"))
 }
 
-// With registry synchronization, the PUT through the Shell locks the Shell before
-// it adds the reference. A reference to something else skips that step.
-func TestPutNewSubmodelOfShellDuringOtherReferenceCreation(t *testing.T) {
+// With registry synchronization, adding a Submodel reference locks the Shell and
+// the Submodel first. A reference to something else skips that step.
+func TestAddSubmodelReferenceDuringOtherReferenceCreation(t *testing.T) {
 	h := newIDShortHarness(t, "off", idShortService{name: "environment-sync", environment: true, nested: true, sync: true})
 	require.False(t, history.MutationRecordingEnabled())
-	submodelID := fmt.Sprintf("urn:basyx:integration:submodel-of-shell-reference-%d", time.Now().UnixNano())
-	h.track(t, submodelID)
-	submodel := mustJSON(t, reconciliationTestSubmodel(submodelID, "Single"))
-	reference := mustJSON(t, map[string]any{"type": "ExternalReference", "keys": []any{map[string]any{"type": "GlobalReference", "value": submodelID + ":external"}}})
+	submodelID := h.seed(t, nil)
+	reference := func(referenceType string, keyType string, value string) []byte {
+		return mustJSON(t, map[string]any{"type": referenceType, "keys": []any{map[string]any{"type": keyType, "value": value}}})
+	}
+	endpoint := "/shells/" + common.EncodeString(h.shellID) + "/submodel-refs"
+	h.json(t, http.MethodDelete, endpoint+"/"+common.EncodeString(submodelID), nil, http.StatusNoContent)
 	blocker, err := h.db.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = blocker.Rollback() })
 	require.NoError(t, history.AcquireMutationLocksTx(t.Context(), blocker, history.TableSubmodel, []string{submodelID}))
 
-	shellPut := h.sendInBackground(t, http.MethodPut, h.path(submodelID), submodel, "application/json")
+	submodelReference := h.sendInBackground(t, http.MethodPost, endpoint, reference("ModelReference", "Submodel", submodelID), "application/json")
 	testenv.WaitForLockWaiters(t, h.db, 1)
-	referencePost := h.sendInBackground(t, http.MethodPost, "/shells/"+common.EncodeString(h.shellID)+"/submodel-refs", reference, "application/json")
+	otherReference := h.sendInBackground(t, http.MethodPost, endpoint, reference("ExternalReference", "GlobalReference", submodelID+":external"), "application/json")
 	testenv.WaitForLockWaiters(t, h.db, 2)
 	require.NoError(t, blocker.Rollback())
 
-	requireWriteStatus(t, shellPut, http.StatusCreated)
-	requireWriteStatus(t, referencePost, http.StatusCreated)
+	requireWriteStatus(t, submodelReference, http.StatusCreated)
+	requireWriteStatus(t, otherReference, http.StatusCreated)
 }
 
 func (h *idShortHarness) sendInBackground(t *testing.T, method string, path string, body []byte, contentType string) <-chan elementWriteResult {
