@@ -3,5 +3,5 @@ body: PUT of a new submodel no longer returns 409 when another client creates th
 time: 2026-12-29T13:00:00.000000+01:00
 custom:
     Impact: Low
-    PullRequest: 1050
+    PullRequest: 1052
     SecurityImpact: None.
