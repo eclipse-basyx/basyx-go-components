@@ -95,6 +95,20 @@ func TestHistoryKeepsIdentifiersWithOuterSpacesApart(t *testing.T) {
 	}
 }
 
+func TestAttachmentEvidenceForIdentifiersWithOuterSpaces(t *testing.T) {
+	bootstrapCreators(t)
+	file := map[string]any{"idShort": "Document", "modelType": "File", "contentType": "text/plain"}
+	for variant, spaced := range spacedVariants(unique("attachment")) {
+		t.Run(variant, func(t *testing.T) {
+			url := submodelURL + "/submodels/" + enc(spaced)
+			expectStatus(t, http.StatusCreated, call(t, "alice", http.MethodPost, submodelURL+"/submodels", submodel(spaced, "attachment", file), nil), "create")
+			uploaded := uploadFile(t, "alice", http.MethodPut, url+"/submodel-elements/Document/attachment", "file.txt", []byte("content"))
+			expectStatus(t, http.StatusNoContent, uploaded, "upload attachment")
+			requireSubmodelWritable(t, url)
+		})
+	}
+}
+
 // TestSharedHistoryFromEarlierVersions covers rows of an identifier with outer
 // spaces that earlier versions stored under the trimmed identifier.
 func TestSharedHistoryFromEarlierVersions(t *testing.T) {
