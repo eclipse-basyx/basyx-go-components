@@ -91,7 +91,7 @@ func (s *SubmodelDatabase) CreateSubmodelInTransaction(ctx context.Context, tx *
 }
 
 func (s *SubmodelDatabase) createSubmodelInTransactionValidated(ctx context.Context, tx *sql.Tx, submodel types.ISubmodel) error {
-	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodel.ID()); err != nil {
+	if err := history.AcquireMutationLocksTx(ctx, tx, history.TableSubmodel, []string{submodel.ID()}); err != nil {
 		return err
 	}
 	if err := s.ensureVisibleSubmodelCreateDoesNotExist(ctx, tx, submodel.ID()); err != nil {
@@ -567,7 +567,8 @@ func (s *SubmodelDatabase) PutSubmodelInTransactionWithResult(ctx context.Contex
 }
 
 func (s *SubmodelDatabase) putSubmodelInTransaction(ctx context.Context, tx *sql.Tx, submodelID string, submodel types.ISubmodel) (PutSubmodelResult, error) {
-	if err := history.LockMutationTx(ctx, tx, history.TableSubmodel, submodelID); err != nil {
+	// A new Submodel has no row to lock, so the existence check needs the lock on its ID.
+	if err := history.AcquireMutationLocksTx(ctx, tx, history.TableSubmodel, []string{submodelID}); err != nil {
 		return PutSubmodelResult{}, err
 	}
 

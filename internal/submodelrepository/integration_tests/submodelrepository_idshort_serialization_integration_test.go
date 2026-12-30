@@ -161,6 +161,13 @@ func (h *idShortHarness) testImport(t *testing.T, format string) {
 
 func (h *idShortHarness) upload(t *testing.T, format string, content []byte, status int) {
 	t.Helper()
+	body, contentType := uploadPayload(t, format, content)
+	response := h.request(t, http.MethodPost, "/upload", body, contentType)
+	require.Equal(t, status, response.Code, response.Body.String())
+}
+
+func uploadPayload(t *testing.T, format string, content []byte) ([]byte, string) {
+	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	extension := "json"
@@ -177,8 +184,7 @@ func (h *idShortHarness) upload(t *testing.T, format string, content []byte, sta
 	_, err = part.Write(content)
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
-	response := h.request(t, http.MethodPost, "/upload", body.Bytes(), writer.FormDataContentType())
-	require.Equal(t, status, response.Code, response.Body.String())
+	return body.Bytes(), writer.FormDataContentType()
 }
 
 func idShortEnvironmentFixture(t *testing.T, format, id string) []byte {
