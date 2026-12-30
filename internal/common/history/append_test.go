@@ -950,3 +950,21 @@ func TestLockMutationTxDoesNotLockWithoutMutationRecording(t *testing.T) {
 	require.NoError(t, tx.Rollback())
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestAcquireMutationLocksTxOrdersByLockKey(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	mock.ExpectBegin()
+	for _, key := range []string{"a", "b"} {
+		mock.ExpectExec(`SELECT pg_advisory_xact_lock`).
+			WithArgs(TableSubmodel+":"+key, int64(0)).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+	}
+	mock.ExpectRollback()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	require.NoError(t, AcquireMutationLocksTx(t.Context(), tx, TableSubmodel, []string{" b", "a", "b"}))
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, mock.ExpectationsWereMet())
+}

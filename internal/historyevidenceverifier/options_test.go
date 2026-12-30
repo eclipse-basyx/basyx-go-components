@@ -120,4 +120,8 @@ func TestValidateRecoveryCatalogSelectionRejectsMismatchedFlags(t *testing.T) {
 	err := validateRecoveryCatalogSelection(catalog, cliOptions{historyTable: "aas_history"})
 
 	require.ErrorContains(t, err, "HISTORY-EVIDENCE-CLI-CATALOGTABLE")
+
+	err = validateRecoveryCatalogSelection(catalog, cliOptions{identifier: "sm-1 "})
+
+	require.ErrorContains(t, err, "HISTORY-EVIDENCE-CLI-CATALOGIDENTIFIER")
 }

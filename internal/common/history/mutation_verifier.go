@@ -93,9 +93,8 @@ func VerifyMutationEvidenceRange(ctx context.Context, db *sql.DB, store Evidence
 		return nil, common.NewErrBadRequest("HISTORY-MUTATIONVERIFY-NILDB database handle must not be nil")
 	}
 	entityType = strings.TrimSpace(entityType)
-	identifier = strings.TrimSpace(identifier)
 	expectedHeadHash = strings.ToLower(strings.TrimSpace(expectedHeadHash))
-	if entityType == "" || identifier == "" || firstSequence < 1 || lastSequence < firstSequence || !validSHA256(expectedHeadHash) {
+	if entityType == "" || strings.TrimSpace(identifier) == "" || firstSequence < 1 || lastSequence < firstSequence || !validSHA256(expectedHeadHash) {
 		return nil, common.NewErrBadRequest("HISTORY-MUTATIONVERIFY-RANGE entity type, identifier, a valid sequence range, and an expected head hash are required")
 	}
 	checkpoint, err := mutationCheckpointSequence(ctx, db, entityType, identifier, firstSequence)

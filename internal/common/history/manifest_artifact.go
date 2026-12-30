@@ -160,7 +160,7 @@ func buildSignedManifestArtifact(manifest HistoryManifest, objectPrefix string, 
 
 func manifestObjectKey(objectPrefix string, manifest HistoryManifest, extension string) string {
 	prefix := strings.Trim(strings.TrimSpace(objectPrefix), "/")
-	identifier := strings.TrimSpace(manifest.Identifier)
+	identifier := identifierScope(manifest.Identifier)
 	if identifier == "" {
 		identifier = "_all"
 	}

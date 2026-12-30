@@ -226,8 +226,8 @@ func loadManifestRangeDBRows(ctx context.Context, queryer historyQueryer, table 
 			goqu.C("history_id").Gte(firstHistoryID),
 			goqu.C("history_id").Lte(lastHistoryID),
 		)
-	if strings.TrimSpace(identifier) != "" {
-		dataset = dataset.Where(goqu.C("identifier").Eq(strings.TrimSpace(identifier)))
+	if identifierScope(identifier) != "" {
+		dataset = dataset.Where(goqu.C("identifier").Eq(identifier))
 	}
 	query, args, err := dataset.Order(goqu.C("history_id").Asc()).ToSQL()
 	if err != nil {
@@ -264,7 +264,7 @@ func newVerificationReport(options VerifyHistoryRangeOptions, rows []manifestDBR
 	report := &HistoryEvidenceVerificationReport{
 		Valid:          true,
 		HistoryTable:   options.HistoryTable,
-		Identifier:     strings.TrimSpace(options.Identifier),
+		Identifier:     identifierScope(options.Identifier),
 		FirstHistoryID: options.FirstHistoryID,
 		LastHistoryID:  options.LastHistoryID,
 		RowCount:       int64(len(rows)),
@@ -299,7 +299,7 @@ func verifyManifestRange(report *HistoryEvidenceVerificationReport, manifest *Hi
 	if manifest.HistoryTable != report.HistoryTable {
 		report.addFinding(VerificationSeverityError, "HISTORY-EVIDENCE-VERIFY-MANIFESTTABLE", "manifest history table does not match requested table", "", 0)
 	}
-	if strings.TrimSpace(manifest.Identifier) != strings.TrimSpace(report.Identifier) {
+	if identifierScope(manifest.Identifier) != report.Identifier {
 		report.addFinding(VerificationSeverityError, "HISTORY-EVIDENCE-VERIFY-MANIFESTIDENTIFIER", "manifest identifier does not match requested identifier", "", 0)
 	}
 	if manifest.FirstHistoryID != report.FirstHistoryID || manifest.LastHistoryID != report.LastHistoryID {
@@ -496,8 +496,8 @@ func loadEventArtifactReceiptRows(ctx context.Context, queryer historyQueryer, t
 			goqu.C("history_id").Gte(firstHistoryID),
 			goqu.C("history_id").Lte(lastHistoryID),
 		)
-	if strings.TrimSpace(identifier) != "" {
-		dataset = dataset.Where(goqu.C("identifier").Eq(strings.TrimSpace(identifier)))
+	if identifierScope(identifier) != "" {
+		dataset = dataset.Where(goqu.C("identifier").Eq(identifier))
 	}
 	query, args, err := dataset.Order(goqu.C("history_id").Asc(), goqu.C("artifact_id").Asc()).ToSQL()
 	if err != nil {
@@ -580,7 +580,7 @@ func indexEventArtifactReceipts(receipts []eventArtifactReceiptRow) map[string][
 }
 
 func eventArtifactKey(identifier string, historyID int64, rowHash string) string {
-	return strings.TrimSpace(identifier) + "\x00" + fmt.Sprintf("%d", historyID) + "\x00" + strings.TrimSpace(rowHash)
+	return identifier + "\x00" + fmt.Sprintf("%d", historyID) + "\x00" + strings.TrimSpace(rowHash)
 }
 
 func (report *HistoryEvidenceVerificationReport) addFinding(severity string, code string, message string, identifier string, historyID int64) {

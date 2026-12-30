@@ -27,6 +27,7 @@ package history
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -229,4 +230,28 @@ func (store *evidenceStoreWithoutRetentionVerifier) GetArtifact(ctx context.Cont
 
 func (store *evidenceStoreWithoutRetentionVerifier) VerifyArtifact(ctx context.Context, ref EvidenceReference, expectedHash string) (*EvidenceReceipt, error) {
 	return store.delegate.VerifyArtifact(ctx, ref, expectedHash)
+}
+
+func TestVerificationSelectsExactIdentifier(t *testing.T) {
+	const identifier = "sm-1 "
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	mock.ExpectQuery(`FROM "submodel_history" .*"identifier" = 'sm-1 '`).
+		WillReturnRows(sqlmock.NewRows([]string{"history_id", "identifier", "row_hash"}))
+	_, err = LoadManifestRangeRows(t.Context(), db, TableSubmodel, identifier, 1, 1)
+	require.NoError(t, err)
+
+	mock.ExpectQuery(`FROM "mutation_evidence_artifacts" .*"identifier" = 'sm-1 '`).
+		WillReturnError(sql.ErrNoRows)
+	_, err = VerifyMutationEvidenceRange(t.Context(), db, nil, TableSubmodel, identifier, 1, 1, strings.Repeat("a", 64))
+	require.ErrorContains(t, err, "HISTORY-MUTATIONVERIFY-NOCHECKPOINT")
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	query, _, err := historyEventArtifactCandidateQuery(TableSubmodel, "submodel_history_payload", identifier, 1, 1)
+	require.NoError(t, err)
+	require.Contains(t, query, `'sm-1 '`)
+	require.Equal(t, identifier, identifierScope(identifier))
+	require.Empty(t, identifierScope(" "))
 }
