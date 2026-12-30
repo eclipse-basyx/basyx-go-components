@@ -123,8 +123,8 @@ func snapshotArtifactQuery(table string, payloadTable string, identifier string,
 			historyAlias.Col("history_id").Lte(lastHistoryID),
 			historyAlias.Col("payload_type").Eq(PayloadTypeSnapshot),
 		)
-	if strings.TrimSpace(identifier) != "" {
-		dataset = dataset.Where(historyAlias.Col("identifier").Eq(strings.TrimSpace(identifier)))
+	if identifierScope(identifier) != "" {
+		dataset = dataset.Where(historyAlias.Col("identifier").Eq(identifier))
 	}
 	return dataset.Order(historyAlias.Col("history_id").Asc()).ToSQL()
 }

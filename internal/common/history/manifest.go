@@ -74,7 +74,7 @@ func BuildHistoryManifest(options HistoryManifestOptions) (HistoryManifest, erro
 	return HistoryManifest{
 		ManifestVersion:    HistoryManifestVersion,
 		HistoryTable:       historyTable,
-		Identifier:         strings.TrimSpace(options.Identifier),
+		Identifier:         identifierScope(options.Identifier),
 		FirstHistoryID:     rows[0].HistoryID,
 		LastHistoryID:      rows[len(rows)-1].HistoryID,
 		FirstRowHash:       rows[0].RowHash,

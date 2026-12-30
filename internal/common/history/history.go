@@ -172,10 +172,30 @@ func SnapshotByDate(ctx context.Context, db *sql.DB, table string, identifier st
 	if err != nil {
 		return nil, err
 	}
+	if !snapshotBelongsTo(version.snapshot, identifier) {
+		return nil, common.NewErrNotFound("HISTORY-GET-OTHERID historical version belongs to another identifier")
+	}
 	if version.deleted {
 		return nil, common.NewErrNotFound("HISTORY-GET-DELETED historical version is deleted at the requested date")
 	}
 	return version.snapshot, nil
+}
+
+// snapshotBelongsTo reports whether snapshot describes identifier. Rows written
+// before identifiers were stored exactly share one chain between identifiers
+// that differ only in outer spaces.
+func snapshotBelongsTo(snapshot map[string]any, identifier string) bool {
+	snapshotID, hasID := snapshot["id"].(string)
+	return !hasID || snapshotID == identifier
+}
+
+// identifierScope returns the exact identifier that limits a history range, or
+// an empty string if a blank identifier selects all entities.
+func identifierScope(identifier string) string {
+	if strings.TrimSpace(identifier) == "" {
+		return ""
+	}
+	return identifier
 }
 
 func snapshotByDateConditions(historyAlias exp.AliasedExpression, identifier string, at time.Time) []exp.Expression {

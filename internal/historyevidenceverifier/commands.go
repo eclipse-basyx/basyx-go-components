@@ -253,7 +253,7 @@ func validateRecoveryCatalogSelection(catalog history.EvidenceRecoveryCatalog, o
 	if strings.TrimSpace(options.historyTable) != "" && strings.TrimSpace(options.historyTable) != catalog.HistoryTable {
 		return fmt.Errorf("HISTORY-EVIDENCE-CLI-CATALOGTABLE -table does not match recovery catalog")
 	}
-	if strings.TrimSpace(options.identifier) != "" && strings.TrimSpace(options.identifier) != strings.TrimSpace(catalog.Identifier) {
+	if strings.TrimSpace(options.identifier) != "" && options.identifier != catalog.Identifier {
 		return fmt.Errorf("HISTORY-EVIDENCE-CLI-CATALOGIDENTIFIER -identifier does not match recovery catalog")
 	}
 	if options.firstHistoryID > 0 && options.firstHistoryID != catalog.FirstHistoryID {

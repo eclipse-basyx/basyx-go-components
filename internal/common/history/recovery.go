@@ -189,7 +189,7 @@ func LoadEvidenceRecoveryCatalog(ctx context.Context, db *sql.DB, options Eviden
 	}
 	catalog := EvidenceRecoveryCatalog{
 		HistoryTable:   options.HistoryTable,
-		Identifier:     strings.TrimSpace(options.Identifier),
+		Identifier:     identifierScope(options.Identifier),
 		FirstHistoryID: options.FirstHistoryID,
 		LastHistoryID:  options.LastHistoryID,
 	}
@@ -247,7 +247,7 @@ func RecoverHistoryFromEvidence(ctx context.Context, store EvidenceStore, catalo
 	report := &HistoryRecoveryReport{
 		Valid:          true,
 		HistoryTable:   catalog.HistoryTable,
-		Identifier:     strings.TrimSpace(catalog.Identifier),
+		Identifier:     identifierScope(catalog.Identifier),
 		FirstHistoryID: catalog.FirstHistoryID,
 		LastHistoryID:  catalog.LastHistoryID,
 	}

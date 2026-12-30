@@ -91,7 +91,7 @@ func AppendAcknowledgedVersionTx(ctx context.Context, tx *sql.Tx, table string, 
 func appendVersionTx(ctx context.Context, tx *sql.Tx, table string, identifier string, changeType string, previousSnapshot map[string]any, snapshot map[string]any, deleted bool, acknowledged bool) error {
 	if err := notifyMutationSink(ctx, tx, Mutation{
 		Table:            table,
-		Identifier:       strings.TrimSpace(identifier),
+		Identifier:       identifier,
 		ChangeType:       changeType,
 		PreviousSnapshot: previousSnapshot,
 		Snapshot:         snapshot,
@@ -106,11 +106,10 @@ func appendVersionTx(ctx context.Context, tx *sql.Tx, table string, identifier s
 		return nil
 	}
 
-	identifier, err := validateAppendInputs(tx, identifier)
-	if err != nil {
+	if err := validateAppendInputs(tx, identifier); err != nil {
 		return err
 	}
-	if err = lockIdentifierTx(ctx, tx, table, identifier); err != nil {
+	if err := lockIdentifierTx(ctx, tx, table, identifier); err != nil {
 		return err
 	}
 	if cfg.EvidenceEnabled {
@@ -173,11 +172,10 @@ func AppendMutatedVersionTx(ctx context.Context, tx *sql.Tx, table string, ident
 		return notifyMutatedSnapshot(ctx, tx, table, identifier, changeType, previousSnapshot, mutate)
 	}
 
-	identifier, err := validateAppendInputs(tx, identifier)
-	if err != nil {
+	if err := validateAppendInputs(tx, identifier); err != nil {
 		return err
 	}
-	if err = lockIdentifierTx(ctx, tx, table, identifier); err != nil {
+	if err := lockIdentifierTx(ctx, tx, table, identifier); err != nil {
 		return err
 	}
 
@@ -190,6 +188,9 @@ func AppendMutatedVersionTx(ctx context.Context, tx *sql.Tx, table string, ident
 		return err
 	}
 	mutationBase := &latest
+	if !snapshotBelongsTo(latest.snapshot, identifier) {
+		return common.NewErrNotFound("HISTORY-MUTATE-OTHERID latest historical version belongs to another identifier")
+	}
 	if mutationBase.deleted {
 		return common.NewErrNotFound("HISTORY-MUTATE-DELETED latest historical version is deleted")
 	}
@@ -250,7 +251,7 @@ func notifyMutatedSnapshot(ctx context.Context, tx *sql.Tx, table, identifier, c
 	}
 	return notifyMutationSink(ctx, tx, Mutation{
 		Table:            table,
-		Identifier:       strings.TrimSpace(identifier),
+		Identifier:       identifier,
 		ChangeType:       changeType,
 		PreviousSnapshot: previousSnapshot,
 		Snapshot:         currentSnapshot,
@@ -376,8 +377,7 @@ func MatchesEvidenceHeadTx(ctx context.Context, tx *sql.Tx, table string, identi
 	if !ActiveConfig().EvidenceEnabled {
 		return true, nil
 	}
-	identifier, err := validateAppendInputs(tx, identifier)
-	if err != nil {
+	if err := validateAppendInputs(tx, identifier); err != nil {
 		return false, err
 	}
 	state, err := loadMutationEvidenceStateTx(ctx, tx, table, identifier)
@@ -411,15 +411,14 @@ func latestHistoryIdentityTx(ctx context.Context, tx *sql.Tx, table string, iden
 	return historyID, rowHash.String, nil
 }
 
-func validateAppendInputs(tx *sql.Tx, identifier string) (string, error) {
+func validateAppendInputs(tx *sql.Tx, identifier string) error {
 	if tx == nil {
-		return "", common.NewInternalServerError("HISTORY-APPEND-NILTX transaction must not be nil")
+		return common.NewInternalServerError("HISTORY-APPEND-NILTX transaction must not be nil")
 	}
-	identifier = strings.TrimSpace(identifier)
-	if identifier == "" {
-		return "", common.NewErrBadRequest("HISTORY-APPEND-EMPTYID identifier must not be empty")
+	if strings.TrimSpace(identifier) == "" {
+		return common.NewErrBadRequest("HISTORY-APPEND-EMPTYID identifier must not be empty")
 	}
-	return identifier, nil
+	return nil
 }
 
 // LockMutationTx serializes mutations recorded by history, evidence or a
@@ -431,8 +430,7 @@ func LockMutationTx(ctx context.Context, tx *sql.Tx, table string, identifier st
 	if !MutationRecordingEnabled() {
 		return nil
 	}
-	identifier, err := validateAppendInputs(tx, identifier)
-	if err != nil {
+	if err := validateAppendInputs(tx, identifier); err != nil {
 		return err
 	}
 	return lockIdentifierTx(ctx, tx, table, identifier)
@@ -456,11 +454,11 @@ func LockMutationTx(ctx context.Context, tx *sql.Tx, table string, identifier st
 func AcquireMutationLocksTx(ctx context.Context, tx *sql.Tx, table string, identifiers []string) error {
 	ordered := make([]string, 0, len(identifiers))
 	for _, identifier := range identifiers {
-		validated, err := validateAppendInputs(tx, identifier)
-		if err != nil {
+		if err := validateAppendInputs(tx, identifier); err != nil {
 			return err
 		}
-		ordered = append(ordered, validated)
+		// Lock keys ignore outer spaces, so the order has to ignore them too.
+		ordered = append(ordered, strings.TrimSpace(identifier))
 	}
 	sort.Strings(ordered)
 	for index, identifier := range ordered {

@@ -251,8 +251,8 @@ func historyEventArtifactCandidateQuery(table string, payloadTable string, ident
 			historyAlias.Col("history_id").Gte(firstHistoryID),
 			historyAlias.Col("history_id").Lte(lastHistoryID),
 		)
-	if strings.TrimSpace(identifier) != "" {
-		dataset = dataset.Where(historyAlias.Col("identifier").Eq(strings.TrimSpace(identifier)))
+	if identifierScope(identifier) != "" {
+		dataset = dataset.Where(historyAlias.Col("identifier").Eq(identifier))
 	}
 	return dataset.Order(historyAlias.Col("history_id").Asc()).ToSQL()
 }
