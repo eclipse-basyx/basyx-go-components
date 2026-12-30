@@ -1,0 +1,7 @@
+kind: fixed
+body: History, WORM evidence and Event Feed events now use the exact identifier of a resource. Before, identifiers that differ only in outer spaces, such as `urn:a` and `urn:a `, shared one history and evidence chain. `$history` could then return the content of the other resource, and with evidence enabled writes failed with `HISTORY-EVIDENCE-PREVIOUS-MISMATCH`. Earlier rows are not rewritten. If both identifiers existed, send one full `PUT` for each resource after the upgrade. Resources that evidence already blocks this way stay blocked.
+time: 2026-12-30T15:00:00.000000+01:00
+custom:
+    Impact: Medium
+    PullRequest: 1050
+    SecurityImpact: A caller allowed to create a resource could make writes to another resource fail by using its identifier with an outer space, if evidence was enabled. A caller allowed to read the history of one identifier could get the content of the other.
