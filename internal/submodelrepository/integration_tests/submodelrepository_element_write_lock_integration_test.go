@@ -27,11 +27,15 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/doug-martin/goqu/v9"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
+	"github.com/eclipse-basyx/basyx-go-components/internal/common/history"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/testenv"
 	"github.com/stretchr/testify/require"
 )
@@ -216,6 +220,142 @@ func TestPatchSubmodelKeepsOverlappingPatch(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The ID of a new Submodel is held by an uncommitted insert, so both writes start
+// before the Submodel exists. PUT has to replace what the other write created.
+func TestConcurrentWritesOfNewSubmodel(t *testing.T) {
+	// The deployed services run with history or registry synchronization, which
+	// lock the ID as well. The default configuration has neither.
+	defaultService := httptest.NewServer(newIDShortHarness(t, "off", idShortService{name: "standalone"}).handler)
+	t.Cleanup(defaultService.Close)
+	require.False(t, history.MutationRecordingEnabled())
+	for _, baseURL := range append(propertyPatchEndpoints(), defaultService.URL) {
+		for _, write := range []struct {
+			first, second             string
+			firstStatus, secondStatus int
+		}{
+			{http.MethodPut, http.MethodPut, http.StatusCreated, http.StatusNoContent},
+			{http.MethodPost, http.MethodPut, http.StatusCreated, http.StatusNoContent},
+			{http.MethodPut, http.MethodPost, http.StatusCreated, http.StatusConflict},
+		} {
+			t.Run(baseURL+"/"+write.first+write.second, func(t *testing.T) {
+				db, err := sql.Open("pgx", submodelRepositoryIntegrationTestDSN)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = db.Close() })
+				submodelID := fmt.Sprintf("urn:basyx:integration:submodel-create-race-%d", time.Now().UnixNano())
+				endpoint := baseURL + "/submodels/" + common.EncodeString(submodelID)
+				t.Cleanup(func() { _, _ = sendReconciliationRequestWithoutFailure(http.MethodDelete, endpoint, nil) })
+				send := func(method string, idShort string) <-chan elementWriteResult {
+					target := endpoint
+					if method == http.MethodPost {
+						target = baseURL + "/submodels"
+					}
+					return sendInBackground(method, target, reconciliationTestSubmodel(submodelID, idShort, reconciliationTestProperty("PropX", idShort)))
+				}
+				release := holdNewSubmodelID(t, db, submodelID)
+
+				first := send(write.first, "First")
+				testenv.WaitForLockWaiters(t, db, 1)
+				second := send(write.second, "Second")
+				testenv.WaitForLockWaiters(t, db, 2)
+				release()
+
+				requireWriteStatus(t, first, write.firstStatus)
+				requireWriteStatus(t, second, write.secondStatus)
+				stored := "First"
+				if write.secondStatus == http.StatusNoContent {
+					stored = "Second"
+				}
+				status, body := sendReconciliationRequest(t, http.MethodGet, endpoint, nil)
+				require.Equal(t, http.StatusOK, status, "response=%s", string(body))
+				require.Contains(t, string(body), `"idShort":"`+stored+`"`)
+				require.Contains(t, string(body), `"value":"`+stored+`"`)
+			})
+		}
+	}
+}
+
+// The PUT through the Shell is stopped after it locked the Shell and before it
+// locks the Submodel. An upload that locked the Submodel by then would deadlock.
+func TestPutNewSubmodelOfShellDuringUpload(t *testing.T) {
+	h := newIDShortHarness(t, "off", idShortService{name: "environment", environment: true, nested: true})
+	require.False(t, history.MutationRecordingEnabled())
+	submodelID := fmt.Sprintf("urn:basyx:integration:submodel-of-shell-upload-%d", time.Now().UnixNano())
+	h.track(t, submodelID)
+	submodel := mustJSON(t, reconciliationTestSubmodel(submodelID, "Single", reconciliationTestProperty("PropX", "1")))
+	upload, uploadType := uploadPayload(t, "application/json", mustJSON(t, map[string]any{
+		"assetAdministrationShells": []any{map[string]any{
+			"modelType": "AssetAdministrationShell", "id": h.shellID,
+			"assetInformation": map[string]any{"assetKind": "Instance", "globalAssetId": h.shellID + ":asset"},
+			"submodels":        []any{map[string]any{"type": "ModelReference", "keys": []any{map[string]any{"type": "Submodel", "value": submodelID}}}},
+		}},
+		"submodels": []any{reconciliationTestSubmodel(submodelID, "Uploaded", reconciliationTestProperty("PropX", "2"))},
+	}))
+	blocker, err := h.db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = blocker.Rollback() })
+	_, err = blocker.ExecContext(t.Context(), "LOCK TABLE aas_submodel_reference IN EXCLUSIVE MODE")
+	require.NoError(t, err)
+
+	shellPut := h.sendInBackground(t, http.MethodPut, h.path(submodelID), submodel, "application/json")
+	testenv.WaitForLockWaiters(t, h.db, 1)
+	environmentUpload := h.sendInBackground(t, http.MethodPost, "/upload", upload, uploadType)
+	testenv.WaitForLockWaiters(t, h.db, 2)
+	require.NoError(t, blocker.Rollback())
+
+	requireWriteStatus(t, shellPut, http.StatusCreated)
+	requireWriteStatus(t, environmentUpload, http.StatusOK)
+	h.assertState(t, submodelID, new("Uploaded"))
+}
+
+// With registry synchronization, adding a Submodel reference locks the Shell and
+// the Submodel first. A reference to something else skips that step.
+func TestAddSubmodelReferenceDuringOtherReferenceCreation(t *testing.T) {
+	h := newIDShortHarness(t, "off", idShortService{name: "environment-sync", environment: true, nested: true, sync: true})
+	require.False(t, history.MutationRecordingEnabled())
+	submodelID := h.seed(t, nil)
+	reference := func(referenceType string, keyType string, value string) []byte {
+		return mustJSON(t, map[string]any{"type": referenceType, "keys": []any{map[string]any{"type": keyType, "value": value}}})
+	}
+	endpoint := "/shells/" + common.EncodeString(h.shellID) + "/submodel-refs"
+	h.json(t, http.MethodDelete, endpoint+"/"+common.EncodeString(submodelID), nil, http.StatusNoContent)
+	blocker, err := h.db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = blocker.Rollback() })
+	require.NoError(t, history.AcquireMutationLocksTx(t.Context(), blocker, history.TableSubmodel, []string{submodelID}))
+
+	submodelReference := h.sendInBackground(t, http.MethodPost, endpoint, reference("ModelReference", "Submodel", submodelID), "application/json")
+	testenv.WaitForLockWaiters(t, h.db, 1)
+	otherReference := h.sendInBackground(t, http.MethodPost, endpoint, reference("ExternalReference", "GlobalReference", submodelID+":external"), "application/json")
+	testenv.WaitForLockWaiters(t, h.db, 2)
+	require.NoError(t, blocker.Rollback())
+
+	requireWriteStatus(t, submodelReference, http.StatusCreated)
+	requireWriteStatus(t, otherReference, http.StatusCreated)
+}
+
+func (h *idShortHarness) sendInBackground(t *testing.T, method string, path string, body []byte, contentType string) <-chan elementWriteResult {
+	t.Helper()
+	result := make(chan elementWriteResult, 1)
+	go func() {
+		response := h.request(t, method, path, body, contentType)
+		result <- elementWriteResult{status: response.Code, body: response.Body.Bytes()}
+	}()
+	return result
+}
+
+func holdNewSubmodelID(t *testing.T, db *sql.DB, submodelID string) func() {
+	t.Helper()
+	query, args, err := goqu.Dialect("postgres").Insert("submodel").
+		Rows(goqu.Record{"submodel_identifier": submodelID}).Prepared(true).ToSQL()
+	require.NoError(t, err)
+	tx, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	_, err = tx.ExecContext(t.Context(), query, args...)
+	require.NoError(t, err)
+	return func() { require.NoError(t, tx.Rollback()) }
 }
 
 func elementWriteLockElements(propY string) []any {

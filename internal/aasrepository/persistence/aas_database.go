@@ -773,7 +773,11 @@ func (s *AssetAdministrationShellDatabase) createSubmodelReferenceInAssetAdminis
 	if tx == nil {
 		return common.NewInternalServerError("AASREPO-NEWSMREFINAAS-NILTX transaction must not be nil")
 	}
-	aasDBID, err := lockAssetAdministrationShellMutationTx(ctx, tx, aasIdentifier, "AASREPO-NEWSMREFINAAS")
+	// A PUT through the Shell locks the Submodel ID next, so it has to start with the same lock as uploads.
+	if err := lockAASForCreateOrPut(ctx, tx, aasIdentifier); err != nil {
+		return err
+	}
+	aasDBID, err := lockExistingAASRow(ctx, tx, aasIdentifier, "AASREPO-NEWSMREFINAAS")
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,7 @@
+kind: fixed
+body: PUT of a new submodel no longer returns 409 when another client creates the same submodel at the same time. The later PUT now replaces it and returns 204. An environment upload no longer fails with 409 or a database deadlock (500) when another client creates one of its submodels during the upload. Both happened in the default configuration, without history and the Event Feed. A blank submodel ID is now always rejected with 400.
+time: 2026-12-29T13:00:00.000000+01:00
+custom:
+    Impact: Low
+    PullRequest: 1052
+    SecurityImpact: None.

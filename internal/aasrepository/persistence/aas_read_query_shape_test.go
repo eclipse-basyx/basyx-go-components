@@ -466,6 +466,7 @@ func TestCreateAASSubmodelReferenceDuplicateSkipsAASSnapshotLoad(t *testing.T) {
 	repository := &AssetAdministrationShellDatabase{db: db}
 
 	mock.ExpectBegin()
+	expectShellCreateIdentifierLock(mock, aasIdentifier)
 	mock.ExpectQuery(`SELECT "id" FROM "aas".*FOR UPDATE`).
 		WithArgs(aasIdentifier).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(42)))
@@ -500,6 +501,7 @@ func TestCreateAASSubmodelReferenceUsesTargetedMutationWithoutHistory(t *testing
 	repository := &AssetAdministrationShellDatabase{db: db}
 
 	mock.ExpectBegin()
+	expectShellCreateIdentifierLock(mock, aasIdentifier)
 	mock.ExpectQuery(`SELECT "id" FROM "aas".*FOR UPDATE`).
 		WithArgs(aasIdentifier).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(42)))

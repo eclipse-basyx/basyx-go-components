@@ -118,6 +118,7 @@ func TestAASRepositoryCreateExistingUnauthorizedSubmodelReferenceDoesNotReturnCo
 	)
 
 	mock.ExpectBegin()
+	expectShellCreateIdentifierLock(mock, aasID)
 	mock.ExpectQuery(`SELECT "id" FROM "aas".*FOR UPDATE`).
 		WithArgs(aasID).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(42)))

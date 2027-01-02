@@ -120,9 +120,6 @@ func (s *CustomSubmodelRepositoryService) PostSubmodel(ctx context.Context, subm
 	}
 
 	err := s.ExecuteInTransaction(func(tx *sql.Tx) error {
-		if lockErr := s.lockSubmodelInTransaction(ctx, tx, submodel.ID()); lockErr != nil {
-			return lockErr
-		}
 		if createErr := s.persistence.SubmodelRepository.CreateSubmodelInTransaction(ctx, tx, submodel); createErr != nil {
 			return createErr
 		}
@@ -269,9 +266,6 @@ func (s *CustomSubmodelRepositoryService) putSubmodelAndSyncDescriptorsInTransac
 	submodelIdentifier string,
 	submodel types.ISubmodel,
 ) (submodelrepositorydb.PutSubmodelResult, error) {
-	if err := s.lockSubmodelInTransaction(ctx, tx, submodelIdentifier); err != nil {
-		return submodelrepositorydb.PutSubmodelResult{}, err
-	}
 	putResult, err := s.persistence.SubmodelRepository.PutSubmodelInTransactionWithResult(ctx, tx, submodelIdentifier, submodel)
 	if err != nil || !putResult.Changed || !s.syncConfig.SubmodelRegistryIntegration {
 		return putResult, err
