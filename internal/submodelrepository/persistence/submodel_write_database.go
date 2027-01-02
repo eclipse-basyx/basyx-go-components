@@ -48,7 +48,7 @@ import (
 
 // CreateSubmodel creates a new submodel and performs an ABAC re-check before commit when ABAC is enabled.
 func (s *SubmodelDatabase) CreateSubmodel(ctx context.Context, submodel types.ISubmodel) (err error) {
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-NEWSM"); err != nil {
+	if err := s.verifySubmodelWithElements(submodel, "SMREPO-NEWSM", true); err != nil {
 		return err
 	}
 
@@ -80,7 +80,7 @@ func (s *SubmodelDatabase) CreateSubmodelInTransaction(ctx context.Context, tx *
 		return common.NewInternalServerError("SMREPO-NEWSM-NILTX transaction must not be nil")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-NEWSM"); err != nil {
+	if err := s.verifySubmodelWithElements(submodel, "SMREPO-NEWSM", true); err != nil {
 		return err
 	}
 
@@ -272,24 +272,24 @@ func submodelDatabaseIDAsInt(submodelDBID int64) (int, error) {
 	return int(submodelDBID), nil
 }
 
-func (s *SubmodelDatabase) verifySubmodel(submodel types.ISubmodel, errorPrefix string) error {
-	return s.verifyWithMode(errorPrefix, true, func(collector func(*verification.VerificationError) bool) {
+func (s *SubmodelDatabase) verifySubmodel(submodel types.ISubmodel, errorPrefix string, discloseDetails bool) error {
+	return s.verifyWithMode(errorPrefix, discloseDetails, func(collector func(*verification.VerificationError) bool) {
 		verification.VerifySubmodel(submodel, collector)
 	})
 }
 
-func (s *SubmodelDatabase) verifySubmodelWithElements(submodel types.ISubmodel, errorScope string) error {
+func (s *SubmodelDatabase) verifySubmodelWithElements(submodel types.ISubmodel, errorScope string, discloseDetails bool) error {
 	if err := requireSubmodelIDShorts(submodel, errorScope); err != nil {
 		return err
 	}
-	return s.verifySubmodel(submodel, errorScope+"-VERIFY")
+	return s.verifySubmodel(submodel, errorScope+"-VERIFY", discloseDetails)
 }
 
-func (s *SubmodelDatabase) verifySubmodelMetadata(submodel types.ISubmodel) error {
+func (s *SubmodelDatabase) verifySubmodelMetadata(submodel types.ISubmodel, discloseDetails bool) error {
 	if err := common.ValidateOptionalIDShort("SMREPO-PATCHSMMETA", "Submodel in the request body", submodel.IDShort()); err != nil {
 		return err
 	}
-	return s.verifySubmodel(submodel, "SMREPO-PATCHSMMETA-VERIFY")
+	return s.verifySubmodel(submodel, "SMREPO-PATCHSMMETA-VERIFY", discloseDetails)
 }
 
 func (s *SubmodelDatabase) verificationEnabled() bool {
@@ -309,7 +309,7 @@ func (s *SubmodelDatabase) verifyWithMode(errorPrefix string, discloseDetails bo
 		verify,
 		func(message string) error {
 			if !discloseDetails {
-				return common.NewErrBadRequest(errorPrefix + " the resulting submodel element violates metamodel constraints")
+				return common.NewErrBadRequest(errorPrefix + " the result violates metamodel constraints")
 			}
 			return common.NewErrBadRequest(errorPrefix + " " + message)
 		},
@@ -326,9 +326,13 @@ func (s *SubmodelDatabase) MergePatchSubmodel(ctx context.Context, submodelID st
 }
 
 // MergePatchSubmodelInTransaction locks the Submodel before it reads the stored
-// metadata, so the merge with patch cannot miss an overlapping write. With
-// metadataOnly the stored elements stay untouched. It returns the merged Submodel.
+// metadata, so the merge with patch cannot miss an overlapping write. The stored
+// elements stay untouched unless patch sets them, which metadataOnly rejects. It
+// returns the merged Submodel.
 func (s *SubmodelDatabase) MergePatchSubmodelInTransaction(ctx context.Context, tx *sql.Tx, submodelID string, patch map[string]any, metadataOnly bool) (types.ISubmodel, error) {
+	if err := validateSubmodelPatch(submodelID, patch, metadataOnly); err != nil {
+		return nil, err
+	}
 	mergeCtx, err := auth.ContextWithoutFragmentFilters(ctx)
 	if err != nil {
 		return nil, err
@@ -342,18 +346,31 @@ func (s *SubmodelDatabase) MergePatchSubmodelInTransaction(ctx context.Context, 
 		return nil, common.NewInternalServerError("SMREPO-PATCHSM-EXISTINGTOJSON " + err.Error())
 	}
 	mergedJSON := common.MergeMetadataPatch(existingJSON, patch)
-	mergedJSON["id"] = submodelID
-	if metadataOnly {
+	_, replacesElements := patch["submodelElements"]
+	if !replacesElements {
 		delete(mergedJSON, "submodelElements")
 	}
 	merged, err := jsonization.SubmodelFromJsonable(mergedJSON)
 	if err != nil {
 		return nil, common.NewErrBadRequest("SMREPO-PATCHSM-MERGEDFROMJSON " + err.Error())
 	}
-	if metadataOnly {
+	if !replacesElements {
 		return merged, s.PatchSubmodelMetadataInTransaction(ctx, submodelID, tx, merged)
 	}
 	return merged, s.PatchSubmodelInTransaction(ctx, submodelID, tx, merged)
+}
+
+func validateSubmodelPatch(submodelID string, patch map[string]any, metadataOnly bool) error {
+	if err := requireUnchangedField(patch, "modelType", "Submodel"); err != nil {
+		return err
+	}
+	if err := requireUnchangedField(patch, "id", submodelID); err != nil {
+		return err
+	}
+	if metadataOnly {
+		return common.ValidateSubmodelMetadataPatchFields(patch)
+	}
+	return nil
 }
 
 // PatchSubmodelInTransaction reconciles an existing submodel with the patched state and appends history in an existing transaction.
@@ -365,7 +382,7 @@ func (s *SubmodelDatabase) PatchSubmodelInTransaction(ctx context.Context, submo
 		return common.NewErrBadRequest("SMREPO-PATCHSM-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PATCHSM"); err != nil {
+	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PATCHSM", auth.GetQueryFilter(ctx) == nil); err != nil {
 		return err
 	}
 	previousSnapshot, err := s.beginSubmodelMutationTx(ctx, tx, submodelID)
@@ -431,7 +448,7 @@ func (s *SubmodelDatabase) PatchSubmodelMetadataInTransaction(ctx context.Contex
 		return common.NewErrBadRequest("SMREPO-PATCHSMMETA-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelMetadata(submodel); err != nil {
+	if err := s.verifySubmodelMetadata(submodel, auth.GetQueryFilter(ctx) == nil); err != nil {
 		return err
 	}
 	previousSnapshot, err := s.beginSubmodelMutationTx(ctx, tx, submodelID)
@@ -484,7 +501,7 @@ func (s *SubmodelDatabase) PutSubmodel(ctx context.Context, submodelID string, s
 		return false, common.NewErrBadRequest("SMREPO-PUTSM-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PUTSM"); err != nil {
+	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PUTSM", true); err != nil {
 		return false, err
 	}
 
@@ -514,7 +531,7 @@ func (s *SubmodelDatabase) PutSubmodelWithResult(ctx context.Context, submodelID
 		return PutSubmodelResult{}, common.NewErrBadRequest("SMREPO-PUTSM-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PUTSM"); err != nil {
+	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PUTSM", true); err != nil {
 		return PutSubmodelResult{}, err
 	}
 
@@ -559,7 +576,7 @@ func (s *SubmodelDatabase) PutSubmodelInTransactionWithResult(ctx context.Contex
 		return PutSubmodelResult{}, common.NewErrBadRequest("SMREPO-PUTSM-IDMISMATCH Submodel ID in path and body do not match")
 	}
 
-	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PUTSM"); err != nil {
+	if err := s.verifySubmodelWithElements(submodel, "SMREPO-PUTSM", true); err != nil {
 		return PutSubmodelResult{}, err
 	}
 

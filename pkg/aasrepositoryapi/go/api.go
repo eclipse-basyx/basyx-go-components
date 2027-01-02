@@ -54,9 +54,7 @@ type (
 	AssetInformation          = types.IAssetInformation
 	Reference                 = types.IReference
 	Submodel                  = types.ISubmodel
-	SubmodelMetadata          = model.SubmodelMetadata
 	SubmodelElement           = types.ISubmodelElement
-	SubmodelElementMetadata   = model.SubmodelElementMetadata
 	OperationRequest          = model.OperationRequest
 	OperationRequestValueOnly = model.OperationRequestValueOnly
 )
@@ -164,9 +162,9 @@ type AssetAdministrationShellRepositoryAPIAPIServicer interface {
 	GetSubmodelByIdAasRepository(context.Context, string, string, string, string) (model.ImplResponse, error)
 	PutSubmodelByIdAasRepository(context.Context, string, string, types.ISubmodel) (model.ImplResponse, error)
 	DeleteSubmodelByIdAasRepository(context.Context, string, string) (model.ImplResponse, error)
-	PatchSubmodelAasRepository(context.Context, string, string, types.ISubmodel, string) (model.ImplResponse, error)
+	PatchSubmodelAasRepository(context.Context, string, string, map[string]any) (model.ImplResponse, error)
 	GetSubmodelByIdMetadataAasRepository(context.Context, string, string) (model.ImplResponse, error)
-	PatchSubmodelByIdMetadataAasRepository(context.Context, string, string, SubmodelMetadata) (model.ImplResponse, error)
+	PatchSubmodelByIdMetadataAasRepository(context.Context, string, string, map[string]any) (model.ImplResponse, error)
 	GetSubmodelByIdValueOnlyAasRepository(context.Context, string, string, string, string) (model.ImplResponse, error)
 	PatchSubmodelByIdValueOnlyAasRepository(context.Context, string, string, map[string]json.RawMessage, string) (model.ImplResponse, error)
 	GetSubmodelByIdReferenceAasRepository(context.Context, string, string) (model.ImplResponse, error)
@@ -181,9 +179,9 @@ type AssetAdministrationShellRepositoryAPIAPIServicer interface {
 	PutSubmodelElementByPathAasRepository(context.Context, string, string, string, types.ISubmodelElement) (model.ImplResponse, error)
 	PostSubmodelElementByPathAasRepository(context.Context, string, string, string, types.ISubmodelElement) (model.ImplResponse, error)
 	DeleteSubmodelElementByPathAasRepository(context.Context, string, string, string) (model.ImplResponse, error)
-	PatchSubmodelElementValueByPathAasRepository(context.Context, string, string, string, types.ISubmodelElement, string) (model.ImplResponse, error)
+	PatchSubmodelElementValueByPathAasRepository(context.Context, string, string, string, map[string]any) (model.ImplResponse, error)
 	GetSubmodelElementByPathMetadataAasRepository(context.Context, string, string, string) (model.ImplResponse, error)
-	PatchSubmodelElementValueByPathMetadata(context.Context, string, string, string, SubmodelElementMetadata) (model.ImplResponse, error)
+	PatchSubmodelElementValueByPathMetadata(context.Context, string, string, string, map[string]any) (model.ImplResponse, error)
 	GetSubmodelElementByPathValueOnlyAasRepository(context.Context, string, string, string, string, string) (model.ImplResponse, error)
 	PatchSubmodelElementValueByPathValueOnly(context.Context, string, string, string, json.RawMessage, string) (model.ImplResponse, error)
 	GetSubmodelElementByPathReferenceAasRepository(context.Context, string, string, string, string) (model.ImplResponse, error)

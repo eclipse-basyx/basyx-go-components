@@ -260,7 +260,7 @@ func TestSubmodelIDShortVerificationPreservesPresence(t *testing.T) {
 					submodel := types.NewSubmodel("urn:sm:verification")
 					submodel.SetIDShort(testCase.idShort)
 					sut := &SubmodelDatabase{verificationMode: mode}
-					err := sut.verifySubmodel(submodel, "SMREPO-IDSHORTTEST-VERIFY")
+					err := sut.verifySubmodel(submodel, "SMREPO-IDSHORTTEST-VERIFY", true)
 					if mode == commonmodel.VerificationModeStrict && testCase.name == "empty" {
 						require.True(t, common.IsErrBadRequest(err))
 					} else {

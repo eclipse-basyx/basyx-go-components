@@ -43,6 +43,27 @@ func ReadDependsOnElementNames(ctx context.Context, submodelID string) bool {
 	return session != nil && session.model != nil && session.accessDependsOnElementNames(submodelID, grammar.RightsEnumREAD)
 }
 
+// CanRenameSubmodelElements reports whether the caller keeps the same access when
+// an element of the Submodel gets another idShort. Otherwise a rename could move
+// an element out of a rule that hides it, or into one that grants access.
+// The write check on the old and the new state covers only the current route, so
+// UPDATE is included for the other routes of the element.
+func CanRenameSubmodelElements(ctx context.Context, submodelID string) bool {
+	session := AuthorizationSessionFromContext(ctx)
+	if session == nil || session.model == nil {
+		return true
+	}
+	for _, right := range []grammar.RightsEnum{
+		grammar.RightsEnumREAD, grammar.RightsEnumVIEW, grammar.RightsEnumCREATE,
+		grammar.RightsEnumUPDATE, grammar.RightsEnumDELETE, grammar.RightsEnumEXECUTE,
+	} {
+		if session.accessDependsOnElementNames(submodelID, right) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *AuthorizationSession) accessDependsOnElementNames(submodelID string, right grammar.RightsEnum) bool {
 	dependsOnNames := false
 	for _, rule := range s.model.rules {

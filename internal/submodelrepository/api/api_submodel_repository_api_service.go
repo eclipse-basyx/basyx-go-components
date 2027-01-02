@@ -52,7 +52,6 @@ import (
 	"time"
 
 	"github.com/FriedJannik/aas-go-sdk/jsonization"
-	"github.com/FriedJannik/aas-go-sdk/stringification"
 	"github.com/FriedJannik/aas-go-sdk/types"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common"
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/asyncjob"
@@ -61,7 +60,6 @@ import (
 	"github.com/eclipse-basyx/basyx-go-components/internal/common/model/grammar"
 	auth "github.com/eclipse-basyx/basyx-go-components/internal/common/security"
 	persistencepostgresql "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence"
-	submodelelements "github.com/eclipse-basyx/basyx-go-components/internal/submodelrepository/persistence/submodelElements"
 	openapi "github.com/eclipse-basyx/basyx-go-components/pkg/submodelrepositoryapi"
 )
 
@@ -219,54 +217,6 @@ func buildLimitPtr(limit int32) *int {
 	return &parsedLimit
 }
 
-// mergeSubmodelElementPatch passes only patched values to persistence.
-// A Range valueType change also needs the retained bounds for re-encoding.
-func mergeSubmodelElementPatch(base map[string]any, patch map[string]any) map[string]any {
-	merged := mergeSubmodelElementMetadataPatch(base, patch)
-	valueFields := []string{"value"}
-	currentValueType, _ := base["valueType"].(string)
-	updatedValueType, _ := merged["valueType"].(string)
-	if merged["modelType"] == "Range" && currentValueType == updatedValueType {
-		valueFields = append(valueFields, "min", "max")
-	}
-	for _, field := range valueFields {
-		if _, patched := patch[field]; !patched {
-			delete(merged, field)
-		}
-	}
-	return merged
-}
-
-// storedOnlyUnlessPatchedFields returns the fields that persistence keeps
-// unchanged when a PATCH omits them.
-func storedOnlyUnlessPatchedFields(element map[string]any) []string {
-	modelTypeName, _ := element["modelType"].(string)
-	modelType, known := stringification.ModelTypeFromString(modelTypeName)
-	if !known {
-		return nil
-	}
-	if modelType == types.ModelTypeOperation {
-		return []string{"inputVariables", "outputVariables", "inoutputVariables"}
-	}
-	if field, isContainer := submodelelements.ChildElementField(modelType); isContainer {
-		return []string{field}
-	}
-	return nil
-}
-
-// mergeSubmodelElementMetadataPatch merges patch into base and keeps child
-// elements and operation variables only when the patch sets them, so that
-// unpatched stored values are neither validated again nor rewritten.
-func mergeSubmodelElementMetadataPatch(base map[string]any, patch map[string]any) map[string]any {
-	merged := common.MergeMetadataPatch(base, patch)
-	for _, field := range storedOnlyUnlessPatchedFields(merged) {
-		if _, patched := patch[field]; !patched {
-			delete(merged, field)
-		}
-	}
-	return merged
-}
-
 func decodeSubmodelIdentifierOrAPIError(submodelIdentifier string, operation string) (string, gen.ImplResponse, bool) {
 	decodedSubmodelIdentifier, decodeErr := common.DecodeAPIIdentifier(submodelIdentifier)
 	if decodeErr != nil {
@@ -286,132 +236,6 @@ func deleteSubmodelElementsIfEmpty(jsonSubmodel map[string]any) {
 	if elementsValue.Kind() == reflect.Slice && elementsValue.Len() == 0 {
 		delete(jsonSubmodel, "submodelElements")
 	}
-}
-
-func addMetadataPatchList[T types.IClass](patch map[string]any, field string, items []T) error {
-	if len(items) == 0 {
-		return nil
-	}
-	values := make([]any, 0, len(items))
-	for _, item := range items {
-		value, err := jsonization.ToJsonable(item)
-		if err != nil {
-			return err
-		}
-		values = append(values, value)
-	}
-	patch[field] = values
-	return nil
-}
-
-func submodelMetadataToJSONPatch(metadata gen.SubmodelMetadata) (map[string]any, error) {
-	patch := map[string]any{}
-	modelTypeLiteral, ok := stringification.ModelTypeToString(metadata.ModelType)
-	if !ok {
-		return nil, errors.New("SMREPO-PATCHSMMETA-INVALIDMODELTYPE Invalid modelType value in metadata payload")
-	}
-	patch["modelType"] = modelTypeLiteral
-
-	if metadata.ID != "" {
-		patch["id"] = metadata.ID
-	}
-	if metadata.Category != "" {
-		patch["category"] = metadata.Category
-	}
-	if err := addMetadataPatchList(patch, "extensions", metadata.Extensions); err != nil {
-		return nil, err
-	}
-	if metadata.IdShort != "" {
-		patch["idShort"] = metadata.IdShort
-	}
-	if err := addMetadataPatchList(patch, "displayName", metadata.DisplayName); err != nil {
-		return nil, err
-	}
-	if err := addMetadataPatchList(patch, "description", metadata.Description); err != nil {
-		return nil, err
-	}
-	if metadata.Administration != nil {
-		jsonAdministration, err := jsonization.ToJsonable(metadata.Administration)
-		if err != nil {
-			return nil, err
-		}
-		patch["administration"] = jsonAdministration
-	}
-	if err := addMetadataPatchList(patch, "embeddedDataSpecifications", metadata.EmbeddedDataSpecifications); err != nil {
-		return nil, err
-	}
-	if err := addMetadataPatchList(patch, "qualifiers", metadata.Qualifiers); err != nil {
-		return nil, err
-	}
-	if metadata.SemanticID != nil {
-		jsonSemanticID, err := jsonization.ToJsonable(metadata.SemanticID)
-		if err != nil {
-			return nil, err
-		}
-		patch["semanticId"] = jsonSemanticID
-	}
-	if err := addMetadataPatchList(patch, "supplementalSemanticIds", metadata.SupplementalSemanticIds); err != nil {
-		return nil, err
-	}
-	if metadata.Kind != 0 {
-		kindLiteral, ok := stringification.ModellingKindToString(metadata.Kind)
-		if !ok {
-			return nil, errors.New("SMREPO-PATCHSMMETA-INVALIDKIND Invalid kind value in metadata payload")
-		}
-		patch["kind"] = kindLiteral
-	}
-
-	return patch, nil
-}
-
-func submodelElementMetadataToJSONPatch(metadata gen.SubmodelElementMetadata) (map[string]any, error) {
-	patch := map[string]any{}
-	modelTypeLiteral, ok := stringification.ModelTypeToString(metadata.ModelType)
-	if !ok {
-		return nil, errors.New("SMREPO-PATCHSMEMETA-INVALIDMODELTYPE Invalid modelType value in metadata payload")
-	}
-	patch["modelType"] = modelTypeLiteral
-
-	if metadata.Category != "" {
-		patch["category"] = metadata.Category
-	}
-	if err := addMetadataPatchList(patch, "extensions", metadata.Extensions); err != nil {
-		return nil, err
-	}
-	if metadata.IdShort != "" {
-		patch["idShort"] = metadata.IdShort
-	}
-	if err := addMetadataPatchList(patch, "displayName", metadata.DisplayName); err != nil {
-		return nil, err
-	}
-	if err := addMetadataPatchList(patch, "description", metadata.Description); err != nil {
-		return nil, err
-	}
-	if err := addMetadataPatchList(patch, "embeddedDataSpecifications", metadata.EmbeddedDataSpecifications); err != nil {
-		return nil, err
-	}
-	if metadata.SemanticID != nil {
-		jsonSemanticID, err := jsonization.ToJsonable(metadata.SemanticID)
-		if err != nil {
-			return nil, err
-		}
-		patch["semanticId"] = jsonSemanticID
-	}
-	if err := addMetadataPatchList(patch, "supplementalSemanticIds", metadata.SupplementalSemanticIds); err != nil {
-		return nil, err
-	}
-	if err := addMetadataPatchList(patch, "qualifiers", metadata.Qualifiers); err != nil {
-		return nil, err
-	}
-	if metadata.Kind != 0 {
-		kindLiteral, ok := stringification.ModellingKindToString(metadata.Kind)
-		if !ok {
-			return nil, errors.New("SMREPO-PATCHSMEMETA-INVALIDKIND Invalid kind value in metadata payload")
-		}
-		patch["kind"] = kindLiteral
-	}
-
-	return patch, nil
 }
 
 func loadOperationElement(ctx context.Context, backend persistencepostgresql.SubmodelDatabase, decodedSubmodelIdentifier string, idShortPath string, operation string) (types.ISubmodelElement, gen.ImplResponse, bool) {
@@ -1121,47 +945,32 @@ func (s *SubmodelRepositoryAPIAPIService) PutSubmodelByID(ctx context.Context, s
 // PatchSubmodelByID - Updates an existing Submodel
 //
 //nolint:revive
-func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelByID(ctx context.Context, submodelIdentifier string, submodel types.ISubmodel, level string) (gen.ImplResponse, error) {
-	ctx = common.WithWriterPostgresReads(ctx)
-	_ = level
-	const operation = "PatchSubmodelByID"
+func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelByID(ctx context.Context, submodelIdentifier string, patch map[string]any) (gen.ImplResponse, error) {
+	return s.mergePatchSubmodel(ctx, submodelIdentifier, patch, false, "PatchSubmodelByID"), nil
+}
 
+func (s *SubmodelRepositoryAPIAPIService) mergePatchSubmodel(ctx context.Context, submodelIdentifier string, patch map[string]any, metadataOnly bool, operation string) gen.ImplResponse {
+	ctx = common.WithWriterPostgresReads(ctx)
 	decodedIdentifier, decodeErr := common.DecodeAPIIdentifier(submodelIdentifier)
 	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
+		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier")
 	}
 
-	if submodel == nil {
-		return newAPIErrorResponse(errors.New("submodel payload is required"), http.StatusBadRequest, operation, "MissingSubmodelPayload"), nil
+	err := s.submodelBackend.MergePatchSubmodel(ctx, decodedIdentifier, patch, metadataOnly)
+	switch {
+	case err == nil:
+		return gen.Response(http.StatusNoContent, nil)
+	case common.IsErrBadRequest(err):
+		return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest")
+	case common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows):
+		return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound")
+	case common.IsErrDenied(err):
+		return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied")
+	case common.IsErrConflict(err):
+		return newAPIErrorResponse(err, http.StatusConflict, operation, "Conflict")
+	default:
+		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError")
 	}
-
-	if submodel.ID() != "" && decodedIdentifier != submodel.ID() {
-		return newAPIErrorResponse(errors.New("submodel ID in path and body do not match"), http.StatusBadRequest, operation, "IdMismatch"), nil
-	}
-
-	patchJSON, patchJSONErr := jsonization.ToJsonable(submodel)
-	if patchJSONErr != nil {
-		return newAPIErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelData"), nil
-	}
-
-	_, patchIncludesSubmodelElements := patchJSON["submodelElements"]
-
-	err := s.submodelBackend.MergePatchSubmodel(ctx, decodedIdentifier, patchJSON, !patchIncludesSubmodelElements)
-	if err != nil {
-		if common.IsErrBadRequest(err) {
-			return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
-		}
-		if common.IsErrNotFound(err) {
-			return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-		}
-		if common.IsErrDenied(err) {
-			return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied"), nil
-		}
-
-		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError"), nil
-	}
-
-	return gen.Response(http.StatusNoContent, nil), nil
 }
 
 // GetSubmodelByIDMetadata - Returns the metadata attributes of a specific Submodel
@@ -1197,44 +1006,8 @@ func (s *SubmodelRepositoryAPIAPIService) GetSubmodelByIDMetadata(ctx context.Co
 // PatchSubmodelByIDMetadata - Updates the metadata attributes of an existing Submodel
 //
 //nolint:revive
-func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelByIDMetadata(ctx context.Context, submodelIdentifier string, submodelMetadata gen.SubmodelMetadata) (gen.ImplResponse, error) {
-	ctx = common.WithWriterPostgresReads(ctx)
-	const operation = "PatchSubmodelByIDMetadata"
-
-	decodedIdentifier, decodeErr := common.DecodeAPIIdentifier(submodelIdentifier)
-	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
-	}
-
-	if submodelMetadata.ID != "" && decodedIdentifier != submodelMetadata.ID {
-		return newAPIErrorResponse(errors.New("submodel ID in path and body do not match"), http.StatusBadRequest, operation, "IdMismatch"), nil
-	}
-
-	patchJSON, patchJSONErr := submodelMetadataToJSONPatch(submodelMetadata)
-	if patchJSONErr != nil {
-		return newAPIErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelMetadata"), nil
-	}
-	if rawPatchJSON, hasRawPatch := common.GetSubmodelMetadataPatch(ctx); hasRawPatch {
-		patchJSON = rawPatchJSON
-	}
-	if patchJSON["modelType"] != "Submodel" {
-		return newAPIErrorResponse(errors.New("modelType for Submodel metadata must be 'Submodel'"), http.StatusBadRequest, operation, "InvalidSubmodelMetadata"), nil
-	}
-
-	if err := s.submodelBackend.MergePatchSubmodel(ctx, decodedIdentifier, patchJSON, true); err != nil {
-		if common.IsErrBadRequest(err) {
-			return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
-		}
-		if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
-			return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-		}
-		if common.IsErrDenied(err) {
-			return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied"), nil
-		}
-		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "PatchSubmodelMetadata"), nil
-	}
-
-	return gen.Response(http.StatusNoContent, nil), nil
+func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelByIDMetadata(ctx context.Context, submodelIdentifier string, patch map[string]any) (gen.ImplResponse, error) {
+	return s.mergePatchSubmodel(ctx, submodelIdentifier, patch, true, "PatchSubmodelByIDMetadata"), nil
 }
 
 // GetSubmodelByIDValueOnly - Returns a specific Submodel in the ValueOnly representation
@@ -1808,57 +1581,39 @@ func (s *SubmodelRepositoryAPIAPIService) DeleteSubmodelElementByPathSubmodelRep
 // PatchSubmodelElementByPathSubmodelRepo - Updates an existing SubmodelElement
 //
 //nolint:revive
-func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathSubmodelRepo(ctx context.Context, submodelIdentifier string, idShortPath string, submodelElement types.ISubmodelElement, level string) (gen.ImplResponse, error) {
-	ctx = common.WithWriterPostgresReads(ctx)
-	const operation = "PatchSubmodelElementByPathSubmodelRepo"
+func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathSubmodelRepo(ctx context.Context, submodelIdentifier string, idShortPath string, patch map[string]any) (gen.ImplResponse, error) {
+	return mergePatchSubmodelElement(ctx, submodelIdentifier, idShortPath, patch, s.submodelBackend.PatchSubmodelElement, "PatchSubmodelElementByPathSubmodelRepo"), nil
+}
 
+func mergePatchSubmodelElement(
+	ctx context.Context,
+	submodelIdentifier string,
+	idShortPath string,
+	patch map[string]any,
+	apply func(context.Context, string, string, map[string]any) error,
+	operation string,
+) gen.ImplResponse {
+	ctx = common.WithWriterPostgresReads(ctx)
 	decodedSubmodelIdentifier, decodeErr := common.DecodeAPIIdentifier(submodelIdentifier)
 	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
+		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier")
 	}
 
-	if validateErr := validateLevel(level); validateErr != nil {
-		return newAPIErrorResponse(validateErr, http.StatusBadRequest, operation, "InvalidLevelParameter"), nil
+	err := apply(ctx, decodedSubmodelIdentifier, idShortPath, patch)
+	switch {
+	case err == nil:
+		return gen.Response(http.StatusNoContent, nil)
+	case common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows):
+		return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelElementNotFound")
+	case common.IsErrBadRequest(err):
+		return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest")
+	case common.IsErrDenied(err):
+		return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied")
+	case common.IsErrConflict(err):
+		return newAPIErrorResponse(err, http.StatusConflict, operation, "Conflict")
+	default:
+		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "UpdateSubmodelElement")
 	}
-
-	if submodelElement == nil {
-		return newAPIErrorResponse(errors.New("submodel element payload is required"), http.StatusBadRequest, operation, "MissingSubmodelElementPayload"), nil
-	}
-
-	patchJSON, patchJSONErr := jsonization.ToJsonable(submodelElement)
-	if patchJSONErr != nil {
-		return newAPIErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelElementData"), nil
-	}
-
-	err := s.submodelBackend.PatchSubmodelElement(ctx, decodedSubmodelIdentifier, idShortPath, func(existing types.ISubmodelElement) (types.ISubmodelElement, error) {
-		existingJSON, existingJSONErr := jsonization.ToJsonable(existing)
-		if existingJSONErr != nil {
-			return nil, common.NewInternalServerError("SMREPO-PATCHSME-EXISTINGTOJSON " + existingJSONErr.Error())
-		}
-		merged, mergedErr := jsonization.SubmodelElementFromJsonable(mergeSubmodelElementPatch(existingJSON, patchJSON))
-		if mergedErr != nil {
-			return nil, common.NewErrBadRequest("SMREPO-PATCHSME-MERGEDFROMJSON " + mergedErr.Error())
-		}
-		return merged, nil
-	})
-	if err != nil {
-		if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
-			return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelElementNotFound"), nil
-		}
-		if common.IsErrBadRequest(err) {
-			return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
-		}
-		if common.IsErrDenied(err) {
-			return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied"), nil
-		}
-		if common.IsErrConflict(err) {
-			return newAPIErrorResponse(err, http.StatusConflict, operation, "Conflict"), nil
-		}
-
-		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "UpdateSubmodelElement"), nil
-	}
-
-	return gen.Response(http.StatusNoContent, nil), nil
 }
 
 // GetSubmodelElementByPathMetadataSubmodelRepo - Returns the matadata attributes of a specific submodel element from the Submodel at a specified path
@@ -1894,40 +1649,8 @@ func (s *SubmodelRepositoryAPIAPIService) GetSubmodelElementByPathMetadataSubmod
 // PatchSubmodelElementByPathMetadataSubmodelRepo - Updates the metadata attributes an existing SubmodelElement
 //
 //nolint:revive
-func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathMetadataSubmodelRepo(ctx context.Context, submodelIdentifier string, idShortPath string, submodelElementMetadata gen.SubmodelElementMetadata) (gen.ImplResponse, error) {
-	ctx = common.WithWriterPostgresReads(ctx)
-	const operation = "PatchSubmodelElementByPathMetadataSubmodelRepo"
-
-	decodedSubmodelIdentifier, decodeErr := common.DecodeAPIIdentifier(submodelIdentifier)
-	if decodeErr != nil {
-		return newAPIErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
-	}
-
-	patchJSON, patchJSONErr := submodelElementMetadataToJSONPatch(submodelElementMetadata)
-	if patchJSONErr != nil {
-		return newAPIErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelElementMetadata"), nil
-	}
-	if rawPatchJSON, hasRawPatch := common.GetSubmodelElementMetadataPatch(ctx); hasRawPatch {
-		patchJSON = rawPatchJSON
-	}
-
-	if err := s.submodelBackend.PatchSubmodelElementMetadata(ctx, decodedSubmodelIdentifier, idShortPath, patchJSON); err != nil {
-		if errors.Is(err, sql.ErrNoRows) || common.IsErrNotFound(err) {
-			return newAPIErrorResponse(err, http.StatusNotFound, operation, "SubmodelElementNotFound"), nil
-		}
-		if common.IsErrBadRequest(err) {
-			return newAPIErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
-		}
-		if common.IsErrDenied(err) {
-			return newAPIErrorResponse(err, http.StatusForbidden, operation, "Denied"), nil
-		}
-		if common.IsErrConflict(err) {
-			return newAPIErrorResponse(err, http.StatusConflict, operation, "Conflict"), nil
-		}
-		return newAPIErrorResponse(err, http.StatusInternalServerError, operation, "UpdateSubmodelElement"), nil
-	}
-
-	return gen.Response(http.StatusNoContent, nil), nil
+func (s *SubmodelRepositoryAPIAPIService) PatchSubmodelElementByPathMetadataSubmodelRepo(ctx context.Context, submodelIdentifier string, idShortPath string, patch map[string]any) (gen.ImplResponse, error) {
+	return mergePatchSubmodelElement(ctx, submodelIdentifier, idShortPath, patch, s.submodelBackend.PatchSubmodelElementMetadata, "PatchSubmodelElementByPathMetadataSubmodelRepo"), nil
 }
 
 // GetSubmodelElementByPathValueOnlySubmodelRepo - Returns a specific submodel element from the Submodel at a specified path in the ValueOnly representation

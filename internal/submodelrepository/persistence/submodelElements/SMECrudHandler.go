@@ -31,6 +31,7 @@
 package submodelelements
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"log/slog"
@@ -496,6 +497,22 @@ func (p *PostgreSQLSMECrudHandler) UpdateIdShortPaths(tx *sql.Tx, submodelID str
 	}
 
 	return newPath, nil
+}
+
+// ClearListMemberIDShort removes the idShort of the list member at path. Its
+// path contains the position, so it does not change.
+func (p *PostgreSQLSMECrudHandler) ClearListMemberIDShort(ctx context.Context, tx *sql.Tx, submodelDatabaseID int, path string) error {
+	query, args, err := goqu.Dialect("postgres").Update("submodel_element").
+		Set(goqu.Record{"id_short": nil}).
+		Where(goqu.C("submodel_id").Eq(submodelDatabaseID), goqu.C("idshort_path").Eq(path)).
+		Prepared(true).ToSQL()
+	if err != nil {
+		return common.NewInternalServerError("SMREPO-CLEARIDSHORT-BUILDQ " + err.Error())
+	}
+	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
+		return common.NewInternalServerError("SMREPO-CLEARIDSHORT-EXECQ " + err.Error())
+	}
+	return nil
 }
 
 // computeNewPath replaces the last segment of an idShortPath with a new idShort.

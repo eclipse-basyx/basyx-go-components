@@ -640,106 +640,47 @@ func (s *CustomAASRepositoryService) DeleteSubmodelByIdAasRepository(ctx context
 }
 
 // PatchSubmodelAasRepository updates a submodel through the superpath and synchronizes descriptors.
-func (s *CustomAASRepositoryService) PatchSubmodelAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, submodel types.ISubmodel, level string) (commonmodel.ImplResponse, error) {
-	ctx = common.WithWriterPostgresReads(ctx)
-	_ = level
-	const operation = "PatchSubmodelAasRepository"
+func (s *CustomAASRepositoryService) PatchSubmodelAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, patch map[string]any) (commonmodel.ImplResponse, error) {
 	if !s.syncConfig.AASRegistryIntegration && !s.syncConfig.SubmodelRegistryIntegration {
-		return s.AssetAdministrationShellRepositoryAPIAPIService.PatchSubmodelAasRepository(ctx, aasIdentifier, submodelIdentifier, submodel, level)
+		return s.AssetAdministrationShellRepositoryAPIAPIService.PatchSubmodelAasRepository(ctx, aasIdentifier, submodelIdentifier, patch)
 	}
-	if dependencyErr := s.validateSyncDependencies(s.syncConfig.AASRegistryIntegration, true, s.syncConfig.SubmodelRegistryIntegration); dependencyErr != nil {
-		return newAASRepoErrorResponse(dependencyErr, http.StatusInternalServerError, operation, "ValidateDependencies"), nil
-	}
-
-	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := s.decodeAndEnsureAASSubmodelReference(ctx, operation, aasIdentifier, submodelIdentifier)
-	if !ok {
-		return response, nil
-	}
-	if submodel == nil {
-		err := errors.New("submodel payload is required")
-		return newAASRepoErrorResponse(err, http.StatusBadRequest, operation, "MissingSubmodelPayload"), nil
-	}
-	if submodel.ID() != "" && decodedSubmodelIdentifier != submodel.ID() {
-		err := errors.New("submodel ID in path and body do not match")
-		return newAASRepoErrorResponse(err, http.StatusBadRequest, operation, "IdMismatch"), nil
-	}
-
-	patchJSON, patchJSONErr := jsonization.ToJsonable(submodel)
-	if patchJSONErr != nil {
-		return newAASRepoErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelData"), nil
-	}
-	_, patchIncludesSubmodelElements := patchJSON["submodelElements"]
-
-	err := s.patchSubmodelAndSyncDescriptorsInTransaction(ctx, decodedAASIdentifier, decodedSubmodelIdentifier, patchJSON, !patchIncludesSubmodelElements)
-	if err != nil {
-		if common.IsErrDenied(err) {
-			return newAASRepoErrorResponse(err, http.StatusForbidden, operation, "Forbidden"), nil
-		}
-		if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
-			return newAASRepoErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-		}
-		if common.IsErrBadRequest(err) {
-			return newAASRepoErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
-		}
-		if common.IsErrConflict(err) {
-			return newAASRepoErrorResponse(err, http.StatusConflict, operation, "Conflict"), nil
-		}
-		return newAASRepoErrorResponse(err, http.StatusInternalServerError, operation, "PatchSubmodel"), nil
-	}
-
-	return commonmodel.Response(http.StatusNoContent, nil), nil
+	return s.patchSubmodelAndSyncDescriptors(ctx, aasIdentifier, submodelIdentifier, patch, false, "PatchSubmodelAasRepository"), nil
 }
 
 // PatchSubmodelByIdMetadataAasRepository updates submodel metadata through the superpath and synchronizes descriptors.
-func (s *CustomAASRepositoryService) PatchSubmodelByIdMetadataAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, submodelMetadata commonmodel.SubmodelMetadata) (commonmodel.ImplResponse, error) {
-	ctx = common.WithWriterPostgresReads(ctx)
-	const operation = "PatchSubmodelByIdMetadataAasRepository"
+func (s *CustomAASRepositoryService) PatchSubmodelByIdMetadataAasRepository(ctx context.Context, aasIdentifier string, submodelIdentifier string, patch map[string]any) (commonmodel.ImplResponse, error) {
 	if !s.syncConfig.AASRegistryIntegration && !s.syncConfig.SubmodelRegistryIntegration {
-		return s.AssetAdministrationShellRepositoryAPIAPIService.PatchSubmodelByIdMetadataAasRepository(ctx, aasIdentifier, submodelIdentifier, submodelMetadata)
+		return s.AssetAdministrationShellRepositoryAPIAPIService.PatchSubmodelByIdMetadataAasRepository(ctx, aasIdentifier, submodelIdentifier, patch)
 	}
+	return s.patchSubmodelAndSyncDescriptors(ctx, aasIdentifier, submodelIdentifier, patch, true, "PatchSubmodelByIdMetadataAasRepository"), nil
+}
+
+func (s *CustomAASRepositoryService) patchSubmodelAndSyncDescriptors(ctx context.Context, aasIdentifier string, submodelIdentifier string, patch map[string]any, metadataOnly bool, operation string) commonmodel.ImplResponse {
+	ctx = common.WithWriterPostgresReads(ctx)
 	if dependencyErr := s.validateSyncDependencies(s.syncConfig.AASRegistryIntegration, true, s.syncConfig.SubmodelRegistryIntegration); dependencyErr != nil {
-		return newAASRepoErrorResponse(dependencyErr, http.StatusInternalServerError, operation, "ValidateDependencies"), nil
+		return newAASRepoErrorResponse(dependencyErr, http.StatusInternalServerError, operation, "ValidateDependencies")
 	}
 
 	decodedAASIdentifier, decodedSubmodelIdentifier, response, ok := s.decodeAndEnsureAASSubmodelReference(ctx, operation, aasIdentifier, submodelIdentifier)
 	if !ok {
-		return response, nil
-	}
-	if submodelMetadata.ID != "" && decodedSubmodelIdentifier != submodelMetadata.ID {
-		err := errors.New("submodel ID in path and body do not match")
-		return newAASRepoErrorResponse(err, http.StatusBadRequest, operation, "IdMismatch"), nil
+		return response
 	}
 
-	patchJSON, patchJSONErr := submodelMetadataToPatchJSON(submodelMetadata)
-	if patchJSONErr != nil {
-		return newAASRepoErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelMetadata"), nil
+	err := s.patchSubmodelAndSyncDescriptorsInTransaction(ctx, decodedAASIdentifier, decodedSubmodelIdentifier, patch, metadataOnly)
+	switch {
+	case err == nil:
+		return commonmodel.Response(http.StatusNoContent, nil)
+	case common.IsErrDenied(err):
+		return newAASRepoErrorResponse(err, http.StatusForbidden, operation, "Forbidden")
+	case common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows):
+		return newAASRepoErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound")
+	case common.IsErrBadRequest(err):
+		return newAASRepoErrorResponse(err, http.StatusBadRequest, operation, "BadRequest")
+	case common.IsErrConflict(err):
+		return newAASRepoErrorResponse(err, http.StatusConflict, operation, "Conflict")
+	default:
+		return newAASRepoErrorResponse(err, http.StatusInternalServerError, operation, "PatchSubmodel")
 	}
-	if rawPatchJSON, hasRawPatch := common.GetSubmodelMetadataPatch(ctx); hasRawPatch {
-		patchJSON = rawPatchJSON
-	}
-	if patchJSON["modelType"] != "Submodel" {
-		err := errors.New("modelType for Submodel metadata must be 'Submodel'")
-		return newAASRepoErrorResponse(err, http.StatusBadRequest, operation, "InvalidSubmodelMetadata"), nil
-	}
-
-	err := s.patchSubmodelAndSyncDescriptorsInTransaction(ctx, decodedAASIdentifier, decodedSubmodelIdentifier, patchJSON, true)
-	if err != nil {
-		if common.IsErrDenied(err) {
-			return newAASRepoErrorResponse(err, http.StatusForbidden, operation, "Forbidden"), nil
-		}
-		if common.IsErrNotFound(err) || errors.Is(err, sql.ErrNoRows) {
-			return newAASRepoErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-		}
-		if common.IsErrBadRequest(err) {
-			return newAASRepoErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
-		}
-		if common.IsErrConflict(err) {
-			return newAASRepoErrorResponse(err, http.StatusConflict, operation, "Conflict"), nil
-		}
-		return newAASRepoErrorResponse(err, http.StatusInternalServerError, operation, "PatchSubmodelMetadata"), nil
-	}
-
-	return commonmodel.Response(http.StatusNoContent, nil), nil
 }
 
 func (s *CustomAASRepositoryService) decodeAndEnsureAASSubmodelReference(ctx context.Context, operation string, aasIdentifier string, submodelIdentifier string) (string, string, commonmodel.ImplResponse, bool) {

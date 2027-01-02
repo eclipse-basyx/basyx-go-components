@@ -357,6 +357,25 @@ func TestElementGrantsArePathScoped(t *testing.T) {
 	expectStatus(t, http.StatusForbidden, call(t, "carol", http.MethodPatch, elements+"/Outer.Middle.Inner/$value", "edited", nil), "element grant does not reach siblings")
 }
 
+func TestElementGrantsPreventRenamesByPatch(t *testing.T) {
+	id := createSubmodel(t, submodelURL, "alice", "renames", property("Free", "free"), property("Middle", "middle"), property("Secret", "secret"))
+	addGrants(t, "alice", submodelAccess(submodelURL, id), userGrant(t, "editor", "bob"))
+	rename := func(from, to, suffix string) response {
+		return call(t, "bob", http.MethodPatch, submodelURL+"/submodels/"+enc(id)+"/submodel-elements/"+from+suffix, map[string]any{"idShort": to}, nil)
+	}
+
+	for _, suffix := range []string{"", "/$metadata"} {
+		expectStatus(t, http.StatusNoContent, rename("Secret", "Another", suffix), "rename to the first position")
+		expectStatus(t, http.StatusNoContent, rename("Another", "Secret", suffix), "write after a changed element order")
+	}
+	addGrants(t, "alice", elementAccess(submodelURL, id, "Free"), userGrant(t, "viewer", "bob"))
+	for _, suffix := range []string{"", "/$metadata"} {
+		expectStatus(t, http.StatusForbidden, rename("Free", "Old", suffix), "rename a granted element")
+		expectStatus(t, http.StatusForbidden, rename("Secret", "Other", suffix), "rename with an element grant")
+		expectStatus(t, http.StatusNoContent, rename("Secret", "Secret", suffix), "unchanged idShort")
+	}
+}
+
 // TestElementGrantDoesNotReachMovedAttachments checks that a caller who may only
 // update the Submodel cannot move an attachment to the element of a read grant.
 func TestElementGrantDoesNotReachMovedAttachments(t *testing.T) {

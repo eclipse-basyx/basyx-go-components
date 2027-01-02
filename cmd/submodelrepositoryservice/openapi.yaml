@@ -369,22 +369,15 @@ paths:
         - https://admin-shell.io/aas/API/PatchSubmodelById/3/2
       parameters:
         - $ref: '#/components/parameters/ConditionalIfMatch'
-        - name: level
-          in: query
-          description: Determines the structural depth of the respective resource content
-          required: false
-          schema:
-            type: string
-            default: core
-            enum:
-              #- deep
-              - core # only 'core' is allowed for PATCH
       requestBody:
-        description: Submodel object
+        description: JSON Merge Patch (RFC 7396) for the Submodel
         content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/JsonMergePatch'
           application/json:
             schema:
-              $ref: '../Part1-MetaModel-Schemas/openapi.yaml#/components/schemas/Submodel'
+              $ref: '#/components/schemas/JsonMergePatch'
         required: true
       responses:
         '204':
@@ -400,6 +393,8 @@ paths:
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden'
         '404':
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/not-found'
+        '409':
+          $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/conflict'
         '500':
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error'
         '412':
@@ -484,22 +479,15 @@ paths:
         - https://admin-shell.io/aas/API/PatchSubmodelById/3/2
       parameters:
         - $ref: '#/components/parameters/ConditionalIfMatch'
-        - name: level
-          in: query
-          description: Determines the structural depth of the respective resource content
-          required: false
-          schema:
-            type: string
-            default: core
-            enum:
-              #- deep
-              - core # only 'core' is allowed for PATCH
       requestBody:
-        description: The metadata attributes of the Submodel object
+        description: JSON Merge Patch (RFC 7396) for the metadata of the Submodel
         content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/JsonMergePatch'
           application/json:
             schema:
-              $ref: '../Part2-API-Schemas/openapi.yaml#/components/schemas/SubmodelMetadata'
+              $ref: '#/components/schemas/JsonMergePatch'
         required: true
       responses:
         '204':
@@ -1121,25 +1109,18 @@ paths:
       summary: Updates an existing SubmodelElement
       operationId: PatchSubmodelElementByPath_SubmodelRepo
       x-semanticIds:
-        - https://admin-shell.io/aas/API/PatchSubmodelById/3/2
+        - https://admin-shell.io/aas/API/PatchSubmodelElementByPath/3/2
       parameters:
         - $ref: '#/components/parameters/ConditionalIfMatch'
-        - name: level
-          in: query
-          description: Determines the structural depth of the respective resource content
-          required: false
-          schema:
-            type: string
-            default: core
-            enum:
-              #- deep
-              - core # only 'core' is allowed for PATCH
       requestBody:
-        description: SubmodelElement object
+        description: JSON Merge Patch (RFC 7396) for the SubmodelElement
         content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/JsonMergePatch'
           application/json:
             schema:
-              $ref: '../Part1-MetaModel-Schemas/openapi.yaml#/components/schemas/SubmodelElement'
+              $ref: '#/components/schemas/JsonMergePatch'
         required: true
       responses:
         '204':
@@ -1155,6 +1136,8 @@ paths:
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden'
         '404':
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/not-found'
+        '409':
+          $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/conflict'
         '500':
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error'
         '412':
@@ -1240,11 +1223,14 @@ paths:
       x-semanticIds:
         - https://admin-shell.io/aas/API/PatchSubmodelElementByPath/3/2
       requestBody:
-        description: Metadata attributes of the SubmodelElement
+        description: JSON Merge Patch (RFC 7396) for the metadata of the SubmodelElement
         content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/JsonMergePatch'
           application/json:
             schema:
-              $ref: '../Part2-API-Schemas/openapi.yaml#/components/schemas/SubmodelElementMetadata'
+              $ref: '#/components/schemas/JsonMergePatch'
         required: true
       parameters:
         - $ref: '#/components/parameters/ConditionalIfMatch'
@@ -1262,6 +1248,8 @@ paths:
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden'
         '404':
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/not-found'
+        '409':
+          $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/conflict'
         '500':
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error'
         '412':
@@ -1979,23 +1967,15 @@ paths:
       operationId: PatchSubmodelByIdSigned
       x-semanticIds:
         - https://admin-shell.io/aas/API/PatchSubmodelById/3/2
-      parameters:
-        - name: level
-          in: query
-          description: Determines the structural depth of the respective resource content
-          required: false
-          schema:
-            type: string
-            default: core
-            enum:
-              #- deep
-              - core # only 'core' is allowed for PATCH
       requestBody:
-        description: Submodel object
+        description: JSON Merge Patch (RFC 7396) for the Submodel
         content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/JsonMergePatch'
           application/json:
             schema:
-              $ref: '../Part1-MetaModel-Schemas/openapi.yaml#/components/schemas/Submodel'
+              $ref: '#/components/schemas/JsonMergePatch'
         required: true
       responses:
         '204':
@@ -2008,6 +1988,8 @@ paths:
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden'
         '404':
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/not-found'
+        '409':
+          $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/conflict'
         '500':
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/internal-server-error'
         default:
@@ -2122,6 +2104,13 @@ paths:
           $ref: '../Part2-API-Schemas/openapi.yaml#/components/responses/forbidden'
 
 components:
+  schemas:
+    JsonMergePatch:
+      description: >-
+        JSON Merge Patch according to RFC 7396. The members are the attributes of the patched object in their JSON serialization.
+        A missing attribute remains unchanged, null removes an attribute, and an array replaces the existing array.
+      type: object
+      additionalProperties: true
   parameters:
     ConditionalIfMatch:
       name: If-Match

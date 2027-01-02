@@ -933,44 +933,17 @@ func (c *SubmodelRepositoryAPIAPIController) DeleteSubmodelByID(w http.ResponseW
 
 // PatchSubmodelByID - Updates an existing Submodel
 func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelByID(w http.ResponseWriter, r *http.Request) {
-	query, err := parseQuery(r.URL.RawQuery)
-	if err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
 	submodelIdentifierParam := chi.URLParam(r, "submodelIdentifier")
 	if submodelIdentifierParam == "" {
 		c.errorHandler(w, r, &RequiredError{"submodelIdentifier"}, nil)
 		return
 	}
-	// Read and unmarshal JSON to interface{} first
-	bodyBytes, err := io.ReadAll(r.Body)
+	patch, err := common.DecodeMergePatch(r.Body)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-	var jsonable interface{}
-	if err := json.Unmarshal(bodyBytes, &jsonable); err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-	// Keep null fields: the SDK rejects them, so they are not ignored silently.
-	submodelParam, err := aasjsonization.SubmodelFromJsonable(jsonable)
-	if err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-	var levelParam string
-	if query.Has("level") {
-		param := query.Get("level")
-
-		levelParam = param
-	} else {
-		param := "core"
-		levelParam = param
-	}
-	result, err := c.service.PatchSubmodelByID(r.Context(), submodelIdentifierParam, submodelParam, levelParam)
-	// If an error occurred, encode the error with the status code
+	result, err := c.service.PatchSubmodelByID(r.Context(), submodelIdentifierParam, patch)
 	if err != nil {
 		c.errorHandler(w, r, err, &result)
 		return
@@ -1004,35 +977,12 @@ func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelByIDMetadata(w http.Re
 		return
 	}
 
-	var jsonable any
-	d := json.NewDecoder(r.Body)
-	d.DisallowUnknownFields()
-	if err := d.Decode(&jsonable); err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-
-	submodelMetadataParam, err := common.ParseSubmodelMetadataPayload(jsonable)
+	patch, err := common.DecodeMergePatch(r.Body)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-	rawMetadataPayload, ok := jsonable.(map[string]any)
-	if !ok {
-		c.errorHandler(w, r, &ParsingError{Err: errors.New("metadata payload must be an object")}, nil)
-		return
-	}
-	if err := model.AssertSubmodelMetadataRequired(submodelMetadataParam); err != nil {
-		c.errorHandler(w, r, err, nil)
-		return
-	}
-	if err := model.AssertSubmodelMetadataConstraints(submodelMetadataParam); err != nil {
-		c.errorHandler(w, r, err, nil)
-		return
-	}
-	ctxWithRawPatch := common.WithSubmodelMetadataPatch(r.Context(), rawMetadataPayload)
-	result, err := c.service.PatchSubmodelByIDMetadata(ctxWithRawPatch, submodelIdentifierParam, submodelMetadataParam)
-	// If an error occurred, encode the error with the status code
+	result, err := c.service.PatchSubmodelByIDMetadata(r.Context(), submodelIdentifierParam, patch)
 	if err != nil {
 		c.errorHandler(w, r, err, &result)
 		return
@@ -1681,11 +1631,6 @@ func (c *SubmodelRepositoryAPIAPIController) DeleteSubmodelElementByPathSubmodel
 
 // PatchSubmodelElementByPathSubmodelRepo - Updates an existing SubmodelElement
 func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelElementByPathSubmodelRepo(w http.ResponseWriter, r *http.Request) {
-	query, err := parseQuery(r.URL.RawQuery)
-	if err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
 	submodelIdentifierParam := chi.URLParam(r, "submodelIdentifier")
 	if submodelIdentifierParam == "" {
 		c.errorHandler(w, r, &RequiredError{"submodelIdentifier"}, nil)
@@ -1697,52 +1642,12 @@ func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelElementByPathSubmodelR
 		return
 	}
 
-	// Read and unmarshal JSON to interface{} first
-	bodyBytes, err := io.ReadAll(r.Body)
+	patch, err := common.DecodeMergePatch(r.Body)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-
-	// Unmarshal to generic map/interface
-	var jsonable interface{}
-	if err := json.Unmarshal(bodyBytes, &jsonable); err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-
-	// Use SDK's jsonization to deserialize into proper SDK type
-	// Keep null fields: the SDK rejects them, so they are not ignored silently.
-	submodelElementParam, err := aasjsonization.SubmodelElementFromJsonable(jsonable)
-	if err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-
-	if err := model.ValidateWithMode(
-		c.verificationMode,
-		"SMREPO-PATCHSME-VERIFY",
-		func(collector func(*aasverification.VerificationError) bool) {
-			aasverification.Verify(submodelElementParam, collector)
-		},
-		func(message string) error {
-			return &ParsingError{Err: fmt.Errorf("validation failed: %s", message)}
-		},
-	); err != nil {
-		c.errorHandler(w, r, err, nil)
-		return
-	}
-	var levelParam string
-	if query.Has("level") {
-		param := query.Get("level")
-
-		levelParam = param
-	} else {
-		param := "core"
-		levelParam = param
-	}
-	result, err := c.service.PatchSubmodelElementByPathSubmodelRepo(r.Context(), submodelIdentifierParam, idShortPathParam, submodelElementParam, levelParam)
-	// If an error occurred, encode the error with the status code
+	result, err := c.service.PatchSubmodelElementByPathSubmodelRepo(r.Context(), submodelIdentifierParam, idShortPathParam, patch)
 	if err != nil {
 		c.errorHandler(w, r, err, &result)
 		return
@@ -1785,28 +1690,12 @@ func (c *SubmodelRepositoryAPIAPIController) PatchSubmodelElementByPathMetadataS
 		c.errorHandler(w, r, idShortPathErr, nil)
 		return
 	}
-	var jsonable any
-	d := json.NewDecoder(r.Body)
-	d.DisallowUnknownFields()
-	if err := d.Decode(&jsonable); err != nil {
-		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
-		return
-	}
-
-	submodelElementMetadataParam, err := common.ParseSubmodelElementMetadataPayload(jsonable)
+	patch, err := common.DecodeMergePatch(r.Body)
 	if err != nil {
 		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
 		return
 	}
-	rawMetadataPayload, ok := jsonable.(map[string]any)
-	if !ok {
-		c.errorHandler(w, r, &ParsingError{Err: errors.New("metadata payload must be an object")}, nil)
-		return
-	}
-
-	ctxWithRawPatch := common.WithSubmodelElementMetadataPatch(r.Context(), rawMetadataPayload)
-	result, err := c.service.PatchSubmodelElementByPathMetadataSubmodelRepo(ctxWithRawPatch, submodelIdentifierParam, idShortPathParam, submodelElementMetadataParam)
-	// If an error occurred, encode the error with the status code
+	result, err := c.service.PatchSubmodelElementByPathMetadataSubmodelRepo(r.Context(), submodelIdentifierParam, idShortPathParam, patch)
 	if err != nil {
 		c.errorHandler(w, r, err, &result)
 		return

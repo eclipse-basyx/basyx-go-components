@@ -28,7 +28,6 @@ package aasenvironment
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -345,107 +344,37 @@ func (s *CustomSubmodelRepositoryService) deleteSubmodelAndSyncDescriptorsInTran
 }
 
 // PatchSubmodelByID updates a submodel and synchronizes descriptor writes in the same transaction.
-func (s *CustomSubmodelRepositoryService) PatchSubmodelByID(ctx context.Context, submodelIdentifier string, submodel types.ISubmodel, level string) (commonmodel.ImplResponse, error) {
-	ctx = common.WithWriterPostgresReads(ctx)
-	_ = level
-	const operation = "PatchSubmodelByID"
+func (s *CustomSubmodelRepositoryService) PatchSubmodelByID(ctx context.Context, submodelIdentifier string, patch map[string]any) (commonmodel.ImplResponse, error) {
 	if !s.syncConfig.SubmodelRegistryIntegration {
-		return s.SubmodelRepositoryAPIAPIService.PatchSubmodelByID(ctx, submodelIdentifier, submodel, level)
+		return s.SubmodelRepositoryAPIAPIService.PatchSubmodelByID(ctx, submodelIdentifier, patch)
 	}
-	if dependencyErr := s.validateSyncDependencies(s.enableReferencingAASDescriptorEmbeddingSync, s.enableReferencingAASDescriptorEmbeddingSync); dependencyErr != nil {
-		return newSubmodelRepoErrorResponse(dependencyErr, http.StatusInternalServerError, operation, "ValidateDependencies"), nil
-	}
-
-	decodedIdentifier, decodeErr := common.DecodeAPIIdentifier(submodelIdentifier)
-	if decodeErr != nil {
-		return newSubmodelRepoErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
-	}
-	if submodel == nil {
-		return newSubmodelRepoErrorResponse(errors.New("submodel payload is required"), http.StatusBadRequest, operation, "MissingSubmodelPayload"), nil
-	}
-	if submodel.ID() != "" && decodedIdentifier != submodel.ID() {
-		return newSubmodelRepoErrorResponse(errors.New("submodel ID in path and body do not match"), http.StatusBadRequest, operation, "IdMismatch"), nil
-	}
-
-	patchJSON, patchJSONErr := jsonization.ToJsonable(submodel)
-	if patchJSONErr != nil {
-		return newSubmodelRepoErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelData"), nil
-	}
-
-	_, patchIncludesSubmodelElements := patchJSON["submodelElements"]
-	err := s.ExecuteInTransaction(func(tx *sql.Tx) error {
-		if lockErr := s.lockSubmodelInTransaction(ctx, tx, decodedIdentifier); lockErr != nil {
-			return lockErr
-		}
-		mergedSubmodel, patchErr := s.persistence.SubmodelRepository.MergePatchSubmodelInTransaction(ctx, tx, decodedIdentifier, patchJSON, !patchIncludesSubmodelElements)
-		if patchErr != nil {
-			return patchErr
-		}
-
-		descriptor, descriptorErr := s.syncConfig.BuildSubmodelDescriptor(mergedSubmodel)
-		if descriptorErr != nil {
-			return descriptorErr
-		}
-		if upsertErr := s.persistence.SubmodelRegistry.UpsertSubmodelDescriptorInTransaction(
-			submodelRegistrySyncContext(ctx, submodelRegistrySyncUpsertOperation), tx, descriptor,
-		); upsertErr != nil {
-			return upsertErr
-		}
-
-		return s.syncReferencingAASDescriptorsInTransaction(ctx, tx, descriptor, false)
-	})
-	if err != nil {
-		if common.IsErrBadRequest(err) {
-			return newSubmodelRepoErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
-		}
-		if common.IsErrNotFound(err) {
-			return newSubmodelRepoErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-		}
-		if common.IsErrDenied(err) {
-			return newSubmodelRepoErrorResponse(err, http.StatusForbidden, operation, "Denied"), nil
-		}
-		return newSubmodelRepoErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError"), nil
-	}
-
-	return commonmodel.Response(http.StatusNoContent, nil), nil
+	return s.patchSubmodelAndSyncDescriptors(ctx, submodelIdentifier, patch, false, "PatchSubmodelByID"), nil
 }
 
 // PatchSubmodelByIDMetadata updates submodel metadata and synchronizes descriptor writes in the same transaction.
-func (s *CustomSubmodelRepositoryService) PatchSubmodelByIDMetadata(ctx context.Context, submodelIdentifier string, submodelMetadata commonmodel.SubmodelMetadata) (commonmodel.ImplResponse, error) {
-	ctx = common.WithWriterPostgresReads(ctx)
-	const operation = "PatchSubmodelByIDMetadata"
+func (s *CustomSubmodelRepositoryService) PatchSubmodelByIDMetadata(ctx context.Context, submodelIdentifier string, patch map[string]any) (commonmodel.ImplResponse, error) {
 	if !s.syncConfig.SubmodelRegistryIntegration {
-		return s.SubmodelRepositoryAPIAPIService.PatchSubmodelByIDMetadata(ctx, submodelIdentifier, submodelMetadata)
+		return s.SubmodelRepositoryAPIAPIService.PatchSubmodelByIDMetadata(ctx, submodelIdentifier, patch)
 	}
+	return s.patchSubmodelAndSyncDescriptors(ctx, submodelIdentifier, patch, true, "PatchSubmodelByIDMetadata"), nil
+}
+
+func (s *CustomSubmodelRepositoryService) patchSubmodelAndSyncDescriptors(ctx context.Context, submodelIdentifier string, patch map[string]any, metadataOnly bool, operation string) commonmodel.ImplResponse {
+	ctx = common.WithWriterPostgresReads(ctx)
 	if dependencyErr := s.validateSyncDependencies(s.enableReferencingAASDescriptorEmbeddingSync, s.enableReferencingAASDescriptorEmbeddingSync); dependencyErr != nil {
-		return newSubmodelRepoErrorResponse(dependencyErr, http.StatusInternalServerError, operation, "ValidateDependencies"), nil
+		return newSubmodelRepoErrorResponse(dependencyErr, http.StatusInternalServerError, operation, "ValidateDependencies")
 	}
 
 	decodedIdentifier, decodeErr := common.DecodeAPIIdentifier(submodelIdentifier)
 	if decodeErr != nil {
-		return newSubmodelRepoErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier"), nil
-	}
-
-	if submodelMetadata.ID != "" && decodedIdentifier != submodelMetadata.ID {
-		return newSubmodelRepoErrorResponse(errors.New("submodel ID in path and body do not match"), http.StatusBadRequest, operation, "IdMismatch"), nil
-	}
-
-	patchJSON, patchJSONErr := submodelMetadataToPatchJSON(submodelMetadata)
-	if patchJSONErr != nil {
-		return newSubmodelRepoErrorResponse(patchJSONErr, http.StatusBadRequest, operation, "InvalidSubmodelMetadata"), nil
-	}
-	if rawPatchJSON, hasRawPatch := common.GetSubmodelMetadataPatch(ctx); hasRawPatch {
-		patchJSON = rawPatchJSON
-	}
-	if patchJSON["modelType"] != "Submodel" {
-		return newSubmodelRepoErrorResponse(errors.New("modelType for Submodel metadata must be 'Submodel'"), http.StatusBadRequest, operation, "InvalidSubmodelMetadata"), nil
+		return newSubmodelRepoErrorResponse(decodeErr, http.StatusBadRequest, operation, "MalformedSubmodelIdentifier")
 	}
 
 	err := s.ExecuteInTransaction(func(tx *sql.Tx) error {
 		if lockErr := s.lockSubmodelInTransaction(ctx, tx, decodedIdentifier); lockErr != nil {
 			return lockErr
 		}
-		mergedSubmodel, patchErr := s.persistence.SubmodelRepository.MergePatchSubmodelInTransaction(ctx, tx, decodedIdentifier, patchJSON, true)
+		mergedSubmodel, patchErr := s.persistence.SubmodelRepository.MergePatchSubmodelInTransaction(ctx, tx, decodedIdentifier, patch, metadataOnly)
 		if patchErr != nil {
 			return patchErr
 		}
@@ -462,34 +391,20 @@ func (s *CustomSubmodelRepositoryService) PatchSubmodelByIDMetadata(ctx context.
 
 		return s.syncReferencingAASDescriptorsInTransaction(ctx, tx, descriptor, false)
 	})
-	if err != nil {
-		if common.IsErrBadRequest(err) {
-			return newSubmodelRepoErrorResponse(err, http.StatusBadRequest, operation, "BadRequest"), nil
-		}
-		if common.IsErrNotFound(err) {
-			return newSubmodelRepoErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound"), nil
-		}
-		if common.IsErrDenied(err) {
-			return newSubmodelRepoErrorResponse(err, http.StatusForbidden, operation, "Denied"), nil
-		}
-		return newSubmodelRepoErrorResponse(err, http.StatusInternalServerError, operation, "PatchSubmodelMetadata"), nil
+	switch {
+	case err == nil:
+		return commonmodel.Response(http.StatusNoContent, nil)
+	case common.IsErrBadRequest(err):
+		return newSubmodelRepoErrorResponse(err, http.StatusBadRequest, operation, "BadRequest")
+	case common.IsErrNotFound(err):
+		return newSubmodelRepoErrorResponse(err, http.StatusNotFound, operation, "SubmodelNotFound")
+	case common.IsErrDenied(err):
+		return newSubmodelRepoErrorResponse(err, http.StatusForbidden, operation, "Denied")
+	case common.IsErrConflict(err):
+		return newSubmodelRepoErrorResponse(err, http.StatusConflict, operation, "Conflict")
+	default:
+		return newSubmodelRepoErrorResponse(err, http.StatusInternalServerError, operation, "InternalServerError")
 	}
-
-	return commonmodel.Response(http.StatusNoContent, nil), nil
-}
-
-func submodelMetadataToPatchJSON(metadata commonmodel.SubmodelMetadata) (map[string]any, error) {
-	rawJSON, marshalErr := json.Marshal(metadata)
-	if marshalErr != nil {
-		return nil, marshalErr
-	}
-
-	result := map[string]any{}
-	if unmarshalErr := json.Unmarshal(rawJSON, &result); unmarshalErr != nil {
-		return nil, unmarshalErr
-	}
-
-	return result, nil
 }
 
 func newSubmodelRepoErrorResponse(err error, status int, operation string, info string) commonmodel.ImplResponse {

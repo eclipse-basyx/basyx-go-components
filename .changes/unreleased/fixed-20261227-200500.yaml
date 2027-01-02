@@ -1,0 +1,7 @@
+kind: fixed
+body: The attachment of a File without `contentType` can be downloaded again. The download returned 500, for example after a PUT that omitted `contentType`. It now uses `application/octet-stream`.
+time: 2026-12-27T20:00:00.000000+01:00
+custom:
+    Impact: Low
+    PullRequest: 1040
+    SecurityImpact: None.

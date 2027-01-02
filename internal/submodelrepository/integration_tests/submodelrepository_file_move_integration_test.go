@@ -31,7 +31,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
 	"testing"
@@ -316,15 +315,14 @@ func TestPatchFileWithoutValueKeepsAttachment(t *testing.T) {
 	content := uniqueAttachmentContent("patched file")
 	value := uploadManagedAttachment(t, submodel, "Folder.Doc", "doc.txt", content)
 	patch := func(fields map[string]any) map[string]any {
-		body := map[string]any{"modelType": "File", "idShort": "Doc", "contentType": "text/plain"}
-		maps.Copy(body, fields)
-		status, response := mustRequestJSON(t, http.MethodPatch, elementEndpoint(submodel, "Folder.Doc"), body)
+		status, response := mustRequestJSON(t, http.MethodPatch, elementEndpoint(submodel, "Folder.Doc"), fields)
 		require.Equal(t, http.StatusNoContent, status, "response=%s", string(response))
 		return getElementJSON(t, submodel, "Folder.Doc")
 	}
 
 	for field, changed := range map[string]any{
 		"description": []any{map[string]any{"language": "en", "text": "changed"}},
+		"category":    nil,
 		"contentType": "text/csv",
 	} {
 		element := patch(map[string]any{field: changed})
@@ -334,7 +332,27 @@ func TestPatchFileWithoutValueKeepsAttachment(t *testing.T) {
 		require.Equal(t, int64(1), managedReferenceCount(t, submodel))
 	}
 
-	element := patch(map[string]any{"value": ""})
+	for _, suffix := range []string{"", "/$metadata"} {
+		for _, rename := range [][2]string{{"Folder.Doc", "Renamed"}, {"Folder.Renamed", "Doc"}} {
+			status, response := mustRequestJSON(t, http.MethodPatch, elementEndpoint(submodel, rename[0])+suffix, map[string]any{"idShort": rename[1]})
+			require.Equal(t, http.StatusNoContent, status, "response=%s", string(response))
+			requireAttachmentContent(t, submodel, "Folder."+rename[1], content)
+			require.Equal(t, int64(1), managedReferenceCount(t, submodel))
+		}
+	}
+
+	patch(map[string]any{"contentType": nil})
+	requireAttachmentContent(t, submodel, "Folder.Doc", content)
+	status, response := mustRequestJSON(t, http.MethodPut, elementEndpoint(submodel, "Folder.Doc"), map[string]any{"modelType": "File", "idShort": "Doc", "value": value})
+	require.Equal(t, http.StatusNoContent, status, "response=%s", string(response))
+	requireAttachmentContent(t, submodel, "Folder.Doc", content)
+
+	element := patch(map[string]any{"value": nil})
+	require.Nil(t, element["value"])
+	require.Zero(t, managedReferenceCount(t, submodel))
+
+	uploadManagedAttachment(t, submodel, "Folder.Doc", "doc.txt", content)
+	element = patch(map[string]any{"value": ""})
 	require.Nil(t, element["value"])
 	require.Zero(t, managedReferenceCount(t, submodel))
 

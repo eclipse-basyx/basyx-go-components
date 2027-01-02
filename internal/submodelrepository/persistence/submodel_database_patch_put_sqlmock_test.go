@@ -67,31 +67,25 @@ func TestPatchSubmodelIDMismatchReturnsBadRequest(t *testing.T) {
 }
 
 func TestMetadataPatchChecksModelTypeUnderLock(t *testing.T) {
-	for _, requested := range []types.ModelType{types.ModelTypeProperty, types.ModelTypeRange} {
-		db, mock, err := sqlmock.New()
-		require.NoError(t, err)
-		mock.ExpectBegin()
-		mock.ExpectQuery("SELECT .*FROM \"submodel\".*FOR NO KEY UPDATE").
-			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(7))
-		mock.ExpectQuery("SELECT \"id\", \"model_type\" FROM \"submodel_element\".*FOR UPDATE").
-			WithArgs("Temperature", 7).
-			WillReturnRows(sqlmock.NewRows([]string{"id", "model_type"}).AddRow(42, types.ModelTypeProperty))
-		mock.ExpectRollback()
-		mock.ExpectClose()
-		tx, err := db.Begin()
-		require.NoError(t, err)
-		target, err := lockMetadataTargetTx(contextWithABACDisabled(t), tx, "sm-1", "Temperature", requested)
-		if requested == types.ModelTypeProperty {
-			require.NoError(t, err)
-			require.Equal(t, int64(42), target.ID)
-		} else {
-			require.True(t, common.IsErrBadRequest(err))
-			require.ErrorContains(t, err, "MODELTYPEMISMATCH")
-		}
-		require.NoError(t, tx.Rollback())
-		require.NoError(t, db.Close())
-		require.NoError(t, mock.ExpectationsWereMet())
-	}
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .*FROM \"submodel\".*FOR NO KEY UPDATE").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(7))
+	mock.ExpectQuery("SELECT \"id\", \"model_type\" FROM \"submodel_element\".*FOR UPDATE").
+		WithArgs("Temperature", 7).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "model_type"}).AddRow(42, types.ModelTypeProperty))
+	mock.ExpectRollback()
+	mock.ExpectClose()
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	sut := &SubmodelDatabase{db: db}
+	_, err = sut.patchSubmodelElementMetadataTx(contextWithABACDisabled(t), tx, "sm-1", "Temperature", map[string]any{"modelType": "Range"}, false)
+	require.True(t, common.IsErrBadRequest(err))
+	require.ErrorContains(t, err, "MODELTYPEMISMATCH")
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, db.Close())
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestPatchSubmodelNotFoundRollsBack(t *testing.T) {
@@ -675,9 +669,6 @@ func TestPatchSubmodelElementByPathSuccess(t *testing.T) {
 	}()
 
 	sut := &SubmodelDatabase{db: db}
-	patchElement := types.NewCapability()
-	patchedIDShort := "renamedButIgnoredForPatch"
-	patchElement.SetIDShort(&patchedIDShort)
 
 	mock.ExpectBegin()
 	expectSubmodelMutationLock(mock)
@@ -704,10 +695,7 @@ func TestPatchSubmodelElementByPathSuccess(t *testing.T) {
 	expectSubmodelRevisionUpsert(mock, "sm-1")
 	mock.ExpectCommit()
 
-	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm-1", "oldIdShort", func(existing types.ISubmodelElement) (types.ISubmodelElement, error) {
-		require.Equal(t, "oldIdShort", *existing.IDShort())
-		return patchElement, nil
-	})
+	err = sut.PatchSubmodelElement(contextWithABACDisabled(t), "sm-1", "oldIdShort", map[string]any{"category": "PARAMETER"})
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
